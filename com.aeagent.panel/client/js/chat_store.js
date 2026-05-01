@@ -1,0 +1,259 @@
+// Chat persistence layer. Stores list of chats in localStorage. Each chat
+// holds its message history, generated title, and the Claude CLI sessionId
+// (for `--resume`). Single global list — not per-project. Survives panel
+// reload and AE restart.
+(function (global) {
+  'use strict';
+
+  var STORAGE_KEY = 'ae_chats_v1';
+  var chats = [];
+  var activeId = null;
+  var listeners = [];
+
+  function genId() {
+    return 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  function load() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.chats)) {
+          chats = parsed.chats;
+          activeId = parsed.activeId || (chats[0] ? chats[0].id : null);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ chats: chats, activeId: activeId }));
+    } catch (e) {}
+  }
+
+  function notify() {
+    for (var i = 0; i < listeners.length; i++) {
+      try { listeners[i](); } catch (e) {}
+    }
+  }
+
+  function subscribe(fn) {
+    listeners.push(fn);
+    return function unsubscribe() {
+      var idx = listeners.indexOf(fn);
+      if (idx >= 0) listeners.splice(idx, 1);
+    };
+  }
+
+  function createChat(title) {
+    var c = {
+      id: genId(),
+      title: title || 'Новый чат',
+      titleFromUser: false,
+      createdAt: Date.now(),
+      sessionId: null,
+      messages: []
+    };
+    chats.unshift(c);
+    activeId = c.id;
+    save();
+    notify();
+    return c;
+  }
+
+  function ensureActive() {
+    if (!activeId || !getChat(activeId)) {
+      if (chats.length > 0) activeId = chats[0].id;
+      else return createChat();
+    }
+    return getChat(activeId);
+  }
+
+  function getChat(id) {
+    for (var i = 0; i < chats.length; i++) if (chats[i].id === id) return chats[i];
+    return null;
+  }
+
+  function getActive() {
+    if (!activeId) return null;
+    return getChat(activeId);
+  }
+
+  function setActive(id) {
+    if (id === activeId) return;
+    activeId = id;
+    save();
+    notify();
+  }
+
+  function deleteChat(id) {
+    chats = chats.filter(function (c) { return c.id !== id; });
+    if (activeId === id) activeId = chats.length ? chats[0].id : null;
+    save();
+    notify();
+  }
+
+  function clearMessages(id) {
+    var c = getChat(id);
+    if (!c) return;
+    c.messages = [];
+    c.sessionId = null;
+    c.title = 'Новый чат';
+    c.titleFromUser = false;
+    save();
+    notify();
+  }
+
+  function addMessage(id, msg) {
+    var c = getChat(id);
+    if (!c) return;
+    c.messages.push(msg);
+    // Generate title from first user message — capped to 40 chars.
+    if (!c.titleFromUser && msg.role === 'user' && msg.text) {
+      var t = String(msg.text).trim().replace(/\s+/g, ' ');
+      c.title = t.length > 40 ? t.slice(0, 40) + '…' : t;
+      c.titleFromUser = true;
+    }
+    save();
+    notify();
+  }
+
+  function updateLastStatus(id, patch) {
+    var c = getChat(id);
+    if (!c) return;
+    for (var i = c.messages.length - 1; i >= 0; i--) {
+      if (c.messages[i].role === 'status') {
+        Object.keys(patch).forEach(function (k) { c.messages[i][k] = patch[k]; });
+        save();
+        notify();
+        return;
+      }
+    }
+  }
+
+  function removeLastStatus(id) {
+    var c = getChat(id);
+    if (!c) return;
+    for (var i = c.messages.length - 1; i >= 0; i--) {
+      if (c.messages[i].role === 'status') {
+        c.messages.splice(i, 1);
+        save();
+        notify();
+        return;
+      }
+    }
+  }
+
+  // ── Turn (multi-event status row) ─────────────────────────────────────────
+  // A turn message bundles every tool event Claude fires for one user message.
+  // Shape: { role: 'turn', events: [ {toolName, args, state, activeLabel,
+  // doneLabel, errorText}, ... ] }. If a turn has zero events at completion
+  // (pure-text response), removeLastTurn drops it from storage.
+  function startTurn(id, firstEvent) {
+    var c = getChat(id);
+    if (!c) return;
+    c.messages.push({ role: 'turn', events: firstEvent ? [firstEvent] : [] });
+    save();
+    notify();
+  }
+
+  function addEventToLastTurn(id, evt) {
+    var c = getChat(id);
+    if (!c) return;
+    var t = lastTurn(c);
+    if (!t) return;
+    t.events.push(evt);
+    save();
+    notify();
+  }
+
+  function updateLastEventInLastTurn(id, patch) {
+    var c = getChat(id);
+    if (!c) return;
+    var t = lastTurn(c);
+    if (!t || !t.events.length) return;
+    var ev = t.events[t.events.length - 1];
+    Object.keys(patch).forEach(function (k) { ev[k] = patch[k]; });
+    save();
+    notify();
+  }
+
+  function removeLastTurn(id) {
+    var c = getChat(id);
+    if (!c) return;
+    for (var i = c.messages.length - 1; i >= 0; i--) {
+      if (c.messages[i].role === 'turn') {
+        c.messages.splice(i, 1);
+        save();
+        notify();
+        return;
+      }
+    }
+  }
+
+  function hasOpenTurn(id) {
+    var c = getChat(id);
+    if (!c) return false;
+    var t = lastTurn(c);
+    return !!t;
+  }
+
+  function lastTurn(c) {
+    // Walk back to the most recent open turn. Stop at 'user' (new convo turn
+    // starts there). Don't stop at 'asst' — Claude often emits prose between
+    // tool calls inside the SAME turn, which used to orphan subsequent events
+    // from persistence.
+    for (var i = c.messages.length - 1; i >= 0; i--) {
+      if (c.messages[i].role === 'turn') return c.messages[i];
+      if (c.messages[i].role === 'user') return null;
+    }
+    return null;
+  }
+
+  function appendToLastAssistant(id, delta) {
+    var c = getChat(id);
+    if (!c) return;
+    var last = c.messages[c.messages.length - 1];
+    if (last && last.role === 'asst') {
+      last.text = (last.text || '') + delta;
+    } else {
+      c.messages.push({ role: 'asst', text: delta });
+    }
+    save();
+  }
+
+  function setSessionId(id, sessionId) {
+    var c = getChat(id);
+    if (!c) return;
+    c.sessionId = sessionId;
+    save();
+  }
+
+  function listAll() { return chats.slice(); }
+
+  load();
+
+  global.AEAgentChatStore = {
+    subscribe: subscribe,
+    createChat: createChat,
+    ensureActive: ensureActive,
+    getChat: getChat,
+    getActive: getActive,
+    setActive: setActive,
+    deleteChat: deleteChat,
+    clearMessages: clearMessages,
+    addMessage: addMessage,
+    updateLastStatus: updateLastStatus,
+    removeLastStatus: removeLastStatus,
+    startTurn: startTurn,
+    addEventToLastTurn: addEventToLastTurn,
+    updateLastEventInLastTurn: updateLastEventInLastTurn,
+    removeLastTurn: removeLastTurn,
+    hasOpenTurn: hasOpenTurn,
+    appendToLastAssistant: appendToLastAssistant,
+    setSessionId: setSessionId,
+    listAll: listAll
+  };
+})(window);

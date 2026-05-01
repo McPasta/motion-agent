@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>AE-AI-Agent</title>
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/panel.css">
+</head>
+<body class="theme-purple">
+  <div class="app">
+    <!-- ─── TOP BAR ─────────────────────────────────────── -->
+    <header class="topbar">
+      <span class="tt-wrap tt-bottom-right">
+        <button id="sidebarToggle" class="icon-btn" aria-label="Меню">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="3" y1="6"  x2="21" y2="6"/>
+            <line x1="3" y1="12" x2="21" y2="12"/>
+            <line x1="3" y1="18" x2="21" y2="18"/>
+          </svg>
+        </button>
+        <span class="tt">Меню</span>
+      </span>
+      <div class="logo-lock">
+        <svg class="logo-mark" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="7" fill="var(--accent)"/>
+          <path d="M10 23 L16 9 L22 23 M12.5 18 H19.5" stroke="#1e1e1e" stroke-width="2.4"
+                stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        </svg>
+        <span class="logo-wm">AE-AI-Agent</span>
+      </div>
+      <span class="ver tabular">v1.0.1</span>
+      <div style="flex:1"></div>
+      <span class="tt-wrap tt-left" hidden id="newChatTip" style="margin-right: 3px;">
+        <button id="newChatBtn" class="icon-btn" type="button" aria-label="Новый чат">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"/>
+            <line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+        </button>
+        <span class="tt">Новый чат</span>
+      </span>
+    </header>
+
+    <!-- ─── BODY ────────────────────────────────────────── -->
+    <main class="body" id="body">
+
+      <!-- Bootstrap / boot states -->
+      <div id="state-probing" class="state state--bootstrap" hidden>
+        <div class="spinner"></div>
+        <p class="state__msg">Поиск Claude Code…</p>
+      </div>
+
+      <div id="state-downloading" class="state state--bootstrap" hidden>
+        <div class="spinner"></div>
+        <p class="state__msg">Подготовка движка Claude…</p>
+        <p class="state__sub">Это занимает 1–2 минуты при первом запуске.</p>
+        <pre id="downloadLog" class="download-log"></pre>
+      </div>
+
+      <div id="state-bootfailed" class="state state--bootstrap" hidden>
+        <div class="badge badge--err">⚠ Ошибка</div>
+        <p class="state__msg">Не удалось подготовить Claude Code.</p>
+        <pre id="bootFailMsg" class="download-log"></pre>
+        <button id="bootRetryBtn" class="btn btn--primary">Попробовать ещё раз</button>
+        <p class="state__sub state__sub--dim">
+          Можно установить вручную: <code>irm https://claude.ai/install.ps1 | iex</code>
+        </p>
+      </div>
+
+      <!-- Auth states -->
+      <div id="state-authchecking" class="state" hidden>
+        <div class="spinner"></div>
+        <p class="state__msg">Проверка авторизации…</p>
+      </div>
+
+      <div id="state-loggedout" class="state" hidden>
+        <p class="state__msg">Войдите в свой аккаунт Claude, чтобы начать.</p>
+        <p class="state__sub">Откроется браузер со страницей Anthropic — авторизуйтесь и вернитесь сюда.</p>
+        <button id="loginBtn" class="btn btn--primary btn--lg">Войти через Claude</button>
+        <p class="state__sub state__sub--dim">
+          Используется ваша подписка Claude Pro/Max — отдельный API-ключ не нужен.
+        </p>
+      </div>
+
+      <div id="state-loggingin" class="state" hidden>
+        <div class="spinner"></div>
+        <p class="state__msg">Браузер открыт. Авторизуйтесь в нём.</p>
+        <p class="state__sub">Окно вернётся сюда автоматически после входа. Таймаут — 3 минуты.</p>
+        <button id="loginCancelBtn" class="btn btn--ghost">Отмена</button>
+      </div>
+
+      <div id="state-loginfailed" class="state" hidden>
+        <div class="badge badge--err">⚠ Не удалось войти</div>
+        <p class="state__msg" id="loginFailMsg">…</p>
+        <button id="loginRetryBtn" class="btn btn--primary">Попробовать ещё раз</button>
+      </div>
+
+      <!-- Chat (main state) -->
+      <div id="state-chat" class="chat" hidden>
+        <div class="messages" id="messages"></div>
+        <div class="composer">
+          <div class="composer-input-row">
+            <div class="composer-ta-wrap">
+              <div id="composerPlaceholder" class="composer-placeholder" aria-hidden="true">
+                Опишите задачу или задайте вопрос
+              </div>
+              <textarea id="chatInput" rows="1"></textarea>
+            </div>
+            <span class="tt-wrap tt-left send-tt">
+              <button id="sendBtn" class="send-btn-inline" disabled aria-label="Отправить">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="19" x2="12" y2="5"/>
+                  <polyline points="5 12 12 5 19 12"/>
+                </svg>
+              </button>
+              <span class="tt" id="sendBtnTip">Отправить (Enter)</span>
+            </span>
+          </div>
+          <div class="composer-bar">
+            <div class="composer-left">
+              <span class="tt-wrap tt-right">
+                <button id="composerPlusBtn" class="icon-btn sm" type="button" aria-label="Дополнительно">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="12" y1="5" x2="12" y2="19"/>
+                    <line x1="5" y1="12" x2="19" y2="12"/>
+                  </svg>
+                </button>
+                <span class="tt">Дополнительно</span>
+              </span>
+            </div>
+            <div class="composer-right">
+              <button id="modelPill" class="model-pill" type="button">
+                <span class="model-pill-label tabular" id="modelPillLabel">Sonnet 4.6</span>
+                <span class="status-dot idle" id="composerStatusDot" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- ─── DIAGNOSTICS — hidden, toggled via Ctrl+Shift+D ─── -->
+    <details id="diagWrap" class="diag" hidden>
+      <summary>Диагностика</summary>
+      <pre id="diag" class="panel__diag"></pre>
+    </details>
+  </div>
+
+  <!-- ─── DRAWER (sidebar overlay) — outside .app for fixed positioning ─── -->
+  <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
+  <aside id="drawerSidebar" class="drawer-sidebar" hidden></aside>
+
+  <!-- ─── MODAL (centered popup, e.g. diagnostics) ─── -->
+  <div id="modalBackdrop" class="modal-backdrop" hidden></div>
+  <div id="modal" class="modal" hidden role="dialog" aria-modal="true"></div>
+
+  <script src="./lib/CSInterface.js"></script>
+  <script src="./js/config.js"></script>
+  <script src="./js/cs.js"></script>
+  <script src="./js/bootstrap.js"></script>
+  <script src="./js/auth.js"></script>
+  <script src="./js/cli.js"></script>
+  <script src="./js/tools_catalog.js"></script>
+  <script src="./js/mcp_server.js"></script>
+  <script src="./js/tool_labels.js"></script>
+  <script src="./js/chat_store.js"></script>
+  <script src="./js/sidebar.js"></script>
+  <script src="./js/composer.js"></script>
+  <script src="./js/chat.js"></script>
+  <script src="./js/main.js"></script>
+</body>
+</html>

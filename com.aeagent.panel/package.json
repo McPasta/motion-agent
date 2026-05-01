@@ -1,0 +1,11 @@
+{
+  "name": "ae-ai-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Adobe After Effects CEP panel that hosts a Claude chat through the locally-installed Claude Code CLI. Bridges AE via an MCP HTTP server.",
+  "main": "client/index.html",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.18.0",
+    "zod": "^3.23.8"
+  }
+}

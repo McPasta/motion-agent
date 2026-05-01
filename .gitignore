@@ -1,0 +1,41 @@
+# Dependencies — auto-restored via `npm install` from package.json/package-lock.json
+node_modules/
+
+# Built / packaged outputs
+*.zxp
+dist/
+build/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Logs
+*.log
+npm-debug.log*
+
+# Local environment
+.env
+.env.local
+
+# AE temp files
+*.aep~
+Adobe After Effects Auto-Save/
+
+# Per-user data
+com.aeagent.panel/.config-local.json
+
+# CEP debug
+.debug
+
+# Reference open-source AE-MCP projects — external research material,
+# not part of the plugin itself
+AE-MCPs/

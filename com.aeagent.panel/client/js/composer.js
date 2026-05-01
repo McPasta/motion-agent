@@ -1,0 +1,530 @@
+// Composer footer: textarea + send button + bottom bar with model pill.
+// Click pill → popover with Model and Thinking pickers.
+//
+// State stored locally; Cli.runTurn reads via getModel()/getThinking().
+(function (global) {
+  'use strict';
+
+  var els = {};
+  var popoverEl = null;
+
+  // Effort levels passed to CLI as `--effort <level>`. Only meaningful when
+  // thinkingEnabled = true. Adaptive (no flag) used when toggle is off.
+  var ALL_EFFORTS = [
+    { label: 'Low',    level: 'low' },
+    { label: 'Medium', level: 'medium' },
+    { label: 'High',   level: 'high' },
+    { label: 'X-High', level: 'xhigh' },
+    { label: 'Max',    level: 'max' }
+  ];
+
+  // Levels per model, per Claude API docs (researched 2026-04-30):
+  //   Opus 4.7   — full range incl. xhigh and max.
+  //   Sonnet 4.6 — same minus xhigh.
+  //   Haiku 4.5  — has thinking on/off but no level configuration. Single
+  //                placeholder effort 'medium' sent when toggle is on.
+  // All icons same size (12px). Distinct hue families per model:
+  //   Opus = warm amber (with subtle glow), Sonnet = teal, Haiku = soft coral.
+  // Haiku displays the same level list as Sonnet for visual consistency,
+  // but with `levelsActive: false` — every level row is non-clickable and
+  // none of them gets the "active" highlight (Haiku has thinking on/off
+  // but no real level choice).
+  var MODELS = [
+    { label: 'Opus 4.7',   id: 'claude-opus-4-7',
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      levelsActive: true,
+      iconSize: 12, iconColor: '#E8A332', iconGlow: true },
+    { label: 'Sonnet 4.6', id: 'claude-sonnet-4-6',
+      efforts: ['low', 'medium', 'high', 'max'],
+      levelsActive: true,
+      iconSize: 12, iconColor: '#3DA8DC' },
+    { label: 'Haiku 4.5',  id: 'claude-haiku-4-5-20251001',
+      efforts: ['low', 'medium', 'high', 'max'],
+      levelsActive: false,
+      iconSize: 12, iconColor: '#B07F95' }
+  ];
+
+  function modelById(id) {
+    for (var i = 0; i < MODELS.length; i++) if (MODELS[i].id === id) return MODELS[i];
+    return null;
+  }
+
+  function effortsForModel(modelId) {
+    var m = modelById(modelId);
+    var allowed = m ? m.efforts : ['off'];
+    return ALL_EFFORTS.filter(function (e) { return allowed.indexOf(e.level) !== -1; });
+  }
+
+  function modelLevelsActive(modelId) {
+    var m = modelById(modelId);
+    return m ? (m.levelsActive !== false) : true;
+  }
+
+  var state = {
+    modelId:    MODELS[1].id,    // default Sonnet
+    modelLabel: MODELS[1].label,
+    thinkingEnabled: false,
+    effortLevel: 'medium',
+    effortLabel: 'Medium',
+    status: 'idle', // 'idle' | 'thinking' | 'streaming'
+    onClearChat: null
+  };
+
+  // Persisted across panel reloads / AE restarts. Survives chat creation,
+  // chat deletion, anything — model choice and thinking config are global,
+  // not per-chat.
+  var SETTINGS_KEY = 'ae_settings_v1';
+
+  function persistState() {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+        modelId: state.modelId,
+        thinkingEnabled: state.thinkingEnabled,
+        effortLevel: state.effortLevel
+      }));
+    } catch (e) {}
+  }
+
+  function loadPersistedState() {
+    try {
+      var raw = localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return;
+      var saved = JSON.parse(raw);
+      if (!saved || typeof saved !== 'object') return;
+
+      // Validate saved model still exists in MODELS list (handles old configs).
+      var m = modelById(saved.modelId);
+      if (m) {
+        state.modelId    = m.id;
+        state.modelLabel = m.label;
+      }
+
+      if (typeof saved.thinkingEnabled === 'boolean') {
+        state.thinkingEnabled = saved.thinkingEnabled;
+      }
+
+      // Validate saved effort still belongs to the (possibly fallback) model.
+      var allowed = effortsForModel(state.modelId).map(function (e) { return e.level; });
+      if (allowed.indexOf(saved.effortLevel) >= 0) {
+        state.effortLevel = saved.effortLevel;
+        var match = ALL_EFFORTS.filter(function (e) { return e.level === saved.effortLevel; })[0];
+        if (match) state.effortLabel = match.label;
+      }
+    } catch (e) {}
+  }
+
+  function updatePillLabel() {
+    if (!els.label) return;
+    var efforts = effortsForModel(state.modelId);
+    var levelsActive = modelLevelsActive(state.modelId);
+    if (efforts.length > 0 && state.thinkingEnabled) {
+      // levelsActive=false (Haiku) → no level pick, just "Мышление".
+      var suffix = levelsActive ? state.effortLabel : 'Мышление';
+      els.label.textContent = state.modelLabel + ' · ' + suffix;
+    } else {
+      els.label.textContent = state.modelLabel;
+    }
+  }
+
+  function setStatus(s) {
+    state.status = s;
+    if (!els.dot) return;
+    els.dot.className = 'status-dot ' + s;
+    refreshDotLevel();
+  }
+
+  // The pill dot inherits its colour from the chosen effort level — gives the
+  // user an at-a-glance read of their current thinking config without opening
+  // the popover. Falls back to muted grey when thinking is off.
+  function refreshDotLevel() {
+    if (!els.dot) return;
+    var lvl = state.thinkingEnabled ? state.effortLevel : 'off';
+    els.dot.setAttribute('data-level', lvl);
+  }
+
+  function sparkleIcon(size, color, glow) {
+    size = size || 13;
+    var span = document.createElement('span');
+    span.className = 'sparkle-icon';
+    span.style.width = size + 'px';
+    span.style.height = size + 'px';
+    if (color) span.style.color = color;
+    if (glow)  span.style.filter = 'drop-shadow(0 0 2px ' + (color || 'currentColor') + ')';
+    span.innerHTML =
+      '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="currentColor">' +
+        '<path d="M12 1 Q13 8 22 12 Q13 16 12 23 Q11 16 2 12 Q11 8 12 1 Z"/>' +
+      '</svg>';
+    return span;
+  }
+
+  function makeRow(opts) {
+    // opts: { active, label, dots?, leftIcon? }
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pop-row' + (opts.active ? ' active' : '');
+    if (opts.leftIcon) btn.appendChild(opts.leftIcon);
+    var lbl = document.createElement('span');
+    lbl.textContent = opts.label;
+    btn.appendChild(lbl);
+    if (opts.active) {
+      var check = document.createElement('span');
+      check.className = 'pop-row-check';
+      check.style.marginLeft = 'auto';
+      check.textContent = '✓';
+      btn.appendChild(check);
+    }
+    return btn;
+  }
+
+  function makeSection(labelText) {
+    var sec = document.createElement('div');
+    sec.className = 'pop-section';
+    var lbl = document.createElement('div');
+    lbl.className = 'pop-label';
+    lbl.textContent = labelText;
+    sec.appendChild(lbl);
+    return sec;
+  }
+
+  function openPopover() {
+    if (popoverEl) return;
+
+    var shade = document.createElement('div');
+    shade.className = 'pop-shade';
+    shade.addEventListener('click', closePopover);
+    document.body.appendChild(shade);
+
+    var pop = document.createElement('div');
+    pop.className = 'popover';
+    pop.setAttribute('role', 'menu');
+    els.right.appendChild(pop);
+
+    popoverEl = { shade: shade, pop: pop };
+    renderPopoverContent();
+  }
+
+  function renderPopoverContent() {
+    if (!popoverEl) return;
+    var pop = popoverEl.pop;
+    pop.innerHTML = '';
+
+    var efforts = effortsForModel(state.modelId);
+    var modelHasThinking = efforts.length > 0;
+
+    // Models section
+    var modelSec = makeSection('Модель');
+    MODELS.forEach(function (m) {
+      var row = makeRow({
+        active: m.id === state.modelId,
+        label: m.label,
+        leftIcon: sparkleIcon(m.iconSize, m.iconColor, m.iconGlow)
+      });
+      row.addEventListener('click', function () {
+        state.modelId    = m.id;
+        state.modelLabel = m.label;
+
+        // If new model has no thinking → force toggle off.
+        // If current effort isn't supported → fall back to model's first level.
+        var allowed = effortsForModel(m.id).map(function (e) { return e.level; });
+        if (allowed.length === 0) {
+          state.thinkingEnabled = false;
+        } else if (allowed.indexOf(state.effortLevel) === -1) {
+          state.effortLevel = allowed[0];
+          var first = ALL_EFFORTS.filter(function (e) { return e.level === allowed[0]; })[0];
+          state.effortLabel = first ? first.label : allowed[0];
+        }
+
+        updatePillLabel();
+        refreshDotLevel();
+        persistState();
+        renderPopoverContent();
+      });
+      modelSec.appendChild(row);
+    });
+    pop.appendChild(modelSec);
+
+    // Thinking toggle + section (only for models that support it)
+    if (modelHasThinking) {
+      var divider = document.createElement('div');
+      divider.className = 'pop-divider';
+      pop.appendChild(divider);
+
+      var sec = document.createElement('div');
+      sec.className = 'pop-section';
+
+      var toggleRow = document.createElement('div');
+      toggleRow.className = 'pop-toggle-row';
+      var lbl = document.createElement('span');
+      lbl.className = 'pop-toggle-label';
+      lbl.textContent = 'Мышление';
+      var tog = document.createElement('button');
+      tog.type = 'button';
+      tog.className = 'toggle' + (state.thinkingEnabled ? ' on' : '');
+      tog.setAttribute('aria-label', 'Включить/выключить мышление');
+      toggleRow.appendChild(lbl);
+      toggleRow.appendChild(tog);
+      sec.appendChild(toggleRow);
+
+
+      // ── Effort: row with "Усилие (Level)" label + slider on the right
+      // (same layout pattern as the "Мышление" toggle row above).
+      var levelsActive = modelLevelsActive(state.modelId);
+      var effortRow = document.createElement('div');
+      effortRow.className = 'pop-toggle-row';
+      var effortLbl = document.createElement('span');
+      effortLbl.className = 'pop-toggle-label';
+
+      effortLbl.textContent = 'Усилие';
+      effortRow.appendChild(effortLbl);
+
+      var sliderWrap = document.createElement('div');
+      sliderWrap.className = 'effort-slider';
+      if (!state.thinkingEnabled || !levelsActive) sliderWrap.classList.add('disabled');
+
+      efforts.forEach(function (e) {
+        var tick = document.createElement('button');
+        tick.type = 'button';
+        tick.className = 'effort-tick';
+        if (levelsActive && e.level === state.effortLevel) tick.classList.add('active');
+
+        var marker = document.createElement('span');
+        marker.className = 'effort-tick-marker';
+        marker.setAttribute('data-level', e.level);
+        tick.appendChild(marker);
+
+        tick.addEventListener('click', function () {
+          if (!state.thinkingEnabled || !levelsActive) return;
+          state.effortLevel = e.level;
+          state.effortLabel = e.label;
+          sliderWrap.querySelectorAll('.effort-tick').forEach(function (t) {
+            t.classList.toggle('active', t === tick);
+          });
+          updatePillLabel();
+          refreshDotLevel();
+          persistState();
+        });
+
+        // Wrap each tick in a tt-wrap so it shows a tooltip above it
+        // with the colored dot + level name (matches the old status pill).
+        var tipWrap = document.createElement('span');
+        tipWrap.className = 'tt-wrap effort-tt-wrap';
+        tipWrap.appendChild(tick);
+        var tipSpan = document.createElement('span');
+        tipSpan.className = 'tt effort-tt';
+        tipSpan.innerHTML =
+          '<span class="th-dot" data-level="' + e.level + '"></span>' +
+          '<span>' + e.label + '</span>';
+        tipWrap.appendChild(tipSpan);
+        sliderWrap.appendChild(tipWrap);
+      });
+      effortRow.appendChild(sliderWrap);
+      sec.appendChild(effortRow);
+
+      // Toggle click — in-place update of class only; no re-render.
+      tog.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        state.thinkingEnabled = !state.thinkingEnabled;
+        tog.classList.toggle('on', state.thinkingEnabled);
+        sliderWrap.classList.toggle('disabled', !state.thinkingEnabled || !levelsActive);
+        updatePillLabel();
+        refreshDotLevel();
+        persistState();
+      });
+
+      pop.appendChild(sec);
+    }
+  }
+
+  function closePopover() {
+    if (!popoverEl) return;
+    try { popoverEl.shade.remove(); } catch (e) {}
+    try { popoverEl.pop.remove(); }   catch (e) {}
+    popoverEl = null;
+  }
+
+  function init(opts) {
+    els.input  = opts.input;
+    els.placeholder = opts.placeholder;
+    els.sendBtn = opts.sendBtn;
+    els.pill   = opts.pill;
+    els.label  = opts.pillLabel;
+    els.dot    = opts.dot;
+    els.right  = opts.right;
+    els.plusBtn = opts.plusBtn;
+    els.left    = opts.left;
+    if (typeof opts.onClearChat === 'function') state.onClearChat = opts.onClearChat;
+
+    loadPersistedState();
+    updatePillLabel();
+    refreshDotLevel();
+    if (els.pill) els.pill.addEventListener('click', function (e) {
+      e.stopPropagation();
+      popoverEl ? closePopover() : openPopover();
+    });
+    if (els.plusBtn) els.plusBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      togglePlusMenu();
+    });
+
+    if (els.input) {
+      els.input.addEventListener('input', function () {
+        if (els.placeholder) els.placeholder.style.display = els.input.value.length > 0 ? 'none' : '';
+        autosize();
+        updateSendBtn();
+      });
+    }
+    autosize();
+    updateSendBtn();
+  }
+
+  function autosize() {
+    if (!els.input) return;
+    els.input.style.height = 'auto';
+    els.input.style.height = Math.min(els.input.scrollHeight, 120) + 'px';
+  }
+
+  function updateSendBtn() {
+    if (!els.sendBtn) return;
+    var hasText = els.input && els.input.value.trim().length > 0;
+    if (hasText) {
+      els.sendBtn.classList.add('active');
+      els.sendBtn.disabled = false;
+    } else {
+      els.sendBtn.classList.remove('active');
+      els.sendBtn.disabled = true;
+    }
+  }
+
+  function setSending(isSending) {
+    if (!els.sendBtn) return;
+    var tipEl = document.getElementById('sendBtnTip');
+    if (isSending) {
+      els.sendBtn.classList.remove('active');
+      els.sendBtn.classList.add('stop');
+      els.sendBtn.disabled = false;
+      if (tipEl) tipEl.textContent = 'Остановить';
+      els.sendBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+      setStatus('streaming');
+    } else {
+      els.sendBtn.classList.remove('stop');
+      if (tipEl) tipEl.textContent = 'Отправить (Enter)';
+      els.sendBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+      updateSendBtn();
+      setStatus('idle');
+    }
+  }
+
+  // ── "+" menu ───────────────────────────────────────
+  var plusMenuEl = null;
+
+  function togglePlusMenu() {
+    plusMenuEl ? closePlusMenu() : openPlusMenu();
+  }
+
+  function openPlusMenu() {
+    if (plusMenuEl || !els.left) return;
+    var shade = document.createElement('div');
+    shade.className = 'pop-shade';
+    shade.addEventListener('click', closePlusMenu);
+    document.body.appendChild(shade);
+
+    var pop = document.createElement('div');
+    pop.className = 'plus-popover';
+    pop.innerHTML =
+      '<button class="pop-row" data-action="clear">' +
+        '<span class="pop-row-ic">' +
+          // broom — provided by user, fill-based (viewBox 0 0 50 50)
+          '<svg width="20" height="20" viewBox="0 0 50 50" fill="currentColor">' +
+            '<path d="M46.4375 -0.03125C46.269531 -0.0390625 46.097656 -0.0234375 45.9375 0C45.265625 0.09375 44.6875 0.421875 44.28125 1.03125L44.25 1.09375L44.21875 1.125L35.65625 17.21875C34.691406 16.859375 33.734375 16.648438 32.84375 16.625C31.882813 16.601563 30.976563 16.75 30.15625 17.09375C28.574219 17.753906 27.378906 19.046875 26.59375 20.6875C26.558594 20.738281 26.527344 20.789063 26.5 20.84375C26.496094 20.851563 26.503906 20.867188 26.5 20.875C26.488281 20.894531 26.476563 20.917969 26.46875 20.9375C26.457031 20.976563 26.445313 21.019531 26.4375 21.0625C25.894531 22.417969 25.269531 23.636719 24.5625 24.71875C24.554688 24.730469 24.539063 24.738281 24.53125 24.75C24.441406 24.828125 24.367188 24.925781 24.3125 25.03125C24.308594 25.039063 24.316406 25.054688 24.3125 25.0625C24.277344 25.113281 24.246094 25.164063 24.21875 25.21875C21.832031 28.636719 18.722656 30.695313 15.78125 31.96875C11.773438 33.703125 7.9375 33.886719 7.09375 33.8125C6.691406 33.773438 6.304688 33.976563 6.113281 34.332031C5.925781 34.6875 5.964844 35.125 6.21875 35.4375C17.613281 49.5 34.375 50 34.375 50C34.574219 50.003906 34.769531 49.949219 34.9375 49.84375C34.9375 49.84375 37.007813 48.53125 39.5 45.40625C41.371094 43.058594 43.503906 39.664063 45.34375 34.96875C45.355469 34.957031 45.363281 34.949219 45.375 34.9375C45.605469 34.722656 45.722656 34.410156 45.6875 34.09375C45.6875 34.082031 45.6875 34.074219 45.6875 34.0625C46.171875 32.753906 46.640625 31.378906 47.0625 29.875C47.078125 29.8125 47.089844 29.75 47.09375 29.6875C47.09375 29.675781 47.09375 29.667969 47.09375 29.65625C48.425781 26.21875 46.941406 22.433594 43.75 20.78125L49.9375 3.625L49.9375 3.59375L49.96875 3.5625C50.171875 2.851563 49.9375 2.167969 49.5625 1.625C49.207031 1.113281 48.6875 0.710938 48.0625 0.4375L48.0625 0.40625C48.042969 0.398438 48.019531 0.414063 48 0.40625C47.988281 0.402344 47.980469 0.378906 47.96875 0.375C47.480469 0.144531 46.945313 -0.0117188 46.4375 -0.03125Z M46.3125 2.0625C46.539063 2.027344 46.835938 2.027344 47.15625 2.1875L47.1875 2.21875L47.21875 2.21875C47.542969 2.347656 47.8125 2.566406 47.9375 2.75C48.0625 2.933594 48.027344 3.042969 48.03125 3.03125L41.9375 19.9375C41.203125 19.605469 40.695313 19.371094 39.65625 18.90625C38.882813 18.558594 38.148438 18.222656 37.5 17.9375L45.9375 2.15625C45.929688 2.164063 46.085938 2.097656 46.3125 2.0625Z M4 8C1.800781 8 0 9.800781 0 12C0 14.199219 1.800781 16 4 16C6.199219 16 8 14.199219 8 12C8 9.800781 6.199219 8 4 8Z M4 10C5.117188 10 6 10.882813 6 12C6 13.117188 5.117188 14 4 14C2.882813 14 2 13.117188 2 12C2 10.882813 2.882813 10 4 10Z M13 11C11.894531 11 11 11.894531 11 13C11 14.105469 11.894531 15 13 15C14.105469 15 15 14.105469 15 13C15 11.894531 14.105469 11 13 11Z M11.5 18C8.472656 18 6 20.472656 6 23.5C6 26.527344 8.472656 29 11.5 29C14.527344 29 17 26.527344 17 23.5C17 20.472656 14.527344 18 11.5 18Z M32.8125 18.625C33.507813 18.644531 34.269531 18.785156 35.125 19.125C35.144531 19.136719 35.167969 19.148438 35.1875 19.15625C35.414063 19.511719 35.839844 19.6875 36.25 19.59375C36.363281 19.640625 36.351563 19.636719 36.46875 19.6875C37.144531 19.980469 37.996094 20.339844 38.84375 20.71875C40.085938 21.273438 40.871094 21.613281 41.59375 21.9375C41.613281 21.960938 41.632813 21.980469 41.65625 22C41.871094 22.296875 42.230469 22.453125 42.59375 22.40625C42.605469 22.40625 42.613281 22.40625 42.625 22.40625C45.015625 23.5 46.070313 26.105469 45.25 28.625C44.855469 28.613281 44.554688 28.632813 43.8125 28.46875C43.257813 28.347656 42.71875 28.152344 42.3125 27.90625C41.90625 27.660156 41.671875 27.417969 41.5625 27.09375C41.476563 26.8125 41.269531 26.585938 40.996094 26.472656C40.726563 26.355469 40.417969 26.367188 40.15625 26.5C39.820313 26.667969 38.972656 26.605469 38.21875 26.21875C37.84375 26.027344 37.507813 25.757813 37.28125 25.53125C37.054688 25.304688 36.992188 25.089844 37 25.125C36.945313 24.832031 36.765625 24.578125 36.503906 24.433594C36.246094 24.289063 35.933594 24.269531 35.65625 24.375C35.628906 24.386719 35.296875 24.417969 34.90625 24.34375C34.515625 24.269531 34.0625 24.109375 33.625 23.90625C33.1875 23.703125 32.785156 23.457031 32.53125 23.25C32.277344 23.042969 32.253906 22.828125 32.28125 23.09375C32.214844 22.566406 31.75 22.179688 31.21875 22.21875C30.214844 22.3125 29.273438 21.574219 28.71875 21.09375C29.304688 20.105469 30.03125 19.316406 30.9375 18.9375C31.492188 18.707031 32.117188 18.605469 32.8125 18.625Z M11.5 20C13.445313 20 15 21.554688 15 23.5C15 25.445313 13.445313 27 11.5 27C9.554688 27 8 25.445313 8 23.5C8 21.554688 9.554688 20 11.5 20Z M27.8125 22.96875C28.507813 23.46875 29.472656 23.988281 30.625 24.09375C30.808594 24.363281 31.007813 24.582031 31.25 24.78125C31.683594 25.140625 32.21875 25.457031 32.78125 25.71875C33.34375 25.980469 33.933594 26.199219 34.53125 26.3125C34.839844 26.371094 35.15625 26.253906 35.46875 26.25C35.617188 26.476563 35.683594 26.777344 35.875 26.96875C36.28125 27.375 36.765625 27.71875 37.3125 28C38.125 28.417969 39.101563 28.5625 40.0625 28.4375C40.390625 28.929688 40.785156 29.34375 41.25 29.625C41.933594 30.035156 42.679688 30.285156 43.375 30.4375C43.863281 30.542969 44.308594 30.589844 44.71875 30.625C44.441406 31.523438 44.140625 32.367188 43.84375 33.1875C43.484375 33.175781 43.042969 33.15625 42.5625 33.0625C41.46875 32.851563 40.433594 32.367188 40 31.53125C39.765625 31.09375 39.246094 30.894531 38.78125 31.0625C38.285156 31.238281 37.386719 31.164063 36.625 30.8125C35.863281 30.460938 35.285156 29.851563 35.15625 29.40625C35.074219 29.136719 34.878906 28.914063 34.621094 28.796875C34.367188 28.675781 34.074219 28.671875 33.8125 28.78125C33.570313 28.882813 32.625 28.855469 31.84375 28.5C31.0625 28.144531 30.558594 27.546875 30.5 27.21875C30.449219 26.941406 30.285156 26.703125 30.046875 26.554688C29.808594 26.40625 29.519531 26.363281 29.25 26.4375C28.304688 26.691406 27.566406 26.355469 26.96875 25.90625C26.761719 25.753906 26.609375 25.585938 26.46875 25.4375C26.953125 24.667969 27.402344 23.851563 27.8125 22.96875Z M25.3125 27.09375C25.460938 27.230469 25.601563 27.363281 25.78125 27.5C26.519531 28.054688 27.65625 28.449219 28.9375 28.375C29.402344 29.246094 30.15625 29.914063 31.03125 30.3125C31.894531 30.707031 32.816406 30.832031 33.71875 30.71875C34.21875 31.535156 34.914063 32.226563 35.78125 32.625C36.707031 33.050781 37.746094 33.160156 38.75 33C39.683594 34.167969 41.011719 34.804688 42.1875 35.03125C42.5 35.089844 42.808594 35.128906 43.09375 35.15625C41.429688 39.175781 39.566406 42.117188 37.9375 44.15625C35.851563 46.769531 34.441406 47.757813 34.125 47.96875C33.769531 47.953125 31.164063 47.769531 27.5 46.75C27.800781 46.554688 28.125 46.351563 28.46875 46.09375C30.136719 44.84375 32.320313 42.804688 34.4375 39.65625C34.660156 39.332031 34.675781 38.910156 34.472656 38.574219C34.269531 38.234375 33.890625 38.046875 33.5 38.09375C33.207031 38.125 32.945313 38.285156 32.78125 38.53125C30.796875 41.484375 28.753906 43.375 27.25 44.5C25.820313 45.570313 24.992188 45.902344 24.90625 45.9375C22.65625 45.144531 20.164063 44.058594 17.625 42.53125C17.992188 42.410156 18.382813 42.25 18.8125 42.0625C20.710938 41.234375 23.25 39.6875 25.84375 36.78125C26.15625 36.46875 26.226563 35.988281 26.019531 35.601563C25.808594 35.210938 25.371094 35.003906 24.9375 35.09375C24.707031 35.132813 24.496094 35.257813 24.34375 35.4375C21.9375 38.128906 19.683594 39.496094 18.03125 40.21875C16.378906 40.941406 15.4375 41 15.4375 41C15.394531 41.007813 15.351563 41.019531 15.3125 41.03125C13.238281 39.570313 11.167969 37.792969 9.21875 35.65625C11.121094 35.507813 13.570313 35.121094 16.59375 33.8125C19.578125 32.519531 22.761719 30.410156 25.3125 27.09375Z"/>' +
+          '</svg>' +
+        '</span>' +
+        '<span>Очистить чат</span>' +
+      '</button>' +
+      '<div class="pop-divider"></div>' +
+      '<button class="pop-row" data-action="diag">' +
+        '<span class="pop-row-ic">' +
+          '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>' +
+          '</svg>' +
+        '</span>' +
+        '<span>Диагностика</span>' +
+      '</button>';
+    els.left.appendChild(pop);
+    plusMenuEl = { shade: shade, pop: pop };
+
+    pop.querySelector('[data-action="clear"]').addEventListener('click', function () {
+      closePlusMenu();
+      if (typeof state.onClearChat === 'function') state.onClearChat();
+    });
+    pop.querySelector('[data-action="diag"]').addEventListener('click', function () {
+      closePlusMenu();
+      openDiagModal();
+    });
+  }
+
+  function closePlusMenu() {
+    if (!plusMenuEl) return;
+    try { plusMenuEl.shade.remove(); } catch (e) {}
+    try { plusMenuEl.pop.remove(); }   catch (e) {}
+    plusMenuEl = null;
+  }
+
+  // ── Diagnostics modal ─────────────────────────────
+  function openDiagModal() {
+    var backdrop = document.getElementById('modalBackdrop');
+    var modal    = document.getElementById('modal');
+    if (!backdrop || !modal) return;
+
+    var diagSrc = document.getElementById('diag');
+    var diagText = diagSrc ? diagSrc.textContent : '(пусто)';
+
+    modal.innerHTML =
+      '<div class="modal-head">' +
+        '<span class="modal-title">Диагностика</span>' +
+        '<button class="icon-btn sm" data-action="close" aria-label="Закрыть">' +
+          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>' +
+          '</svg>' +
+        '</button>' +
+      '</div>' +
+      '<pre class="modal-body" id="diagModalBody"></pre>';
+    modal.querySelector('#diagModalBody').textContent = diagText;
+    modal.querySelector('[data-action="close"]').addEventListener('click', closeModal);
+    backdrop.addEventListener('click', closeModal, { once: true });
+
+    backdrop.hidden = false;
+    modal.hidden = false;
+  }
+
+  function closeModal() {
+    var backdrop = document.getElementById('modalBackdrop');
+    var modal    = document.getElementById('modal');
+    if (backdrop) backdrop.hidden = true;
+    if (modal) { modal.hidden = true; modal.innerHTML = ''; }
+  }
+
+  function clearText() {
+    if (els.input) {
+      els.input.value = '';
+      autosize();
+      if (els.placeholder) els.placeholder.style.display = '';
+      updateSendBtn();
+    }
+  }
+
+  global.AEAgentComposer = {
+    init: init,
+    setSending: setSending,
+    setStatus: setStatus,
+    clearText: clearText,
+    getModelId:    function () { return state.modelId; },
+    getModelLabel: function () { return state.modelLabel; },
+    // Returns the effort level only if thinking is enabled AND the model supports it,
+    // else null (caller skips passing --effort).
+    getEffort: function () {
+      if (!state.thinkingEnabled) return null;
+      if (effortsForModel(state.modelId).length === 0) return null;
+      return state.effortLevel;
+    }
+  };
+})(window);
