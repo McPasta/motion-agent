@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.0.2)
+# AE-AI-Agent — техническое описание плагина (v1.0.3)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -38,7 +38,6 @@
 c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── PLUGIN_OVERVIEW.md          ← этот файл
 ├── BACKLOG.md                   ← план будущих фич (пре-релизные задачи)
-├── README.md                    ← инструкции по установке и запуску для разработчика
 ├── Design/                      ← дизайн-наработки, мокапы
 ├── docs/                        ← дополнительная документация
 ├── scripts/                     ← install-dev.ps1, probe-claude.ps1, uninstall-dev.ps1
@@ -204,7 +203,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── .topbar
 │   ├── ☰ menu
 │   ├── .logo-lock        логотип + название «AE-AI-Agent»
-│   ├── .ver              бейдж версии «v1.0.2»
+│   ├── .ver              бейдж версии «v1.0.3»
 │   └── newChatBtn        + (правый край)
 ├── .body
 │   ├── #state-probing       boot: probe Claude binary
@@ -513,7 +512,7 @@ function aeagent_call(method, argsJson, isMutation) {
 **Property walker:**
 - `_findChild(parent, name, maxDepth)` — резолвер property: native lookup → итерация children с матчем по name/matchName → 1-level dive в sub-groups (для путей которые **пропускают** intermediate-группу, например `Animator 1.Range Selector 1.Offset` — walker сам нырнёт в `Selectors`-группу за `Range Selector 1`).
 - `_walkPropertyPath(layer, pathStr)` — главный walker. Знает hardcoded shortcuts (Transform/Effects/Text/Masks/Time Remap/Audio), numeric-сегменты как 1-based индексы, полный fallback на `_findChild`.
-- `_DIRECT_LAYER_ATTRS` — whitelist layer-direct attributes (`inPoint`, `outPoint`, `startTime`, `stretch`, `name`, `label`, `enabled`, `solo`, `shy`, `locked`, `motionBlur`, `threeDLayer`, `adjustmentLayer`, `timeRemapEnabled`, `audioEnabled`, `environmentLayer`, `guideLayer`, `collapseTransformation` — 18 штук). НЕ являются частью property tree, доступ через `layer[name]`. `setProperty` route'ит на эту ветку если path — single segment из whitelist.
+- `_DIRECT_LAYER_ATTRS` — whitelist layer-direct attributes (`inPoint`, `outPoint`, `startTime`, `stretch`, `name`, `label`, `enabled`, `solo`, `shy`, `locked`, `motionBlur`, `threeDLayer`, `adjustmentLayer`, `timeRemapEnabled`, `audioEnabled`, `environmentLayer`, `guideLayer`, `collapseTransformation`, `blendingMode` — 19 штук). НЕ являются частью property tree, доступ через `layer[name]`. `setProperty` route'ит на эту ветку если path — single segment из whitelist. То же значение whitelist используется в `_applyToLayer` для копирования layerAttrs из snapshot на target.
 - `_capabilityCheck(prop, cap)` — проверка `canSetValue` / `canSetExpression` / `canSetTime`.
 - `_setPropertyValue(prop, value, comp, mode)` — модовая установка: `auto` / `replace` / `atTime`.
 
@@ -733,17 +732,17 @@ Snapshot хранит `{mode, sourceLayerName}`. При apply, если этот
 - ✅ **Effects** с keyframes и expressions внутри. Layer-index params auto-resolve.
 - ✅ **Markers** — через `transferLayerAnimation` копируются по ссылке (`setValueAtTime(t, srcMP.keyValue(i))`), что сохраняет hidden plugin-payload (Animation Composer TR In/TR Out и любой 3rd-party). Перед `_applyToLayer` снапшот-маркеры удаляются (`delete snap.markers`), чтобы избежать `new MarkerValue`-пути который payload теряет.
 - ✅ **Time Remap** (с auto-enable target — `targetLayer.timeRemapEnabled = true` ДО доступа к property).
-- ✅ **Layer attrs** (in/out/stretch/3D/motionBlur/etc через `_DIRECT_LAYER_ATTRS`, 18 ключей).
+- ✅ **Audio Group** (Audio Levels keyframes — fade in/out, динамическая громкость). Применяется через `_applyGroupNode`, существующие keyframes чистятся `_wipeGroupKeys` перед применением.
+- ✅ **Layer attrs** (in/out/stretch/3D/motionBlur/blendingMode/etc через `_DIRECT_LAYER_ATTRS`, 19 ключей).
 - ✅ **Parent chain** (recreate если отсутствует в target).
 
 **Snapshot собирается, но `_applyToLayer` НЕ применяет (тихий пропуск, известный баг):**
-- ❌ **Masks** — `snapshot.masks` собирается в `_buildAnimationSnapshot` (строка ~2531), но в `_applyToLayer` ветки для применения нет. Данные тихо теряются.
-- ❌ **Text source + animators** — `snapshot.text` (строка ~2559) собирается, не применяется.
-- ❌ **Audio levels** — `snapshot.audio` (строка ~2579) собирается, не применяется.
-- ❌ **`blendingMode`** — пишется в `layerAttrs.blendingMode` снапшотом, но в `_DIRECT_LAYER_ATTRS` отсутствует → при apply отфильтровывается (`if (!_DIRECT_LAYER_ATTRS.hasOwnProperty(k)) continue;`).
+- ❌ **Masks** — `snapshot.masks` собирается в `_buildAnimationSnapshot`, но в `_applyToLayer` ветки для применения нет. Данные тихо теряются.
+- ❌ **Text source + animators** — `snapshot.text` собирается, не применяется.
 
 **Best-effort с warning:**
-- ⚠️ **Layer styles** — AE scripting не даёт надёжно переносить layer styles (Drop Shadow / Outer Glow и т.д. как стили из PSD). При detection — warning в `transferLayerAnimation`.
+- ⚠️ **Layer styles** — AE scripting не даёт надёжно переносить layer styles (Drop Shadow / Outer Glow и т.д. как стили из PSD). Warning срабатывает только если хотя бы один из 10 style-слотов реально `enabled === true` (без этой проверки группа `ADBE Layer Styles` всегда содержит 10 placeholder'ов даже на пустом слое — был бы false-positive). Blending Options skip'ается по matchName.
+- Поле `warnings` отсутствует в результате когда массив пустой (zero-noise — модель не должна комментировать «непроблему»).
 
 **Не покрывается:**
 - ❌ Shape Layer внутренние Contents (Path, Repeater со своими keyframes) — в backlog.
@@ -778,6 +777,8 @@ Snapshot хранит `{mode, sourceLayerName}`. При apply, если этот
 3. возвращается строкой.
 
 Сервер MCP интерпретирует это как `is_error: true` tool-result.
+
+**Soft-fail паттерн** (для случаев когда «ошибка» — это нормальная развилка, а не сбой). Tool возвращает **успешный** результат через `_okStr` со структурой типа `{resolved: false, reason: '...', <данные для recovery>}`. UI рендерит зелёную точку (никакой красной плашки), Claude по convention читает `resolved: false` и сам решает что делать (повторный вызов с другими аргументами, обращение к юзеру, etc). Применяется в `ae_get_comp_info` при невалидном `compIndex` — возвращается `{resolved: false, reason, available_compositions: [...]}`. Юзер красное не видит, Claude автоматически восстанавливается.
 
 ### UI
 В status-row body появляется красная точка + слово «Ошибка» + mono-окошко с текстом. Текст копируется один-в-один из ExtendScript exception.message.
@@ -844,9 +845,16 @@ Non-spatial 2D/3D (Scale) — ease матчит размерность value.
 - Text Animator — только TextLayer.
 
 ### 9. `app.project.activeItem` quirk
-По документации должен возвращать «item active в Project panel ИЛИ comp displayed в foremost Composition panel». На практике в AE 2026 при фокусе CEP-панели (когда юзер печатает в чате) часто возвращает не-comp или null — тимлайн-comp теряется как активный.
+По документации должен возвращать «item active в Project panel ИЛИ comp displayed в foremost Composition panel». На практике в AE 2026 при первом обращении из CEP-панели после старта AE / re-open плагина возвращает null или не-CompItem — Vulcan-мост между CEP и ExtendScript асинхронный, на момент первого вызова state ещё не синхронизирован. После любого user-action в AE (или после `Viewer.setActive()`) — синхронизация происходит и activeItem начинает работать.
 
-Фолбэк в `_resolveCompAndLayer`: при отсутствии явного compIndex/compName и активного comp → сканирует Project items на selected CompItem. Если и там пусто — бросает ошибку со списком доступных comp'ов чтобы Claude мог выбрать.
+Цепочка фолбэков в `_resolveCompAndLayer` при отсутствии явных compIndex/compName:
+1. `app.project.activeItem` — если уже синхронизирован.
+2. **`app.activeViewer`** — если есть активный Composition Viewer (`type === ViewerType.VIEWER_COMPOSITION`), вызываем `viewer.setActive()` (это форсирует AE считать viewer-comp активной), затем повторно читаем `activeItem`. Закрывает основной race-кейс при старте.
+3. CompItem с флагом `selected` в Project panel — если юзер выделил комп в списке.
+4. Единственная **main composition** — CompItem не используется как source ни в одном AVLayer другой комп (то есть не precomp). Если main одна — берём её. Helper `_isCompUsedAsPrecomp(comp)` определяет этот статус.
+5. Иначе бросаем ошибку: `"Couldn't determine the working composition. Available: ..."` (если comp'ы есть) либо `"The project has no compositions. Ask the user to clarify."` (если нет). Тексты нейтральные — не диктуют конкретный recovery-путь, чтобы Claude сам выбрал между «попробовать одну из списка» и «спросить юзера» (через `ae_ask_user` после этапа 4).
+
+Side-effect шага 2: `setActive()` переключает фокус Adobe-приложения на Composition panel. Acceptable trade-off — юзер уже отправил промпт и ждёт ответа, фокус в чате не критичен.
 
 ### 10. AC marker hidden parameters
 Animation Composer хранит TR In / TR Out / тип события **внутри `MarkerValue` объекта в недокументированной структуре**. `marker.parameters` через scripting возвращает null, но при прямом копировании объекта (`tgtMP.setValueAtTime(t, srcMP.keyValue(i))`) данные сохраняются. Распаковка-через-примитивы и пересборка через `new MarkerValue()` ТЕРЯЕТ payload.
@@ -912,15 +920,13 @@ Description — основной канал коммуникации. Если C
 ### Архитектурные ограничения
 - **Один JSX-вызов = одна status-row активная фраза.** ExtendScript однопоточный, JS-сторона не получает callback'и пока bridge выполняется. Real progress-bar для долгих операций решено не делать (4 канала визуального фидбэка уже покрывают потребность — status label, Lottie, glow, expanded history).
 - **Markers AC payload не переживает JSON roundtrip.** JSON-snapshot путь полностью удалён в v28, остался только in-session `transferLayerAnimation`.
-- **`activeItem` нестабилен при CEP-фокусе.** Фолбэк через scan selected CompItems в `_resolveCompAndLayer`.
+- **`activeItem` нестабилен при первом обращении после старта AE / re-open плагина** (Vulcan-мост async race). Многоступенчатая цепочка фолбэков в `_resolveCompAndLayer` (см. §16 quirk #9) закрывает основные сценарии — `Viewer.setActive()` → selected в Project panel → единственная main comp → ошибка.
 
 ### Не применяется при Animation Transfer (snapshot собирает, apply — нет)
 - Masks (paths/vertices/tangents/properties).
 - Text source + animators.
-- Audio levels.
-- `blendingMode` (в `_DIRECT_LAYER_ATTRS` отсутствует — отфильтровывается).
 
-Закладывается в текущий раунд обновлений (см. план).
+Закладывается в этап 5 (см. план).
 
 ### Продуктовый backlog
 Список будущих задач (Hotkeys, авто-suggestions, локализация UI, Multi-provider, Mac-версия, ZXP-релиз, GitHub-репо для бэкапа) — в отдельном файле **`BACKLOG.md`** в корне проекта.
@@ -932,18 +938,17 @@ Description — основной канал коммуникации. Если C
 
 ## §19. Recipes
 
-### Bump product version (1.0.2 → 1.0.3 и т.д.)
+### Bump product version (1.0.3 → 1.0.4 и т.д.)
 
-**Текущая версия:** `v1.0.2`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.0.3`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:
    - `ExtensionBundleVersion="X.Y.Z"`
    - `<Extension Id="..." Version="X.Y.Z"/>`
 2. **`com.aeagent.panel/client/index.html`** — `<span class="ver tabular">vX.Y.Z</span>` в топ-баре.
-3. **`README.md`** — строка со статусом версии.
-4. **`PLUGIN_OVERVIEW.md`** — заголовок (`# AE-AI-Agent — техническое описание плагина (vX.Y.Z)`) + все упоминания «vX.Y.Z» в тексте (grep по файлу).
-5. **Секция «§20. Версии и история»** в этом файле — добавить новую строку с описанием изменений релиза.
+3. **`PLUGIN_OVERVIEW.md`** — заголовок (`# AE-AI-Agent — техническое описание плагина (vX.Y.Z)`) + все упоминания «vX.Y.Z» в тексте (grep по файлу).
+4. **Секция «§20. Версии и история»** в этом файле — добавить новую строку с описанием изменений релиза.
 
 **Что НЕ менять:**
 - `com.aeagent.panel/package.json` — это `version` MCP-зависимостей, имеет независимую версию `0.1.0`. Не относится к продукт-версии.
@@ -987,6 +992,13 @@ Description — основной канал коммуникации. Если C
 
 - **v1.0.1 (git baseline)** — первый Git-коммит проекта, итог dev-цикла v0..v30 зафиксирован как baseline. Дальнейшая история ведётся через git log.
 - **v1.0.2** — Этап 1a: архитектурный фундамент. Поле `category` (опциональное) добавлено всем tools для будущей tool-grouping'и. SYSTEM_PROMPT разбит на блоки + появился `renderSystemPrompt()` с template-substitution (`{{user_language}}` зарегистрирована, активируется в этапе 1c). Новый модуль `client/js/settings.js` (`AEAgentSettings.get/set/setMany/migrate`) — composer.js переключён на read-modify-write по полю вместо перезаписи всего объекта. Бонус: каталог сокращён 52 → 48 tools — слиты `ae_remove_expression` (в `ae_set_expression`), удалены `ae_add_wiggle` / `ae_add_loop` / `ae_add_expression_control` (Claude напрямую пишет нужный expression / matchName эффекта).
+- **v1.0.3** — Этап 1b: точечные правки и расширения transfer'а.
+  - `evalRaw` (за `ae_eval_jsx`) — оборачивает код юзера в IIFE, auto-prepend `return` к финальному выражению-statement.
+  - `ae_get_comp_info` — soft-fail при невалидном compIndex (возврат `{resolved:false, available_compositions:[...]}` вместо throw); красная плашка ошибки в UI больше не появляется.
+  - `ae_set_effect_property` — детектит layer-path-prefix в `propertyName` и возвращает читаемую ошибку с подсказкой переключиться на `ae_set_property`.
+  - `_applyToLayer` — применяет к target ветку Audio Group (Audio Levels keyframes); `blendingMode` добавлен в `_DIRECT_LAYER_ATTRS` (теперь переносится при transfer).
+  - `transferLayerAnimation` — Layer Styles warning срабатывает только если хотя бы один из 10 style-слотов реально `enabled` (раньше срабатывал на placeholder'ах, всегда). Поле `warnings` отсутствует в результате когда массив пустой.
+  - `_resolveCompAndLayer` — расширенная цепочка фолбэков для активной композиции: `app.activeViewer.setActive()` (закрывает Vulcan-async race при первом обращении после старта), затем selected в Project panel, затем единственная main composition (CompItem не используется как source ни в одной другой comp). Финальные тексты ошибок переписаны нейтрально, без императива «передай compName/compIndex», с подсказкой «уточни у юзера если непонятно».
 
 ---
 

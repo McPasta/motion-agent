@@ -82,6 +82,27 @@ function _safeProp(obj, prop, fallback) {
 }
 
 // Resolve comp and/or layer by name|index with fallback to active item.
+// Returns true if `comp` is used as source by any AVLayer in any other comp
+// in the project (i.e. it functions as a pre-composition).
+function _isCompUsedAsPrecomp(comp) {
+  var p = app.project;
+  for (var ci = 1; ci <= p.numItems; ci++) {
+    var c = null;
+    try { c = p.item(ci); } catch (eC) { continue; }
+    if (!c || !(c instanceof CompItem) || c === comp) continue;
+    var nl = 0;
+    try { nl = c.numLayers; } catch (eNl) { continue; }
+    for (var li = 1; li <= nl; li++) {
+      var L = null;
+      try { L = c.layer(li); } catch (eL) { continue; }
+      if (L && L instanceof AVLayer) {
+        try { if (L.source === comp) return true; } catch (eSrc) {}
+      }
+    }
+  }
+  return false;
+}
+
 // Args: {compIndex?, compName?, layerIndex?, layerName?}
 // Throws Error with explicit message on failure.
 function _resolveCompAndLayer(args) {
@@ -100,25 +121,54 @@ function _resolveCompAndLayer(args) {
     }
     if (!comp) throw new Error('Composition not found by name: ' + args.compName);
   } else {
+    // Step 1: trust app.activeItem first.
     if (p.activeItem && p.activeItem instanceof CompItem) comp = p.activeItem;
-    else {
-      // Fallback: AE's activeItem may point to a folder/footage if the user
-      // last clicked there. Try a CompItem currently selected in the Project
-      // panel — common case when a comp is open in the viewer but project
-      // selection has moved.
+    // Step 2: activeItem is unreliable when the CEP panel has focus (Vulcan
+    // bridge async race at startup). Activating the Composition Viewer
+    // forces app.project.activeItem to sync with what's visible there.
+    if (!comp) {
+      try {
+        var av = app.activeViewer;
+        if (av && av.type === ViewerType.VIEWER_COMPOSITION) {
+          try { av.setActive(); } catch (eSa) {}
+          if (p.activeItem && p.activeItem instanceof CompItem) comp = p.activeItem;
+        }
+      } catch (eAv) {}
+    }
+    // Step 3: scan Project panel for a CompItem selected there.
+    if (!comp) {
       for (var fi = 1; fi <= p.numItems; fi++) {
         var fit = null;
         try { fit = p.item(fi); } catch (eFi) { continue; }
         if (fit instanceof CompItem && fit.selected) { comp = fit; break; }
       }
-      if (!comp) {
-        var avail = [];
-        for (var ai = 1; ai <= p.numItems && avail.length < 20; ai++) {
-          var ait = null;
-          try { ait = p.item(ai); } catch (eAi) { continue; }
-          if (ait instanceof CompItem) avail.push(_safeProp(ait, 'name', '?'));
-        }
-        throw new Error('No active composition. Pass compName/compIndex. Available comps: ' + avail.join(', '));
+    }
+    // Step 4: if exactly one main comp exists (CompItem not used as a
+    // pre-comp source in any other comp), default to it.
+    if (!comp) {
+      var mainComps = [];
+      for (var mi = 1; mi <= p.numItems; mi++) {
+        var mit = null;
+        try { mit = p.item(mi); } catch (eMi) { continue; }
+        if (!mit || !(mit instanceof CompItem)) continue;
+        if (!_isCompUsedAsPrecomp(mit)) mainComps.push(mit);
+      }
+      if (mainComps.length === 1) comp = mainComps[0];
+    }
+    if (!comp) {
+      var avail = [];
+      for (var ai = 1; ai <= p.numItems && avail.length < 20; ai++) {
+        var ait = null;
+        try { ait = p.item(ai); } catch (eAi) { continue; }
+        if (ait instanceof CompItem) avail.push(_safeProp(ait, 'name', '?'));
+      }
+      if (avail.length === 0) {
+        throw new Error('The project has no compositions. Ask the user to clarify.');
+      } else {
+        throw new Error('Couldn\'t determine the working composition. Available: ' +
+                        avail.join(', ') + '. ' +
+                        'If it isn\'t obvious which one to pick from the user\'s request, ' +
+                        'or you have any doubt — ask the user to clarify.');
       }
     }
   }
@@ -358,7 +408,8 @@ var _DIRECT_LAYER_ATTRS = {
   enabled: 1, solo: 1, shy: 1, locked: 1,
   motionBlur: 1, threeDLayer: 1, adjustmentLayer: 1,
   timeRemapEnabled: 1, audioEnabled: 1,
-  environmentLayer: 1, guideLayer: 1, collapseTransformation: 1
+  environmentLayer: 1, guideLayer: 1, collapseTransformation: 1,
+  blendingMode: 1
 };
 
 // Set a property value on a layer.
@@ -436,17 +487,45 @@ AEAgent.setExpression = function (args) {
   }));
 };
 
+// Auto-add `return` before the trailing expression-statement if user didn't
+// write one. Conservative: only triggers when the last statement is a plain
+// expression (not var/let/const/function/control-flow). Prevents the common
+// "I returned a value but got null" surprise.
+function _autoReturnLastExpr(code) {
+  var trimmed = String(code || '').replace(/\s+$/, '');
+  while (trimmed.length && trimmed.charAt(trimmed.length - 1) === ';') {
+    trimmed = trimmed.slice(0, -1).replace(/\s+$/, '');
+  }
+  if (!trimmed.length) return code;
+  var lastBoundary = -1;
+  for (var i = trimmed.length - 1; i >= 0; i--) {
+    var ch = trimmed.charAt(i);
+    if (ch === ';' || ch === '\n' || ch === '}') { lastBoundary = i; break; }
+  }
+  var lastStmt = trimmed.slice(lastBoundary + 1).replace(/^\s+/, '');
+  if (!lastStmt.length) return code;
+  if (/^(var|let|const|function|if|for|while|do|switch|return|throw|try|with|\{|\})/.test(lastStmt)) return code;
+  if (/^[a-zA-Z_$][\w$]*\s*:/.test(lastStmt)) return code;
+  return trimmed.slice(0, lastBoundary + 1) + ' return ' + lastStmt + ';';
+}
+
 // Run arbitrary JSX. Escape hatch for cases not covered by bounded tools.
 // args: { code, undoGroupName? }
 // Note: undoGroupName is informational — actual beginUndoGroup is in aeagent_call.
+//
+// User code is wrapped in an IIFE so explicit `return` works at the top level.
+// If the last statement is a plain expression without `return`, we auto-prepend
+// it. Both styles produce a result the caller can read.
 AEAgent.evalRaw = function (args) {
   args = args || {};
   if (typeof args.code !== 'string' || !args.code.length) {
     throw new Error('evalRaw: code required');
   }
+  var prepared = _autoReturnLastExpr(args.code);
+  var wrapped = '(function () { ' + prepared + ' })()';
   var result;
   try {
-    result = (function () { return eval(args.code); })();
+    result = eval(wrapped);
   } catch (eEval) {
     var msg = (eEval && eEval.message) ? eEval.message : String(eEval);
     if (eEval && typeof eEval.line === 'number') msg += ' (line ' + eEval.line + ')';
@@ -1361,6 +1440,20 @@ AEAgent.setEffectProperty = function (args) {
     throw new Error('setEffectProperty: propertyName required');
   }
   if (args.value === undefined) throw new Error('setEffectProperty: value required');
+  // Layer-property paths like "Transform.Scale" leak into this tool when the
+  // model confuses scopes. Detect and redirect with a useful error.
+  var _layerPathFirst = String(args.propertyName).split('.')[0];
+  var _layerPathHeads = ['Transform', 'Position', 'Scale', 'Rotation', 'Anchor Point',
+                         'Opacity', 'Skew', 'Skew Axis', 'Orientation',
+                         'X Position', 'Y Position', 'Z Position',
+                         'X Rotation', 'Y Rotation', 'Z Rotation'];
+  for (var _lpi = 0; _lpi < _layerPathHeads.length; _lpi++) {
+    if (_layerPathFirst === _layerPathHeads[_lpi]) {
+      throw new Error('setEffectProperty: "' + args.propertyName + '" is a layer property path, not an effect property. ' +
+                      'Use ae_set_property for layer transforms. For an effect property, pass its name as it appears ' +
+                      'inside the effect (e.g. "Distance" for Drop Shadow, "Blurriness" for Gaussian Blur).');
+    }
+  }
   var ctx = _requireLayer(args);
   var effect = _findEffectOnLayer(ctx.layer, args);
   if (!effect) throw new Error('Effect not found by index/name/matchName.');
@@ -2199,10 +2292,59 @@ AEAgent.listCompositions = function () {
   }));
 };
 
+// Helper: human-friendly kind string for a project item (folder/footage/comp).
+function _projectItemKindStr(item) {
+  if (!item) return 'unknown';
+  if (item instanceof CompItem) return 'composition';
+  if (item instanceof FolderItem) return 'folder';
+  if (item instanceof FootageItem) return 'footage';
+  return 'item';
+}
+
+// Helper: list all CompItems in the project as {itemIndex, name, numLayers}.
+// Reused by getCompInfo's soft-fail recovery path.
+function _availableCompositionsList() {
+  var p = app.project;
+  var list = [];
+  for (var i = 1; i <= p.numItems; i++) {
+    try {
+      var it = p.item(i);
+      if (it && it instanceof CompItem) {
+        list.push({
+          itemIndex: i,
+          name:      _safeProp(it, 'name', '?'),
+          numLayers: _safeProp(it, 'numLayers', 0)
+        });
+      }
+    } catch (eC) {}
+  }
+  return list;
+}
+
 // args: { compIndex?|compName? }  (defaults to active comp)
 // Returns metadata + flat layer list (index/name/kind/enabled/inPoint/outPoint).
+//
+// Soft-fail on bad compIndex: if the project item at the given index isn't
+// a composition, returns a SUCCESS result with `resolved: false` and the
+// list of real compositions, so the model can re-call with a correct index
+// without surfacing a red error to the user.
 AEAgent.getCompInfo = function (args) {
   args = args || {};
+  if (typeof args.compIndex === 'number' && args.compIndex >= 1) {
+    var probe = null;
+    try { probe = app.project.item(args.compIndex); } catch (eProbe) { probe = null; }
+    if (!probe || !(probe instanceof CompItem)) {
+      var kind = probe ? _projectItemKindStr(probe) : 'missing';
+      var pname = probe ? _safeProp(probe, 'name', '?') : '';
+      return _okStr(_stringify({
+        resolved: false,
+        reason: 'Item at index ' + args.compIndex + ' is ' + kind +
+                (pname ? (' "' + pname + '"') : '') +
+                ', not a composition. Pick an itemIndex from `available_compositions` and call again, or use compName.',
+        available_compositions: _availableCompositionsList()
+      }));
+    }
+  }
   var ctx = _resolveCompAndLayer({ compIndex: args.compIndex, compName: args.compName });
   var c = ctx.comp;
   var layers = [];
@@ -2794,6 +2936,16 @@ function _applyToLayer(targetLayer, snapshot, targetComp, opts, warningsOut) {
       _applyAnimNode(trp, snapshot.timeRemap, targetComp, opts, warningsOut);
     } catch (eTR) {}
   }
+  // 7. audio (Audio Levels keyframes / mute / etc).
+  if (snapshot.audio) {
+    try {
+      var ap = targetLayer.property('ADBE Audio Group');
+      if (ap) {
+        _wipeGroupKeys(ap);
+        _applyGroupNode(ap, snapshot.audio, targetComp, opts, warningsOut);
+      }
+    } catch (eAu) { warningsOut.push('Audio apply: ' + (eAu.message || eAu)); }
+  }
 }
 
 // One-call transfer: source → target inside a single bridge invocation.
@@ -2825,12 +2977,27 @@ AEAgent.transferLayerAnimation = function (args) {
   var warnings = [];
   var cloned = [];
 
-  // Detect layer styles for warning
+  // ADBE Layer Styles always exposes 10 placeholder slots on every layer —
+  // check enabled per child instead of numProperties to avoid false warnings.
   try {
     var ls = src.layer.property('ADBE Layer Styles');
-    if (ls && ls.numProperties > 1) {
-      warnings.push('Source has Layer Styles — they may not transfer fully (AE scripting limitation). ' +
-                    'If target also comes from the same PSD, its own styles remain intact.');
+    if (ls) {
+      var hasActiveStyle = false;
+      for (var lsi = 1; lsi <= ls.numProperties; lsi++) {
+        var styleProp = null;
+        try { styleProp = ls.property(lsi); } catch (eLsi) { continue; }
+        if (!styleProp) continue;
+        var mn = '';
+        try { mn = String(styleProp.matchName || ''); } catch (eMn) { mn = ''; }
+        if (mn.indexOf('Blending Options') !== -1) continue;
+        try {
+          if (styleProp.enabled === true) { hasActiveStyle = true; break; }
+        } catch (eEn) {}
+      }
+      if (hasActiveStyle) {
+        warnings.push('Source has Layer Styles — they may not transfer fully (AE scripting limitation). ' +
+                      'If target also comes from the same PSD, its own styles remain intact.');
+      }
     }
   } catch (eLs) {}
 
@@ -2914,12 +3081,15 @@ AEAgent.transferLayerAnimation = function (args) {
     } catch (eTM) { warnings.push('Track matte: ' + (eTM.message || eTM)); }
   }
 
-  return _okStr(_stringify({
+  // Zero-noise: omit warnings field entirely when empty so the model has no
+  // hook to comment on a non-issue.
+  var _result = {
     source: { compName: src.comp.name, layerIndex: src.layer.index, layerName: src.layer.name },
     target: { compName: tgt.comp.name, layerIndex: tgt.layer.index, layerName: tgt.layer.name },
-    clonedLayers: cloned,
-    warnings: warnings
-  }));
+    clonedLayers: cloned
+  };
+  if (warnings.length) _result.warnings = warnings;
+  return _okStr(_stringify(_result));
 };
 
 // Remove markers from a layer.
@@ -3052,4 +3222,4 @@ function aeagent_call(method, argsJson, isMutation) {
   }
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v31'; }
+function aeagent_loaded() { return 'aeagent_bridge_v32'; }

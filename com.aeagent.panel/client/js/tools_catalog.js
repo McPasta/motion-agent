@@ -135,9 +135,15 @@
                    'workArea, bgColor) plus a flat layer list with ' +
                    '{index, name, kind, enabled, inPoint, outPoint, parentIndex}. ' +
                    'Defaults to the active comp if compIndex/compName omitted. ' +
-                   'Use ae_get_layer_info for per-layer detail (keyframes, effects, etc.).',
+                   'Use ae_get_layer_info for per-layer detail (keyframes, effects, etc.). ' +
+                   'NOTE on compIndex: it is the project-item-index — the position of the ' +
+                   'item in the Project panel (compositions, footage, folders are all ' +
+                   'numbered together). It is NOT "the Nth composition". If unsure of ' +
+                   'the right index, call ae_list_compositions first. ' +
+                   'If the response has `resolved: false`, the requested item was not a ' +
+                   'composition — pick an itemIndex from `available_compositions` and call again.',
       inputSchema: function (z) { return {
-        compIndex: z.number().int().positive().optional().describe('Project item index. Default: active comp.'),
+        compIndex: z.number().int().positive().optional().describe('Project-item-index (position in Project panel, mixed across all item types). Default: active comp.'),
         compName:  z.string().optional().describe('Comp name. Alternative to compIndex.')
       }; },
       labels: {
