@@ -72,45 +72,36 @@
 
   // Persisted across panel reloads / AE restarts. Survives chat creation,
   // chat deletion, anything — model choice and thinking config are global,
-  // not per-chat.
-  var SETTINGS_KEY = 'ae_settings_v1';
-
+  // not per-chat. Persisted via AEAgentSettings (settings.js) which preserves
+  // unrelated keys (vision/mode/etc added by later stages).
   function persistState() {
-    try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify({
-        modelId: state.modelId,
-        thinkingEnabled: state.thinkingEnabled,
-        effortLevel: state.effortLevel
-      }));
-    } catch (e) {}
+    global.AEAgentSettings.setMany({
+      modelId:         state.modelId,
+      thinkingEnabled: state.thinkingEnabled,
+      effortLevel:     state.effortLevel
+    });
   }
 
   function loadPersistedState() {
-    try {
-      var raw = localStorage.getItem(SETTINGS_KEY);
-      if (!raw) return;
-      var saved = JSON.parse(raw);
-      if (!saved || typeof saved !== 'object') return;
+    var savedModelId = global.AEAgentSettings.get('modelId', null);
+    var m = savedModelId ? modelById(savedModelId) : null;
+    if (m) {
+      state.modelId    = m.id;
+      state.modelLabel = m.label;
+    }
 
-      // Validate saved model still exists in MODELS list (handles old configs).
-      var m = modelById(saved.modelId);
-      if (m) {
-        state.modelId    = m.id;
-        state.modelLabel = m.label;
-      }
+    var savedThinking = global.AEAgentSettings.get('thinkingEnabled', null);
+    if (typeof savedThinking === 'boolean') {
+      state.thinkingEnabled = savedThinking;
+    }
 
-      if (typeof saved.thinkingEnabled === 'boolean') {
-        state.thinkingEnabled = saved.thinkingEnabled;
-      }
-
-      // Validate saved effort still belongs to the (possibly fallback) model.
-      var allowed = effortsForModel(state.modelId).map(function (e) { return e.level; });
-      if (allowed.indexOf(saved.effortLevel) >= 0) {
-        state.effortLevel = saved.effortLevel;
-        var match = ALL_EFFORTS.filter(function (e) { return e.level === saved.effortLevel; })[0];
-        if (match) state.effortLabel = match.label;
-      }
-    } catch (e) {}
+    var savedEffort = global.AEAgentSettings.get('effortLevel', null);
+    var allowed = effortsForModel(state.modelId).map(function (e) { return e.level; });
+    if (savedEffort && allowed.indexOf(savedEffort) >= 0) {
+      state.effortLevel = savedEffort;
+      var match = ALL_EFFORTS.filter(function (e) { return e.level === savedEffort; })[0];
+      if (match) state.effortLabel = match.label;
+    }
   }
 
   function updatePillLabel() {

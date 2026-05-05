@@ -416,13 +416,13 @@ AEAgent.setProperty = function (args) {
 // Set or remove an expression on a property.
 // args: { layerIndex?|layerName?, compIndex?|compName?, propertyPath, expression }
 // Pass empty string "" to remove.
-AEAgent.addExpression = function (args) {
+AEAgent.setExpression = function (args) {
   args = args || {};
   if (typeof args.propertyPath !== 'string' || !args.propertyPath.length) {
-    throw new Error('addExpression: propertyPath required');
+    throw new Error('setExpression: propertyPath required');
   }
   if (typeof args.expression !== 'string') {
-    throw new Error('addExpression: expression must be a string ("" to remove)');
+    throw new Error('setExpression: expression must be a string ("" to remove)');
   }
   var ctx = _resolveCompAndLayer(args);
   var prop = _walkPropertyPath(ctx.layer, args.propertyPath);
@@ -1088,116 +1088,6 @@ AEAgent.applyEasyEase = function (args) {
     type: type,
     easeIn:  _coerceEaseSpec(args.easeIn),
     easeOut: _coerceEaseSpec(args.easeOut)
-  }));
-};
-
-// ── 7.4 Expressions ───────────────────────────────────────────────────────────
-
-// args: { layerIndex?|layerName?, compIndex?|compName?, propertyPath }
-AEAgent.removeExpression = function (args) {
-  args = args || {};
-  if (typeof args.propertyPath !== 'string' || !args.propertyPath.length) {
-    throw new Error('removeExpression: propertyPath required');
-  }
-  var ctx = _requireLayer(args);
-  var prop = _walkPropertyPath(ctx.layer, args.propertyPath);
-  _capabilityCheck(prop, 'expression');
-  prop.expression = '';
-  return _okStr(_stringify({
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    property: args.propertyPath,
-    expressionEnabled: _safeProp(prop, 'expressionEnabled', false)
-  }));
-};
-
-// args: { layerIndex?|layerName?, compIndex?|compName?, propertyPath,
-//         frequency?, amplitude?, octaves?, ampMult? }
-// Defaults match AE's wiggle() defaults (octaves=1, ampMult=0.5).
-AEAgent.addWiggle = function (args) {
-  args = args || {};
-  if (typeof args.propertyPath !== 'string' || !args.propertyPath.length) {
-    throw new Error('addWiggle: propertyPath required');
-  }
-  var freq = (typeof args.frequency === 'number') ? args.frequency : 2;
-  var amp  = (typeof args.amplitude === 'number') ? args.amplitude : 50;
-  var oct  = (typeof args.octaves   === 'number') ? args.octaves   : 1;
-  var ampm = (typeof args.ampMult   === 'number') ? args.ampMult   : 0.5;
-  var ctx = _requireLayer(args);
-  var prop = _walkPropertyPath(ctx.layer, args.propertyPath);
-  _capabilityCheck(prop, 'expression');
-  var expr = 'wiggle(' + freq + ', ' + amp + ', ' + oct + ', ' + ampm + ')';
-  prop.expression = expr;
-  return _okStr(_stringify({
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    property: args.propertyPath,
-    expression: expr
-  }));
-};
-
-// args: { layerIndex?|layerName?, compIndex?|compName?, propertyPath,
-//         direction?: 'out'|'in' (default 'out'),
-//         type?: 'cycle'|'pingpong'|'offset'|'continue' (default 'cycle'),
-//         numKeyframes?: number (default 0 = all) }
-AEAgent.addLoop = function (args) {
-  args = args || {};
-  if (typeof args.propertyPath !== 'string' || !args.propertyPath.length) {
-    throw new Error('addLoop: propertyPath required');
-  }
-  var dir  = String(args.direction || 'out').toLowerCase();
-  var type = String(args.type || 'cycle').toLowerCase();
-  var n    = (typeof args.numKeyframes === 'number') ? args.numKeyframes : 0;
-  if (dir !== 'in' && dir !== 'out') {
-    throw new Error('addLoop: direction must be "in" or "out"');
-  }
-  if (type !== 'cycle' && type !== 'pingpong' && type !== 'offset' && type !== 'continue') {
-    throw new Error('addLoop: type must be cycle|pingpong|offset|continue');
-  }
-  var ctx = _requireLayer(args);
-  var prop = _walkPropertyPath(ctx.layer, args.propertyPath);
-  _capabilityCheck(prop, 'expression');
-  var fn = (dir === 'in') ? 'loopIn' : 'loopOut';
-  var expr = fn + '("' + type + '"' + (n > 0 ? (', ' + n) : '') + ')';
-  prop.expression = expr;
-  return _okStr(_stringify({
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    property: args.propertyPath,
-    expression: expr
-  }));
-};
-
-// args: { layerIndex?|layerName?, compIndex?|compName?,
-//         controlType: 'slider'|'point'|'angle'|'checkbox'|'color'|'layer'|'point3d',
-//         name? }
-// Adds an Expression Control effect to the layer. Used for rigs — one
-// control drives multiple properties via expressions referencing it.
-AEAgent.addExpressionControl = function (args) {
-  args = args || {};
-  var t = String(args.controlType || '').toLowerCase();
-  var matchMap = {
-    'slider':   'ADBE Slider Control',
-    'point':    'ADBE Point Control',
-    'angle':    'ADBE Angle Control',
-    'checkbox': 'ADBE Checkbox Control',
-    'color':    'ADBE Color Control',
-    'layer':    'ADBE Layer Control',
-    'point3d':  'ADBE Point3D Control'
-  };
-  if (!matchMap.hasOwnProperty(t)) {
-    throw new Error('addExpressionControl: controlType must be slider|point|angle|checkbox|color|layer|point3d');
-  }
-  var ctx = _requireLayer(args);
-  var effects = ctx.layer.property('ADBE Effect Parade');
-  if (!effects) throw new Error('Layer has no Effects group.');
-  var fx = effects.addProperty(matchMap[t]);
-  if (typeof args.name === 'string' && args.name.length) fx.name = args.name;
-  return _okStr(_stringify({
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    control: {
-      type: t,
-      matchName: matchMap[t],
-      name: fx.name,
-      indexInEffects: fx.propertyIndex
-    }
   }));
 };
 
@@ -3162,4 +3052,4 @@ function aeagent_call(method, argsJson, isMutation) {
   }
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v30'; }
+function aeagent_loaded() { return 'aeagent_bridge_v31'; }

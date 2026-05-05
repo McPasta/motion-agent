@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.0.1)
+# AE-AI-Agent — техническое описание плагина (v1.0.2)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -18,7 +18,7 @@
 **Главная отличительная черта v1.0.1** — авторизация **через OAuth Pro/Max-подписки Anthropic'а**, без API-ключа. Юзер уже вошёл в Claude CLI один раз — плагин использует его сессию.
 
 **Что умеет на v1.0.1:**
-- Создавать слои (solid, text, shape, null, adjustment, camera, light), композиции, прекомпы.
+- Создавать слои (solid, text, shape, null, adjustment, camera, light) и новые композиции (precompose из выделенных пока не реализован).
 - Управлять transform, blend mode, parent-связями, видимостью, 3D, motion blur, track matte.
 - Ставить keyframes и easing (включая custom speed/influence), менять интерполяцию.
 - Применять и настраивать любые эффекты (~700+ из AE), включая 3rd-party.
@@ -26,8 +26,8 @@
 - Создавать и анимировать маски (vertices/tangents/path keyframes).
 - Создавать text animators с keyframes на selector offset (letter-by-letter reveals).
 - Управлять Time Remap, time stretch, маркерами.
-- **Animation Transfer** (флагман-фича): копировать всю анимацию между слоями, включая родителей-rig'и, эффекты с keyframes, expressions, маркеры с hidden plugin-payload (Animation Composer). One-call в пределах сессии или snapshot+apply через JSON для портативности.
-- Read-only исследование проекта: список комп, дамп property tree, детальный snapshot слоя с opt-in флагами (transform, effects, masks, text, timeRemap, audio, keyframes, expressions, parentChain, trackMatte, markers).
+- **Animation Transfer** (флагман-фича): копировать анимацию между слоями в одном вызове — Transform / Effects / Markers (с hidden plugin-payload Animation Composer) / Time Remap / Parent chain / Layer attrs. Auto-clone track matte source-слоя в v30. JSON-snapshot путь удалён в v28 (см. §13). **Известные пропуски в apply** (snapshot собирает, но не применяет): masks / text / audio / blendingMode.
+- Read-only исследование проекта: список комп, дамп property tree, детальный snapshot слоя с opt-in флагами (`transform`, `effects`, `masks`, `text`, `timeRemap`, `audio`, `keyframes`, `expressions`).
 - Escape hatch — `ae_eval_jsx` для произвольного ExtendScript когда нет подходящего bounded-tool.
 
 ---
@@ -37,65 +37,103 @@
 ```
 c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── PLUGIN_OVERVIEW.md          ← этот файл
-├── BACKLOG.md                   ← план будущих фич
-├── AE-MCPs/                     ← reference-репозитории open-source AE-MCP проектов (для исследования)
+├── BACKLOG.md                   ← план будущих фич (пре-релизные задачи)
+├── README.md                    ← инструкции по установке и запуску для разработчика
+├── Design/                      ← дизайн-наработки, мокапы
+├── docs/                        ← дополнительная документация
+├── scripts/                     ← install-dev.ps1, probe-claude.ps1, uninstall-dev.ps1
 └── com.aeagent.panel/           ← собственно CEP-extension
     ├── CSXS/manifest.xml        ← CEP-манифест: ID, версии, panel-параметры
-    ├── index.html               ← UI shell, подключает скрипты в нужном порядке
+    ├── package.json             ← deps (MCP SDK / zod), version 0.1.0 (independent от plugin-version)
+    ├── package-lock.json        ← npm lockfile
+    ├── node_modules/            ← MCP SDK, zod (gitignored)
+    ├── icons/                   ← иконки плагина для AE
+    ├── scripts/smoke-mcp.js     ← smoke-тест MCP-сервера
+    ├── .debug                   ← debug-флаг для CEP
     ├── host/
-    │   ├── bridge.jsx           ← ExtendScript bridge (~2500 строк, ВСЕ AE-операции)
+    │   ├── bridge.jsx           ← ExtendScript bridge (~3165 строк, ВСЕ AE-операции)
     │   └── jsx_includes/        ← вспомогательные JSX-фрагменты при необходимости
     └── client/
+        ├── index.html           ← UI shell, подключает скрипты в нужном порядке
+        ├── lib/CSInterface.js   ← Adobe CEP-библиотека (включена в репо)
         ├── css/
         │   ├── tokens.css       ← дизайн-токены (цвета, отступы, шрифты)
         │   └── panel.css        ← общие стили компонентов
         └── js/
-            ├── bootstrap.js     ← инициализация: detection node/cli, проверки авторизации
-            ├── auth.js          ← UI поверх `claude /logout`, `claude` инфо
-            ├── config.js        ← статичные конфиг-параметры (адрес MCP-сервера и т.д.)
-            ├── cs.js            ← CSInterface helper (evalScript wrapper)
-            ├── cli.js           ← запуск `claude` процесса, парсинг JSONL stream, system prompt
-            ├── mcp_server.js    ← локальный HTTP MCP-сервер, регистрирует инструменты
-            ├── tools_catalog.js ← single source of truth для всех MCP-tools (~38 шт)
+            ├── config.js        ← пути к Claude binary (PROBE_PATHS, BUNDLED_CLAUDE, BIN_DIR), MIN_CLAUDE_VERSION, install-PS1 URL
+            ├── settings.js      ← централизованный AEAgentSettings store над localStorage['ae_settings_v1'] (get/set/setMany/migrate)
+            ├── cs.js            ← CSInterface helper (evalScript wrapper, JSON parse + ok-validation)
+            ├── bootstrap.js     ← probe Claude binary + auto-download через `irm | iex` если не найден
+            ├── auth.js          ← OAuth-логин из панели, watcher на credentials.json, status detection
+            ├── cli.js           ← запуск `claude` процесса, парсинг JSONL stream, system prompt (модульные блоки + template-substitution)
+            ├── tools_catalog.js ← single source of truth для всех MCP-tools (48 шт), глобалы AEAgentTools и AEAgentToolsByName
+            ├── mcp_server.js    ← локальный HTTP MCP-сервер (stateless, server-per-request), loopback-only
             ├── tool_labels.js   ← резолвер RU-фраз для status-row из каталога
-            ├── chat_store.js    ← персистенс чатов в localStorage (`ae_chats_v1`)
+            ├── chat_store.js    ← персистенс чатов в localStorage (`ae_chats_v1`), Store.subscribe API
             ├── sidebar.js       ← drawer с провайдерами, аккаунтом, чатами, скриптами
-            ├── composer.js      ← textarea + send, model picker, effort slider
+            ├── composer.js      ← textarea + send, model picker, effort slider, thinking toggle
             ├── chat.js          ← основная логика чата, status-row turn-based, send pipeline
-            └── main.js          ← wire-up: связывает sidebar/composer/chat в одно
+            └── main.js          ← wire-up: cep_node-чек, bootstrap, sidebar, composer, chat
 ```
+
+Реальный порядок подключения скриптов в `index.html` (важен для зависимостей): `lib/CSInterface.js → config.js → settings.js → cs.js → bootstrap.js → auth.js → cli.js → tools_catalog.js → mcp_server.js → tool_labels.js → chat_store.js → sidebar.js → composer.js → chat.js → main.js`. Замечания: `config.js` ПЕРЕД `cs.js` (cs.js использует константы); `settings.js` ПЕРЕД `composer.js` (composer читает/пишет настройки через AEAgentSettings); `tools_catalog.js` ПЕРЕД `mcp_server.js` (иначе при регистрации каталог ещё не определён).
 
 ---
 
 ## §3. Bootstrap-флоу
 
-При первой загрузке панели (открытие через AE menu Window → Extensions → AE-AI-Agent):
+При первой загрузке панели (открытие через AE menu Window → Extensions → AE-AI-Agent) выполняется последовательность из 7 шагов. Состояние UI переключается между несколькими `#state-*` div'ами в `index.html` — `state-probing`, `state-downloading`, `state-bootfailed`, `state-authchecking`, `state-loggedout`, `state-loggingin`, `state-loginfailed`, `state-chat`. Никакого единого `#state-error` нет.
 
-1. `index.html` подгружает скрипты в порядке: tokens.css → panel.css → cs.js → config.js → bootstrap.js → auth.js → cli.js → mcp_server.js → tools_catalog.js → tool_labels.js → chat_store.js → sidebar.js → composer.js → chat.js → main.js. Порядок важен (более низкоуровневые модули должны быть готовы к моменту инициализации высокоуровневых).
+1. **`main.js:181-186` проверяет `cep_node`.** Если undefined — fatal `state-bootfailed` (CEP-runtime не дал Node.js окружения, что-то поломано в Adobe или в `manifest.xml`).
 
-2. `bootstrap.js`:
-   - Проверяет наличие Node.js окружения (CEP-плагины используют `cep_node`, ноду в Adobe-runtime).
-   - Проверяет наличие `claude` CLI в PATH (через `child_process.spawnSync('claude', ['--version'])`).
-   - Проверяет авторизацию (через `claude` info-команду или попытку запросить дешёвую операцию).
-   - Если что-то не сработало — показывается `#state-error` с диагностикой и кнопкой Retry.
-   - При успехе вызывается `Chat.init()` (главный старт чата).
+2. **`Sidebar.init()`** — sidebar инициализируется ДО bootstrap'а (чтобы UI был готов на момент когда придут данные авторизации).
 
-3. Параллельно поднимается локальный MCP-сервер (`mcp_server.js`) на динамическом порту, готовый принимать вызовы инструментов от Claude.
+3. **Bootstrap probe** (`bootstrap.js`). Ищет Claude binary через `execFileSync(p, ['--version'])` по списку `Config.PROBE_PATHS`:
+   - `BUNDLED_CLAUDE` (`PLUGIN_DATA_DIR/bin/claude.exe` — первый кандидат, проверяется через `fs.existsSync`)
+   - `where claude` (PATH-резолв)
+   - `~\.local\bin\claude.exe`
+   - `%APPDATA%\npm\claude.cmd`
+   
+   Также проверяется `MIN_CLAUDE_VERSION = '2.0.0'` через regex по выводу.
+
+4. **Auto-download** если бинарь не найден или старее минимума. UI переключается в `state-downloading`, в фоне через PowerShell-spawn запускается `irm https://claude.ai/install.ps1 | iex` с live-логом stdout. После завершения — re-probe. При неудаче — `state-bootfailed` с retry-кнопкой и подсказкой ручной установки.
+
+5. **Auth-detect** (`Auth.detectAuth` → spawn `claude auth status --json`). Ответ — `{loggedIn, email, subscriptionType, orgId, orgName, authMethod}`. Если `loggedIn === false` — UI в `state-loggedout` с кнопкой «Войти». См. §4.
+
+6. **`Mcp.start()` — последовательно после auth-success** (НЕ параллельно с bootstrap). Поднимает локальный HTTP-сервер на динамическом порту (`mcp_server.js`). Если падает — `doInitChat(null)` всё равно зовётся, чат запускается **без AE-tools** (graceful fallback — юзер может разговаривать с моделью, но Claude не сможет управлять AE).
+
+7. **`Chat.init()`** через `enterChat() → doInitChat(mcpInfo)` в `main.js:69-103`. UI переключается в `state-chat`.
 
 ---
 
 ## §4. Авторизация
 
-Плагин **не использует Anthropic API-ключ**. Вместо этого:
-- Юзер один раз делает `claude` в терминале и проходит OAuth в браузере (Pro/Max-подписка).
-- CLI сохраняет refresh-токен в `~/.claude/` (стандартное поведение).
-- Плагин при каждом запросе просто запускает `claude` процесс — он сам подтянет сохранённую сессию.
+Плагин **не использует Anthropic API-ключ**. Авторизация — через OAuth Claude.ai Pro/Max-подписки.
 
-**UI:**
-- В sidebar в account-card отображается email (читается через `claude` info или из хранилища).
-- Кнопка «Выйти» вызывает `claude /logout` (внешняя команда), затем перезапускает bootstrap-проверку.
+**Логин из самой панели** (юзеру НЕ нужно идти в терминал):
+- В `state-loggedout` есть кнопка «Войти». Клик → `Auth.triggerLogin()` → spawn `claude auth login --claudeai` с скрытой консолью.
+- Параллельно запускаются **два независимых механизма** обнаружения завершения логина:
+  1. **`fs.watch`** на **директории** `~/.claude/` (не на самом файле — у Windows fs.watch на конкретный файл нестабилен) с фильтром `filename.indexOf('credentials') !== -1`.
+  2. **`setInterval(recheck, 2000)`** — поллер каждые 2 секунды как страховка если watcher пропустит событие.
+- Общий таймаут — 180 секунд.
+- При early-exit silent-процесса (в течение 3 секунд после spawn — `setTimeout(earlyExitTimer, 3000)`) или error-event'е — fallback на видимое console-окно (`claude auth login --claudeai` без скрытой консоли) для ручного завершения OAuth.
+- Когда credentials.json появляется — UI переходит в `state-chat`, поднимается MCP, инициализируется чат.
 
-**Что делать если CLI не установлен:** в `#state-error` показывается ссылка на инструкции установки.
+**Detect статуса** через `claude auth status --json` (`Auth.detectAuth`). Враппер возвращает:
+```js
+{ state: 'LOGGED_IN' | 'LOGGED_OUT', email: string, subscriptionType: string, orgId: string, orgName: string, authMethod: string }
+```
+Поле `state` — строковый дискриминатор (НЕ boolean). Сырой ответ `claude auth status --json` имеет поле `loggedIn: bool`, но враппер транслирует его в `state` для удобства switch-case.
+
+**Logout** — кнопка «Выйти» в sidebar account-card:
+1. Если активен CLI-turn (`Cli.isBusy()`) — сразу обрывается через `Cli.abort()`.
+2. Запускается `claude auth logout` (subcommand, НЕ `claude /logout`).
+3. Если subcommand упал — fallback: rename `~/.claude/.credentials.json → .bak.<timestamp>`.
+4. UI переключается в `state-loggedout`.
+
+**Точное расположение creds** — `Config.CREDS_FILE = ~/.claude/.credentials.json` (с точкой в начале имени файла).
+
+**Если CLI не установлен** — bootstrap сам **скачивает** через `irm https://claude.ai/install.ps1 | iex` (см. §3 шаг 4). Юзеру не нужно делать ничего вручную.
 
 ---
 
@@ -124,10 +162,12 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 
 ### Типы сообщений (поле `role`)
 - `user` — текст юзера. `{role:'user', text}`.
-- `asst` — ответ Claude (стримится по дельтам через `appendToLastAssistant`). `{role:'asst', text, error?}`.
-- `turn` — multi-event tool-row (см. §8). `{role:'turn', events:[...]}`.
+- `asst` — ответ Claude (стримится по дельтам через `appendToLastAssistant`). `{role:'asst', text, error?: true}`. Поле `error: true` ставится когда CLI вернул ошибку (для красного оформления сообщения).
+- `turn` — multi-event tool-row (см. §7). `{role:'turn', events:[...]}`.
 - `interrupt` — короткая курсивная плашка «Процесс прерван» под turn'ом, появляется когда юзер нажал stop. `{role:'interrupt'}`.
-- `status` — legacy single-event row из ранних версий, поддерживается на read-only в `rerenderFromStore`.
+- `status` — legacy single-event row из ранних версий, поддерживается на read-only в `rerenderFromStore`. Содержит поля `{label, state, errorDetails}`.
+
+**Подписка на изменения** — `chat_store.js` экспортирует `Store.subscribe(callback)` API. Sidebar использует это чтобы перерисовываться когда чаты создаются/удаляются/обновляются.
 
 ### Multi-turn (память Claude между сообщениями в одном чате)
 Каждый чат хранит `sessionId`. Когда юзер пишет следующее сообщение в существующем чате, `cli.js` запускает `claude` с флагом `--resume <sessionId>`. Claude подгружает свой полный контекст разговора (буквально весь backlog turn'ов) и продолжает с того места.
@@ -148,7 +188,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 Чат без сообщений в sidebar **не показывается**. Логика в `sidebar.js` (фильтрует `chats.filter(c => c.messages.length > 0)` при рендере списка). В storage он остаётся (это нормально).
 
 ### Очистка чата (веник)
-Через bottom-bar `+` → «Очистить чат». Вызывает `Store.clearMessages(id)`:
+Через `.composer-bar` `+` popover → «Очистить чат». Вызывает `Store.clearMessages(id)`:
 - `messages = []`
 - `sessionId = null` (теряем контекст у Claude)
 - `title = 'Новый чат'`
@@ -161,59 +201,105 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ### Структура DOM
 ```
 .app
-├── .topbar          ☰ menu  +  newChatBtn (правый край)
+├── .topbar
+│   ├── ☰ menu
+│   ├── .logo-lock        логотип + название «AE-AI-Agent»
+│   ├── .ver              бейдж версии «v1.0.2»
+│   └── newChatBtn        + (правый край)
 ├── .body
+│   ├── #state-probing       boot: probe Claude binary
+│   ├── #state-downloading   boot: auto-download CLI с live-логом PS-вывода
+│   ├── #state-bootfailed    boot fail с retry + manual install hint
+│   ├── #state-authchecking  detecting auth status
+│   ├── #state-loggedout     login button
+│   ├── #state-loggingin     ожидание OAuth (silent или console fallback)
+│   ├── #state-loginfailed   login fail с retry
 │   └── #state-chat
-│       ├── .messages    список сообщений
-│       └── .composer    textarea + send-кнопка + bottom-bar
-├── #sidebar.drawer  overlay drawer, всегда поверх (не inline)
-└── #state-error     boot-time fallback
+│       ├── .messages        список сообщений
+│       └── .composer
+│           ├── .composer-input-row     textarea + sendBtn + #composerPlaceholder
+│           └── .composer-bar           + popover слева, model-pill справа
+└── <details id="diagWrap" hidden>      скрытый <pre id="diag"> с диагностическим логом
+
+# Вне .app
+#drawerSidebar.drawer-sidebar    overlay drawer, всегда поверх (не inline)
+#drawerBackdrop.drawer-backdrop  затемняющий фон под drawer'ом
+#modalBackdrop + #modal          для модалок (диагностика, потенциально другие)
 ```
 
 ### Дизайн-токены
-`client/css/tokens.css` (скопированы из дизайн-системы Claude). Тема `theme-purple` фиксированно установлена на `<body>`. Будущая поддержка тем — через смену класса.
+`client/css/tokens.css`. Тема `theme-purple` установлена на `<body>` через CSS-класс. Будущая поддержка светлой темы — через смену класса.
 
 Ключевые токены:
-- `--bg-0`, `--bg-1`, `--surface-1`, `--surface-2` — слои фона
-- `--text-1`, `--text-2`, `--text-mute` — иерархия текста
-- `--accent` — фиолетовый бренд (актив, send-кнопка)
-- `--error: #D9544E` — мягкий красный для ошибок (specifically softer than the original #F85149)
+- **Фон/поверхности:** `--bg`, `--surface-1`, `--surface-2`, `--surface-3`, `--surface-4` (иерархия от самого низкого слоя к самому верхнему).
+- **Текст:** `--text-primary`, `--text-secondary`, `--text-muted`, `--text-disabled`.
+- **Акценты:** `--accent` (default = `var(--accent-orange)`), переключение в фиолетовый через класс `.theme-purple` на body. Также есть `--accent-teal` и `--accent-orange` напрямую.
+- `--error: #D9544E` — мягкий красный для ошибок.
 
 ### Топ-бар
 - ☰ — открывает sidebar drawer.
 - `+` справа — создаёт новый чат (тот же `Store.createChat()`).
 
 ### Sidebar (drawer)
-Открывается оверлеем. Содержит:
-- **Provider tabs** — Anthropic (active), Gemini / OpenAI / Ollama (disabled с тултипом «Появится в v1.x»).
-- **Account-card** — email юзера + кнопка «Выйти».
-- **Заголовок «Чаты»** + `+` справа от него.
-- **Список чатов** — каждая строка: title, trash-иконка справа.
+Открывается оверлеем. Структура (по секциям в `sidebar.js`):
+- **Drawer-head** — лейбл «Меню» + кнопка-крестик закрытия.
+- **Секция «API провайдер»** — содержит обе подсекции в одном `.sb-section`:
+  - **Provider tabs** — Anthropic (active), Gemini / OpenAI / Ollama (disabled с тултипом «Появится в v1.x»).
+  - **Account-card** — аватарка с инициалом + подпись «Вошли как» + email юзера + кнопка «Выйти».
+- **Секция «Чаты»** — заголовок + `+` справа.
+  - Список чатов — каждая строка: title, trash-иконка справа.
   - Клик по строке → активирует этот чат.
   - Клик по trash → confirm + удаление.
   - Только чаты с `messages.length > 0` показываются.
-- **Заголовок «Сохранённые скрипты»** — placeholder, реализация в backlog.
+- **Секция «Сохранённые скрипты»** — placeholder с подписью «Появится в v1.x», реализация в плане текущего раунда обновлений.
+
+Sidebar подписывается на изменения chat-стора через `Store.subscribe(callback)` API (chat_store.js).
+
+**Тонкость:** `appendToLastAssistant` (для дельт текста ассистента) намеренно НЕ вызывает `notify()` — иначе sidebar бы перерисовывался на каждой токен-дельте, что дорого. Поэтому подписчики получают апдейт только когда сообщение завершено (или заголовок чата меняется), не на streaming.
 
 ### Composer
-- Textarea (multi-line, авто-resize до пары строк).
-- Send-кнопка справа: квадрат с rounded corners. Серая когда textarea пуста, фиолетовая когда есть текст. **Превращается в красную stop-кнопку** во время отправки.
-- **Bottom-bar:**
-  - Слева `+` → popover-меню: «Очистить чат» (с веником) и «Диагностика» (с EKG-иконкой).
-  - Справа model-pill (текстом «Sonnet 4.6», цветовая точка соответствует модели). Клик → popover с выбором модели и Усилием.
+- **Textarea** в `.composer-input-row` (multi-line, авто-resize 38-120px ≈ 5-6 строк).
+- **`#composerPlaceholder`** — кастомный placeholder поверх textarea (показывается/прячется в зависимости от `value.length`).
+- **Send-кнопка** справа в `.composer-input-row`: квадрат с rounded corners. Серая когда textarea пуста, акцентная (фиолетовая) когда есть текст. **Превращается в красную stop-кнопку** во время отправки.
+- **`.composer-bar`** (НЕ «bottom-bar» как класс):
+  - Слева `+` → popover-меню (`plus-popover` класс): «Очистить чат» (с веником) и «Диагностика» (с EKG-иконкой).
+  - Справа model-pill (текстом «Sonnet 4.6», цветовая точка с пульсацией idle/streaming, цвет соответствует **уровню Усилия** через `data-level` атрибут — НЕ модели). Клик → popover с выбором модели + toggle «Мышление» + слайдер Усилия.
 
 ### Model picker (composer popover)
-- **Opus 4.7** — gold + glow (брендовый «топ»). Доступны 5 уровней Усилия (None / Low / Medium / High / X-High).
-- **Sonnet 4.6** — steel-blue. 4 уровня Усилия (без X-High).
-- **Haiku 4.5** — dusty rose. Те же 4 уровня **но disabled** (`levelsActive: false` — слайдер серый, без подсветки активного уровня).
-- Иконки моделей — 12px sparkle Q-curve (общая семантика моделей Anthropic).
-- При hover на каждом уровне Усилия в slider'е — tooltip с цветной точкой и названием уровня.
+Popover содержит **три секции**:
+
+1. **Выбор модели** (три кнопки):
+   - **Opus 4.7** (id `claude-opus-4-7`) — gold + glow (брендовый «топ»).
+   - **Sonnet 4.6** (id `claude-sonnet-4-6`) — steel-blue.
+   - **Haiku 4.5** (id `claude-haiku-4-5-20251001`) — dusty rose / soft coral.
+   
+   Иконки моделей — 12px sparkle Q-curve (общая семантика моделей Anthropic).
+
+2. **Toggle «Мышление»** — вкл/выкл extended thinking. При выкл слайдер Усилия становится `disabled` (opacity 0.4, pointer-events none).
+
+3. **Слайдер «Усилие»** — уровни зависят от модели:
+   - **Opus**: `low / medium / high / xhigh / max` — 5 уровней. Уровень `max` отображается с glow-эффектом (брендовый топ).
+   - **Sonnet**: `low / medium / high / max` — 4 уровня (без xhigh).
+   - **Haiku**: те же 4 уровня **но disabled** (`levelsActive: false` — слайдер серый, без подсветки активного уровня).
+
+При hover на каждом уровне в slider'е — tooltip с цветной точкой и названием уровня.
 
 ### Settings persistence
-`composer.js` хранит в `localStorage['ae_settings_v1']`:
+Все настройки живут в `localStorage['ae_settings_v1']` и читаются/пишутся через **`AEAgentSettings`** (`client/js/settings.js`) — централизованный модуль с API:
+- `Settings.get(key, fallback)` — read одного поля.
+- `Settings.set(key, value)` — read-modify-write одного поля.
+- `Settings.setMany({key1:..., key2:...})` — read-modify-write нескольких полей одной операцией.
+- `Settings.migrate(mapper)` — для shape-миграций когда схема меняется.
+
+Read-modify-write — критично: модуль никогда не перезаписывает целый объект, только меняет указанные поля. Это значит что добавления будущих этапов (`vision: {...}` в этапе 8, `mode` в 12a) не затрутся при сохранении настроек композера.
+
+Текущие поля в `ae_settings_v1`:
 ```js
-{ modelId: 'sonnet-4-6', effortLevel: 'high', thinkingEnabled: true }
+{ modelId: 'claude-sonnet-4-6', effortLevel: 'medium', thinkingEnabled: false }
 ```
-Применяется при загрузке (refreshDotLevel применяет цвет точки на pill'е).
+Это **дефолтные** значения (Sonnet, medium effort, thinking off). Юзер меняет — `composer.js` зовёт `Settings.setMany(...)`.
+
+При загрузке (`loadPersistedState()`) — три отдельных `Settings.get(...)` с fallback'ами; невалидные значения (модель не в MODELS, effort недопустим для модели) откатываются на default-модель / первый допустимый уровень.
 
 ### Тултипы
 Единый стиль через `.tt-wrap` + `.tt`. Варианты позиционирования: `tt-left`, `tt-right`, `tt-bottom`, `tt-bottom-right`.
@@ -222,7 +308,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 - Без обводки.
 
 ### Диагностика
-По умолчанию скрыта (`<details id="diagWrap" hidden>`). Открывается через `+` → Диагностика → центральная модалка. Внутри показывается лог bootstrap-проверок, версия CLI, выбранная модель, путь к `claude`.
+По умолчанию скрыта (`<details id="diagWrap" hidden>`). Открывается через `+` → Диагностика → центральная модалка (`#modalBackdrop` + `#modal`, рендерятся вне `.app`). Внутри показывается `textContent` из скрытого `<pre id="diag">`, который заполняется через `diag()` в `main.js`. Содержит: host info, `node:`, `plugin-data:`, `creds-file:`, `bootstrap` (версия CLI + путь), `mcp ready` (порт), boot-логи. **Выбранной модели нет** в diag-выводе (она живёт в settings отдельно).
 
 ### Empty state
 Когда чат пустой — показывается «Добро пожаловать» + 3 chip-кнопки с примерами промптов («Создай красный солид TEST», «Расскажи что в моём проекте», «Применить wiggle на позицию активного слоя»). Клик по chip → подставляется в textarea.
@@ -294,60 +380,95 @@ head.addEventListener('click', function () {
 
 Запускает процесс `claude` для каждого user-сообщения. Пайплайн:
 
-1. Билдит флаги:
-   - `--mcp-config <path>` — путь к временному JSON-конфигу MCP-сервера (записывается на диск перед запуском, содержит `{mcpServers: {ae: {command/args или url}}}`).
-   - `--effort <level>` — выбранный effort из composer'а (none/low/medium/high/x-high).
-   - `--model <id>` — выбранная модель (`opus-4-7`, `sonnet-4-6`, `haiku-4-5`).
-   - `--permission-mode bypassPermissions` — Claude действует сразу, не спрашивает разрешений на tool-вызовы.
+1. **Билдит флаги:**
+   - `-p <userText>` — promot в командной строке (НЕ через stdin).
+   - `--output-format stream-json` — JSONL стрим в stdout.
+   - `--include-partial-messages` — content-block-deltas, чтобы можно было показывать текст по мере генерации.
+   - `--verbose` — для парсинга всех событий.
+   - `--append-system-prompt <SYSTEM_PROMPT>` — наш дополнительный system prompt поверх дефолтного у Claude CLI.
+   - `--disallowed-tools <DISALLOWED_BUILTIN_TOOLS>` — **критическая безопасность**: список встроенных Claude-tools которые отрезаются (см. ниже).
+   - `--permission-mode bypassPermissions` — Claude действует сразу, не спрашивает разрешений.
+   - `--mcp-config <path>` + `--strict-mcp-config` — путь к временному JSON-конфигу MCP-сервера (формат `{type: 'http', url: 'http://127.0.0.1:<port>/mcp'}` под именем `aebridge`). Strict-флаг отключает дефолтные MCP-серверы Claude CLI.
+   - `--model <id>` — опционально, выбранная модель (`claude-opus-4-7`, `claude-sonnet-4-6`, `claude-haiku-4-5`).
+   - `--effort <level>` — опционально, добавляется только если truthy (`low/medium/high/xhigh/max`).
    - `--resume <sessionId>` — добавляется только если у текущего чата есть sessionId.
-   - `--print` + JSONL output mode для парсинга stream'а.
 
-2. Передаёт user-промпт через stdin.
+2. **DISALLOWED_BUILTIN_TOOLS** (`cli.js:17-24`) — отрезаемые встроенные tools Claude'а: `Bash, BashOutput, KillShell, Read, Write, Edit, NotebookEdit, Glob, Grep, WebSearch, WebFetch, Task, SlashCommand, TodoWrite, ToolSearch`. Без этого Claude мог бы читать произвольные файлы юзера или сёрфить интернет — нам не нужно ни то ни другое.
 
-3. Парсит JSONL-output по строкам. Каждая строка — JSON-объект с типом:
-   - `system` (start of session, contains session_id) → событие `onSystem`.
-   - `assistant` (text or tool-use chunks) → дельтами через `onText` / `onToolUse`.
-   - `user` (tool-result чанки) → `onToolResult`.
-   - `result` (финал turn'а) → `onResult`.
+3. **Парсит JSONL stream** по строкам:
+   - **Текст-дельты** идут через `stream_event` с `inner.type === 'content_block_delta'` и `inner.delta.type === 'text_delta'` → callback `onText`. **НЕ через `assistant`-event**.
+   - `assistant`-event несёт ТОЛЬКО `tool_use` блоки (→ `onToolUse`) и финал → `onAssistantDone`.
+   - `user`-event несёт `tool_result` чанки → `onToolResult`. Также есть top-level fallback для `tool_use`/`tool_result` events (`cli.js:187-202`).
+   - `system`-event на старте сессии содержит `session_id` → callback `onSessionId`. `result`-event на финале turn'а тоже эмитит `session_id` через `onSessionId`.
+   - `result` → `onResult`.
 
 4. На stderr / нештатном exit → `onError` + `onExit`.
 
 ### System prompt
-Внутри `cli.js` — большой текстовый блок с инструкциями для Claude:
-- Биас на bounded tools, `ae_eval_jsx` только когда нет подходящего.
-- Не использовать `JSON.stringify` / `JSON.parse` в коде `eval_jsx` (нет нативного JSON в этом ExtendScript).
-- При запросах юзера про «выделенные слои» — звать `ae_get_selection` ПЕРВЫМ.
-- При неуверенности в путях AE-property — звать `ae_dump_property_tree` для точной структуры.
+Текст по-русски (юзер русский, моушн-дизайнер). С v1.0.x храним **не как монолитную строку**, а как **именованные блоки** в объекте `SYSTEM_PROMPT_BLOCKS` в `cli.js`. Финальный промпт собирается функцией `renderSystemPrompt()` склейкой блоков через `\n\n` + подстановка template-переменных из `SYSTEM_PROMPT_VARS`.
+
+Блоки сейчас три:
+1. **`identification`** — идентификация, целевой пользователь, формат ответа.
+2. **`tool_selection`** — РАБОТА С AE + ВЫБОР ИНСТРУМЕНТА (4 пункта) — приоритет bounded `ae_*` tools, `ae_eval_jsx` как последний ресорт.
+3. **`common_rules`** — НЕ читать `.aep` напрямую; просить открыть Composition panel если активной комп'ы нет; НЕ использовать `JSON.stringify/parse` в `ae_eval_jsx`; все изменения в undo-group; RGB 0..1.
+
+Будущие этапы добавляют новые блоки в этот же объект:
+- Этап 8 (Vision) → блок `vision_block` с описанием бюджета кадров (вставляется только когда vision включён).
+- Этап 12a (Режимы) → блок `mode_block` с правилами Plan/Normal/Q&A.
+
+**Template-переменные.** Поддерживается подстановка `{{var}}` по любому ключу из `SYSTEM_PROMPT_VARS`. Сейчас зарегистрирована только `user_language: 'Russian'` — но в текущем русском тексте промпта **не используется** (русское склонение «по-русски» не подменяется через простой `replace`). Переменная активируется в этапе 1c когда промпт переведут на английский (`User speaks {{user_language}}. Always respond in {{user_language}}.`).
+
+**Подсказки про конкретные tools** («звать `ae_get_selection` ПЕРВЫМ при упоминании выделенных», «использовать `ae_dump_property_tree` при неуверенности в путях») живут **НЕ в system prompt'е**, а в `description`-полях соответствующих tools в catalog'е. Например `ae_get_selection` description начинается с «Use this FIRST when the user refers to "this layer"...». Это паттерн tool-level guidance — Claude видит подсказки контекстно когда рассматривает каждый tool.
 
 ### Cancellation
-`Cli.abort()` → `process.kill()`. Флаг `userAborted` (см. §7) подавляет ложный exit-code-null error.
+`Cli.abort()` живёт в `cli.js`, флаг `userAborted` живёт в `chat.js` (`chat.js:22, 99, 185, 322`). При abort вызывается `child.kill()` (на Windows = SIGTERM-эквивалент). Реальный exit-code зависит от платформы — flag `userAborted` подавляет ложный error в обработчике `onError` через `if (userAborted) return;`.
+
+**Mid-tool отмена:** ExtendScript-сторона **не прерывается** (CSInterface не имеет cancellation API) — `evalScript` промис всё равно завершится. `userAborted=true` просто игнорирует результат когда он придёт.
 
 ---
 
 ## §9. MCP server (`mcp_server.js`)
 
-Локальный HTTP MCP-server (по протоколу Anthropic Model Context Protocol). Поднимается при старте панели на динамическом порту. Конфиг сохраняется во временный JSON и передаётся `claude` через `--mcp-config`.
+Локальный HTTP MCP-server (по протоколу Anthropic Model Context Protocol). Поднимается при старте панели на динамическом порту. Конфиг сохраняется во временный JSON и передаётся `claude` через `--mcp-config`. **Server name в конфиге — `aebridge`** (НЕ `ae`), endpoint — `/mcp`.
+
+### Stateless архитектура
+Свежий `McpServer` + `transport` создаются на **каждый HTTP-запрос** (`mcp_server.js:91-115`) — это требование MCP SDK для stateless-режима. Никаких persistent-сессий между запросами.
+
+### Loopback-only guard
+Сервер отвергает запросы не с loopback с HTTP 403. Допустимые: `127.0.0.1`, `::1`, и `::ffff:127.0.0.1` (IPv4-mapped IPv6 — Windows иногда так представляет 127.0.0.1 в Node http server). Защита от случайного попадания на чужие машины при misconfiguration.
+
+### Версия MCP-сервера
+Захардкожена как `'0.1.0'` в `mcp_server.js` при создании `new sdk.McpServer({...})`. Не bump'ится синхронно с версией плагина — это намеренно, версия здесь имеет смысл «версия MCP-API нашего bridge'а», не продукт-версия.
+
+### Cleanup
+При `beforeunload` (закрытие панели) удаляется временный mcp-config файл (`mcp_server.js:163-167`).
 
 ### Регистрация tools
-Сервер итерируется по `AEAgentTools` (массив из `tools_catalog.js`) и регистрирует каждую запись:
-- `name` — имя инструмента, видимое Claude'у.
-- `description` — что делает (полный текст из каталога).
-- `inputSchema` — Zod-схема, конвертируется в JSON Schema для Claude.
+Сервер итерируется по `AEAgentTools` (массив из `tools_catalog.js`) и для каждой записи:
+1. **Валидирует** `typeof t.mutation === 'boolean'` — иначе бросает с явной ошибкой `'Tool ' + t.name + ' is missing mutation:bool field'`. Это central single-source-of-truth механизм для undo.
+2. Вызывает `t.inputSchema(z)` — `inputSchema` это **функция** `(z) => shape` (lazy-вызов с инжектом zod). Не Zod-схема как `z.object({...})`, а plain object с zod-полями (`{ layerName: z.string().optional(), ... }`).
+3. Регистрирует через `server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: schema }, makeHandler(t.jsxMethod, t.mutation))`.
+
+`makeHandler(jsxMethod, isMutation)` — closure-safe factory. Важно из-за var-scope в for-loop при регистрации catalog'а (без factory все handler'ы получили бы последнее значение jsxMethod).
 
 ### Жизненный цикл tool-вызова
-1. Claude решает вызвать инструмент → отправляет `tools/call` через MCP.
-2. Сервер находит запись в каталоге по name → берёт `jsxMethod` (имя функции в `AEAgent` namespace).
-3. Через CSInterface evalScript: `aeagent_call('<jsxMethod>', '<argsJson>')`.
+1. Claude решает вызвать инструмент → отправляет `tools/call` через MCP HTTP.
+2. Сервер вызывает зарегистрированный handler → `cs.call(jsxMethod, args, isMutation)`.
+3. **`cs.js`** через CSInterface evalScript выполняет: `aeagent_call('<jsxMethod>', '<argsJson>', <isMutation>)` — **3 аргумента**, третий — boolean флаг для beginUndoGroup.
 4. ExtendScript bridge выполняет операцию (см. §10), возвращает строку.
-5. Сервер парсит JSON-результат и отдаёт Claude'у как tool-result.
+5. **`cs.js` парсит JSON** через `JSON.parse(raw)`, валидирует поле `parsed.ok`. Если `ok === false` — бросает ошибку (MCP SDK сам форматирует error tool-result). Если `ok === true` — возвращает `parsed.data`.
+6. Handler в `mcp_server.js` оборачивает: `{content: [{type: 'text', text: JSON.stringify(data, null, 2)}]}` и отдаёт Claude'у.
 
-Логика регистрации **зацикливание в один проход**, поэтому добавление нового tool'а не требует трогать `mcp_server.js` — только `tools_catalog.js` и `bridge.jsx`.
+### Graceful Mcp failure
+Если `Mcp.start()` падает на старте — `main.js:81-84` всё равно зовёт `doInitChat(null)`, чат запускается без AE-tools (юзер хотя бы может разговаривать с моделью).
+
+Добавление нового tool'а не требует трогать `mcp_server.js` — только `tools_catalog.js` и `bridge.jsx`.
 
 ---
 
 ## §10. Bridge (`bridge.jsx`)
 
-ExtendScript-сторона. ~2500 строк. Версия `aeagent_bridge_v27`.
+ExtendScript-сторона. ~3165 строк. Версия `aeagent_bridge_v30`.
 
 ### Принципы
 - **ES3 (нет нативного JSON, нет ES5+).** Используются helper'ы `_stringify` / `_parseJsonArgs(s)` (через `eval('('+s+')')`). НЕ вводить `JSON.stringify/parse` нигде.
@@ -355,14 +476,19 @@ ExtendScript-сторона. ~2500 строк. Версия `aeagent_bridge_v27`
 - **Universal property walker** — функция `_walkPropertyPath` справляется с любыми путями AE без per-feature хаков.
 
 ### Входная точка
+Псевдокод (упрощённый — реальный имеет вложенный try/catch на парсе аргументов чтобы parse-ошибки возвращались как `_errStr`, не как throw):
 ```js
-function aeagent_call(method, argsJson) {
-  var isMutation = _MUTATION_METHODS.hasOwnProperty(method);
+function aeagent_call(method, argsJson, isMutation) {
+  isMutation = (isMutation === true);
   if (isMutation) app.beginUndoGroup('AE-AI-Agent: ' + method);
   try {
     var fn = AEAgent[method];
-    var args = argsJson ? _parseJsonArgs(argsJson) : null;
-    return fn(args);  // строка с _okStr(...) или _errStr(...)
+    if (typeof fn !== 'function') return _errStr('Unknown method: ' + method);
+    var args;
+    try { args = argsJson ? _parseJsonArgs(argsJson) : null; }
+    catch (eParse) { return _errStr('Bad argsJson: ' + eParse.message); }
+    var result = fn(args);  // строка с _okStr(...) или _errStr(...)
+    return result;
   } catch (e) {
     return _errStr('outer: ' + e.message);
   } finally {
@@ -370,6 +496,8 @@ function aeagent_call(method, argsJson) {
   }
 }
 ```
+
+**Третий аргумент `isMutation`** приходит из `cs.js` который получает его из `mcp_server.js` который получает из per-tool поля `mutation: bool` в catalog'е. Никакого whitelist-объекта в bridge нет — single source of truth для mutation живёт **только** в catalog'е (см. §11).
 
 ### Helpers (все в `bridge.jsx`)
 
@@ -383,9 +511,9 @@ function aeagent_call(method, argsJson) {
 - `_requireLayer(args)` — обёртка, бросает ошибку если layer не указан и не найден.
 
 **Property walker:**
-- `_findChild(parent, name, maxDepth)` — резолвер property: native lookup → итерация children с матчем по name/matchName → 1-level dive в sub-groups (для путей `Animator 1.Selectors.1.Offset` где Selectors лежит внутри group).
+- `_findChild(parent, name, maxDepth)` — резолвер property: native lookup → итерация children с матчем по name/matchName → 1-level dive в sub-groups (для путей которые **пропускают** intermediate-группу, например `Animator 1.Range Selector 1.Offset` — walker сам нырнёт в `Selectors`-группу за `Range Selector 1`).
 - `_walkPropertyPath(layer, pathStr)` — главный walker. Знает hardcoded shortcuts (Transform/Effects/Text/Masks/Time Remap/Audio), numeric-сегменты как 1-based индексы, полный fallback на `_findChild`.
-- `_DIRECT_LAYER_ATTRS` — whitelist layer-direct attributes (`outPoint`, `stretch`, `name`, `enabled`, и т.д. — 19 штук). НЕ являются частью property tree, доступ через `layer[name]`. `setProperty` route'ит на эту ветку если path — single segment из whitelist.
+- `_DIRECT_LAYER_ATTRS` — whitelist layer-direct attributes (`inPoint`, `outPoint`, `startTime`, `stretch`, `name`, `label`, `enabled`, `solo`, `shy`, `locked`, `motionBlur`, `threeDLayer`, `adjustmentLayer`, `timeRemapEnabled`, `audioEnabled`, `environmentLayer`, `guideLayer`, `collapseTransformation` — 18 штук). НЕ являются частью property tree, доступ через `layer[name]`. `setProperty` route'ит на эту ветку если path — single segment из whitelist.
 - `_capabilityCheck(prop, cap)` — проверка `canSetValue` / `canSetExpression` / `canSetTime`.
 - `_setPropertyValue(prop, value, comp, mode)` — модовая установка: `auto` / `replace` / `atTime`.
 
@@ -403,7 +531,14 @@ function aeagent_call(method, argsJson) {
 
 **Animation Transfer specific:**
 - `_collectMarkersFromLayer`, `_collectParentChain`, `_layerNameMap`, `_scanRefsFromExpression`, `_harvestRefs` (из expression text + LAYER_INDEX-properties эффектов типа Set Matte).
-- Apply-engine: `_applyAnimNode`, `_applyGroupNode`, `_addEffectFromNode`, `_wipeKeyframes`, `_wipeGroupKeys`, `_wipeEffectsOnLayer`, `_wipeMarkersOnLayer`, `_resolveReferencedLayers` (auto-clone упомянутых слоёв в target comp), `_resolveParentChain`, `_applyToLayer`.
+- `_findLayerByName`, `_findCompById`, `_findCompByName` — навигация по проекту (используется в `_resolveReferencedLayers` и track-matte auto-clone).
+- Apply-engine: `_applyAnimNode`, `_applyGroupNode`, `_addEffectFromNode`, `_wipeKeyframes`, `_wipeGroupKeys`, `_wipeEffectsOnLayer`, `_wipeMarkersOnLayer`, `_resolveReferencedLayers` (auto-clone упомянутых слоёв в target comp — клон = null + animation, не visual copy), `_resolveParentChain`, `_applyToLayer`.
+
+**Прочие helpers:**
+- `_serializeEffectProperty` — отдельный сериализатор для effects properties с собственной логикой (помимо `_serializeNode`).
+- `_layerSummary`, `_resolveBlendMode`, `_resolveTrackMatte` — helpers для нормализации layer-метаданных и mode-enum'ов.
+- `_interpName`, `_easeArr` — helpers вокруг keyframes (interp-type → строка, ease-array нормализация).
+- `_dumpPropTree` — рекурсивный dump для tool'а `dumpPropertyTree`.
 
 **Effects:**
 - `_effectsRoot(layer)` — `layer.property('ADBE Effect Parade')`.
@@ -421,7 +556,7 @@ function aeagent_call(method, argsJson) {
 ### Mutation-методы (автоматически в beginUndoGroup)
 Каждая запись в `tools_catalog.js` обязана объявить **`mutation: true | false`**. Это поле — единственный источник правды. `mcp_server.js` валидирует наличие boolean'а и пробрасывает флаг через `cs.js` в bridge'овый `aeagent_call(method, argsJson, isMutation)`. Если `true` — bridge оборачивает в `app.beginUndoGroup`. При добавлении нового tool'а забыть `mutation:` нельзя — `mcp_server` упадёт на регистрации с явной ошибкой.
 
-### Текущие read-only методы (не в `_MUTATION_METHODS`)
+### Текущие read-only методы (`mutation: false` в каталоге)
 - `getProjectSummary`
 - `getCompInfo`, `listCompositions`
 - `getLayerInfo`
@@ -437,10 +572,12 @@ Single source of truth. Каждая запись имеет shape:
 ```js
 {
   name: 'ae_create_solid',                           // имя для Claude
+  mutation: true,                                    // REQUIRED — bool. Без него mcp_server упадёт при регистрации с явной ошибкой.
+  category: 'Create',                                // OPTIONAL — string. Для будущего tool-grouping'а (этап 12b). Tools без category — «всегда видимы», лежат вне групп. Сейчас в каталоге без категории: ae_eval_jsx, ae_transfer_layer_animation.
   jsxMethod: 'createSolid',                          // имя функции в AEAgent namespace
   title: 'AE: создать солид',                        // RU title для MCP listings
   description: 'Creates a solid color layer ...',    // EN, для Claude
-  inputSchema: function (z) { return { /* zod */ }; }, // схема входа
+  inputSchema: function (z) { return { /* zod */ }; }, // ФУНКЦИЯ — lazy-вызов с инжектом zod в момент регистрации
   labels: {
     active: function (args) { return 'Создаю солид…'; },  // текст в active-стейте
     done:   function (args) { return 'Создан солид'; }    // текст в done-стейте
@@ -448,16 +585,19 @@ Single source of truth. Каждая запись имеет shape:
 }
 ```
 
+Каталог экспортирует **две** глобальные переменные:
+- `AEAgentTools` — массив записей, для итерации в `mcp_server.js` при регистрации.
+- `AEAgentToolsByName` — мапа `name → запись`, для быстрого резолва в `tool_labels.js`.
+
 Используется:
-- `mcp_server.js` — для регистрации в MCP (loop по AEAgentTools).
-- `tool_labels.js` — резолвер: дёрнуть `getLabel(toolName, 'active'|'done', args)` для status-row.
+- `mcp_server.js` — для регистрации в MCP (loop по `AEAgentTools`, валидирует `typeof t.mutation === 'boolean'` с loud failure).
+- `tool_labels.js` — резолвер. Реальный публичный API: `AEAgentToolLabels.active(toolName, args)`, `AEAgentToolLabels.done(toolName, args)`, `AEAgentToolLabels.stripPrefix(toolName)`. Использует `global.AEAgentToolsByName[stripPrefix(toolName)]` (учитывает MCP-префикс `mcp__aebridge__` который CLI префиксует к имени). Внутри catalog'а лежит helper `effectFriendlyName(args)` (closure-локальный, используется только внутри label-функций apply_effect — пример того что labels могут делать нетривиальные трансформации: strip ADBE-префикса, "Custom"-суффикса).
 
 **Правила добавления нового tool'а:**
 1. Один метод в `bridge.jsx` (с правильным именем в AEAgent namespace).
-2. При мутации — дописать имя в `_MUTATION_METHODS`.
-3. Одна запись в `tools_catalog.js` со схемой + labels.
-4. Бамп `aeagent_loaded()` версии (если меняется bridge).
-5. Никаких изменений в `mcp_server.js` или `tool_labels.js` не требуется.
+2. Одна запись в `tools_catalog.js` с **обязательным** полем `mutation: true|false` + **опциональным** `category` (для будущей tool-grouping'и; пропустить = «всегда видим») + схемой + labels.
+3. Бамп `aeagent_loaded()` версии (см. recipe в §19; pre-commit hook автоматически делает это при коммите).
+4. Никаких изменений в `mcp_server.js` или `tool_labels.js` не требуется.
 
 ---
 
@@ -493,7 +633,7 @@ Single source of truth. Каждая запись имеет shape:
 - `ae_set_track_matte` — none/alpha/alphaInverted/luma/lumaInverted.
 - `ae_set_motion_blur`.
 - `ae_set_3d_layer`.
-- `ae_center_layers` — single/selected/all, axis x/y/both.
+- `ae_center_layers` — scope: layer/selected/all, axis x/y/both.
 
 ### Свойства
 - `ae_set_property` — универсальный сеттер. Принимает (A) dotted-path по property tree (`Transform.Position`, `Effects.Drop Shadow.Distance`, `Text.Animators.Animator 1.Selectors.1.Offset`) ИЛИ (B) single-segment layer-direct-attribute (`outPoint`, `stretch`, `enabled`, `name`, и т.д.).
@@ -501,24 +641,20 @@ Single source of truth. Каждая запись имеет shape:
 ### Keyframes
 - `ae_set_keyframe` — на конкретное время.
 - `ae_set_keyframe_easing` — на один key (по time или keyIndex). Типы: easyEase / easyEaseIn / easyEaseOut / linear / hold. Custom `easeIn` / `easeOut` с speed+influence.
-- `ae_apply_easy_ease` — на ВСЕ keyframes property (F9-эквивалент по всему таймлайну).
+- `ae_apply_easy_ease` — на ВСЕ keyframes property (F9-эквивалент по всему таймлайну). Параметр `type` (easyEase/easyEaseIn/easyEaseOut) + опциональные override-параметры `easeIn` / `easeOut` с `{speed, influence}` для кастомизации поверх F9-дефолтов.
 
 ### Expressions
-- `ae_add_expression` — raw expression. Пустая строка = убрать.
-- `ae_remove_expression` — explicit remove.
-- `ae_add_wiggle` — shortcut.
-- `ae_add_loop` — out/in × cycle/pingpong/offset/continue.
-- `ae_add_expression_control` — slider/point/angle/checkbox/color/layer/point3d. Контрольные кнопки для rig'ов.
+- `ae_set_expression` — единственный путь. Принимает любой ExtendScript-expression: `wiggle(2, 50)`, `loopOut("cycle")`, `loopIn("pingpong", 2)`, `thisComp.layer("Ctrl").effect("Slider")("Slider")` и т.д. Пустая строка `""` = убрать. Expression Controls (Slider/Point/Angle/Checkbox/Color/Layer/Point3D) добавляются через обычный `ae_apply_effect` с matchName `ADBE Slider Control`/`ADBE Point Control`/etc — отдельного shortcut нет.
 
 ### Эффекты
 - `ae_apply_effect` — любой effect по matchName / name / identifier. Optional `settings` dict для применения сразу. **Этот** инструмент для случаев когда юзер указал кастомные значения.
-- `ae_apply_effect_template` — pre-baked комбо-пресеты с дефолтами. **Этот** для случаев когда юзер просто называет эффект без значений (gaussian-blur, drop-shadow, glow, brightness-contrast, curves, color-balance, text-pop, cinematic-look).
+- `ae_apply_effect_template` — pre-baked комбо-пресеты с дефолтами. **Этот** для случаев когда юзер просто называет эффект без значений (gaussian-blur, directional-blur, drop-shadow, glow, brightness-contrast, curves, color-balance, text-pop, cinematic-look — 9 шт).
 - `ae_remove_effect` — by index / name / matchName / `removeAll: true`.
 - `ae_set_effect_property` — сеттер на конкретное property внутри эффекта (`Compositing Options.Effect Opacity` тоже работает).
 
 ### Композиции
 - `ae_create_composition`.
-- `ae_set_composition_properties` — настроить существующую (name/dims/fps/duration/work area/bg).
+- `ae_set_composition_properties` — настроить существующую (name/dims/fps/duration/work area/bg/pixelAspect).
 
 ### Маркеры
 - `ae_add_marker` — на слой или comp в зависимости от наличия layerIndex.
@@ -538,10 +674,10 @@ Single source of truth. Каждая запись имеет shape:
 - `ae_animate_time_remap` — keyframes (auto-enable'ит time remap если нужно).
 
 ### Animation Transfer
-- `ae_transfer_layer_animation` — единственный путь. One-call source→target внутри одной AE-сессии. Markers копируются по ссылке (preserves AC и любых других плагинов hidden payload). Bulk-сценарий — Claude вызывает циклом N раз для N пар.
+- `ae_transfer_layer_animation` — единственный путь. One-call source→target внутри одной AE-сессии. Markers копируются по ссылке (preserves AC и любых других плагинов hidden payload). Опциональный блок `options{wipeExisting, applyParents, applyTrackMatte, applyMarkers, applyExpressions, applyEffects}` для toggle какие компоненты переносить. Bulk-сценарий — Claude вызывает циклом N раз для N пар. Подробности — §13.
 
 ### Escape hatch
-- `ae_eval_jsx` — произвольный ExtendScript (есть в `_MUTATION_METHODS`, обёрнут в beginUndoGroup).
+- `ae_eval_jsx` — произвольный ExtendScript (имеет `mutation: true` в catalog'е, обёрнут в beginUndoGroup).
 
 ---
 
@@ -578,10 +714,12 @@ Bridge при сборке snapshot'а сканирует тексты выра�
 Claude об этом не думает. Указал «перенеси анимацию» — bridge молча подтянул что нужно. В результате `clonedLayers: [...]` сообщает что было создано.
 
 ### Parent chain
-`_collectParentChain(layer, maxDepth=10)` собирает рекурсивно вверх. При apply `_resolveParentChain` идёт от верхнего к нижнему: создаёт недостающих null'ов в target comp и линкует.
+`_collectParentChain(layer, maxDepth=10)` собирает рекурсивно вверх. При apply итерация идёт **от ближайшего родителя вверх по цепочке** (`prevChild` стартует с `targetLayer`, в каждой итерации становится найденным/созданным родителем). Недостающие null'ы создаются по пути.
 
 ### Track matte
-Snapshot хранит `{mode, sourceLayerName}`. При apply, если этот name есть в target comp, source matte перемещается над target слоем через `moveBefore`. Если нет — пропускается с warning (auto-clone source-matte-layer пока не реализован, в backlog).
+Snapshot хранит `{mode, sourceLayerName}`. При apply, если этот name есть в target comp, source matte перемещается над target слоем через `moveBefore`.
+
+**Auto-clone source-matte-layer (реализован в v30):** если в target comp слоя с этим именем нет — bridge клонирует matte-слой из source comp (создаётся null с тем же именем + рекурсивно применяется его snapshot через `_buildAnimationSnapshot` + `_applyToLayer`) и активирует `trackMatteType`. Warning остаётся когда исходный matte был visual-layer (footage/precomp), потому что клон становится null без видеоданных — silhouette-маска работает, но содержимое исходника не сохраняется.
 
 ### Pre-expression value (фикс v22)
 Для leaf-property с expression `prop.value` возвращает evaluated current-time result, не базовое статичное значение. Для AC и подобных это ломалось — base position должна быть «истинной начальной», а не «где машина в данную секунду».
@@ -589,26 +727,37 @@ Snapshot хранит `{mode, sourceLayerName}`. При apply, если этот
 Решение: `_serializeNode` для property с expression использует `prop.valueAtTime(0, true)` (последний параметр = preExpression, true = до выражения). Это базовое значение, которое выражения видят через `thisProperty.value`.
 
 ### Что переносится
-- ✅ Transform со всеми keyframes и expressions (pre-expression base value).
-- ✅ Effects с keyframes и expressions внутри. Layer-index params auto-resolve.
-- ✅ Masks — paths, vertices, tangents, mode, inverted, feather, opacity, expansion.
-- ✅ Text source + animators.
-- ✅ Time Remap (с auto-enable target).
-- ✅ Audio levels.
-- ✅ Markers (через transfer_layer_animation сохраняется AC-payload).
-- ✅ Parent chain (recreate если отсутствует в target).
-- ✅ Layer attrs (in/out/stretch/blend/3D/motionBlur/etc через `_DIRECT_LAYER_ATTRS`).
-- ⚠️ Layer styles — best-effort (warning), AE scripting не даёт надёжно переносить.
+
+**`_applyToLayer` реально применяет к target:**
+- ✅ **Transform** со всеми keyframes и expressions (pre-expression base value).
+- ✅ **Effects** с keyframes и expressions внутри. Layer-index params auto-resolve.
+- ✅ **Markers** — через `transferLayerAnimation` копируются по ссылке (`setValueAtTime(t, srcMP.keyValue(i))`), что сохраняет hidden plugin-payload (Animation Composer TR In/TR Out и любой 3rd-party). Перед `_applyToLayer` снапшот-маркеры удаляются (`delete snap.markers`), чтобы избежать `new MarkerValue`-пути который payload теряет.
+- ✅ **Time Remap** (с auto-enable target — `targetLayer.timeRemapEnabled = true` ДО доступа к property).
+- ✅ **Layer attrs** (in/out/stretch/3D/motionBlur/etc через `_DIRECT_LAYER_ATTRS`, 18 ключей).
+- ✅ **Parent chain** (recreate если отсутствует в target).
+
+**Snapshot собирается, но `_applyToLayer` НЕ применяет (тихий пропуск, известный баг):**
+- ❌ **Masks** — `snapshot.masks` собирается в `_buildAnimationSnapshot` (строка ~2531), но в `_applyToLayer` ветки для применения нет. Данные тихо теряются.
+- ❌ **Text source + animators** — `snapshot.text` (строка ~2559) собирается, не применяется.
+- ❌ **Audio levels** — `snapshot.audio` (строка ~2579) собирается, не применяется.
+- ❌ **`blendingMode`** — пишется в `layerAttrs.blendingMode` снапшотом, но в `_DIRECT_LAYER_ATTRS` отсутствует → при apply отфильтровывается (`if (!_DIRECT_LAYER_ATTRS.hasOwnProperty(k)) continue;`).
+
+**Best-effort с warning:**
+- ⚠️ **Layer styles** — AE scripting не даёт надёжно переносить layer styles (Drop Shadow / Outer Glow и т.д. как стили из PSD). При detection — warning в `transferLayerAnimation`.
+
+**Не покрывается:**
 - ❌ Shape Layer внутренние Contents (Path, Repeater со своими keyframes) — в backlog.
-- ❌ Coord-remap для разных размеров comp/source — в backlog.
+- ❌ Coord-remap для разных размеров comp/source.
 
 ### Опции apply
-- `wipeExisting` (default true) — очистить целевые transform-keyframes / effects / masks / markers перед применением.
+- `wipeExisting` (default true) — очистить **только** целевые Transform-keyframes / effects / markers перед применением. Маски не затираются (см. «не применяются» выше).
 - `applyParents` (default true).
 - `applyTrackMatte` (default true).
 - `applyMarkers` (default true).
 - `applyExpressions` (default true).
 - `applyEffects` (default true).
+
+**Сигнатура tool'а:** `ae_transfer_layer_animation({sourceCompIndex|sourceCompName, sourceLayerIndex|sourceLayerName, targetCompIndex|targetCompName, targetLayerIndex|targetLayerName, options})`. В snapshot также сохраняются `schemaVersion: 1`, `source.sourceWidth/Height/CompId/CompName/FootageName`, `anchorRelative` (заготовка под будущий coord-remap, в apply пока не используется).
 
 ---
 
@@ -643,7 +792,7 @@ Snapshot хранит `{mode, sourceLayerName}`. При apply, если этот
 - Если активный tool успел запуститься — событие переходит в `cancelled` state. Иначе синтетический cancelled-event добавляется в turn.
 
 ### Bootstrap errors
-`#state-error` показывает диагностику (Node not found / claude не в PATH / не авторизован) + кнопку Retry.
+Восемь boot-state div'ов (см. §3) переключаются в зависимости от стадии. При фатальной ошибке probe — `state-bootfailed` с диагностикой + retry-кнопкой. При фейле логина — `state-loginfailed` с retry. Auto-download CLI имеет свой `state-downloading` с live-логом PS-вывода.
 
 ---
 
@@ -709,6 +858,25 @@ Animation Composer хранит TR In / TR Out / тип события **вну�
 
 В типичном кейсе («оба слоя из одного PSD с одинаковыми layer styles») это не проблема — target и так имеет свои стили из импорта PSD, мы их не трогаем (`wipeExisting` чистит keyframes/effects/markers, но не layer styles).
 
+### 12. `prop.value` для leaf-property с expression возвращает evaluated current-time, не базовое значение
+Если на свойство навешан expression, обращение к `prop.value` возвращает **результат вычисления выражения для текущего времени**, не статичное «базовое» значение. Для AC и подобных систем это ломается — нужно базовое (то, что выражения видят через `thisProperty.value`).
+
+Решение: `prop.valueAtTime(0, true)` где **последний аргумент `preExpression: true`** — возвращает значение **до** применения expression. Это и есть «базовое». Используется в `_serializeNode` для всех leaf-properties с expression при сборке snapshot'а.
+
+### 13. `addProperty(matchName)` vs `addProperty(name)` для эффектов
+Когда добавляешь эффект на слой через скрипт, `addProperty()` принимает либо matchName, либо локализованное name. **matchName стабилен между языками AE** (`'ADBE Drop Shadow'` всегда), **name локализован** (`'Drop Shadow'` в EN, `'Тень'` в RU, иной текст в JP/etc).
+
+`_addEffectByAnyIdentifier` (`bridge.jsx:1216`) пробует сначала matchName, потом name — для совместимости с любой локалью AE.
+
+### 14. `_findChild` 1-level dive в sub-groups
+Для добраться до Selectors внутри Text Animator'а walker иногда ныряет на один уровень глубже. Это связано со структурой Text Animators где `Range Selector` лежит в группе `Selectors` под Animator-группой:
+```
+ADBE Text Animator
+└── ADBE Text Selectors  ← group, walker должен нырнуть сюда
+    └── Selector 1       ← actual selector
+```
+Поэтому `_findChild` после провала прямого lookup'а в children делает 1-level dive в sub-groups перед тем как сдаться.
+
 ---
 
 ## §17. Логика выбора tool'а Claude'ом
@@ -716,10 +884,15 @@ Animation Composer хранит TR In / TR Out / тип события **вну�
 Управляется через:
 
 ### 1. System prompt в `cli.js`
-- Биас на bounded `ae_*` tools перед `ae_eval_jsx`.
-- Не использовать `JSON.stringify`/`parse` в `eval_jsx` (нет в этом ExtendScript).
-- При промпте про «выделенные слои» — звать `ae_get_selection` ПЕРВЫМ.
-- При неуверенности в путях AE-property — `ae_dump_property_tree` для discovery.
+- Идентификация (моушн-дизайнер, отвечать по-русски).
+- Биас на bounded `ae_*` tools перед `ae_eval_jsx` (последний — escape hatch).
+- Не читать `.aep` файлы напрямую (бинарный формат).
+- Если активной композиции нет — попросить юзера открыть в Composition panel.
+- В коде `ae_eval_jsx` НЕ использовать `JSON.stringify` / `JSON.parse` (нет в этом ExtendScript).
+- Все изменения автоматически в undo-group (плагин обернёт сам).
+- RGB значения 0..1, не 0..255.
+
+**Подсказки про конкретные tools** (например «звать `ae_get_selection` ПЕРВЫМ при упоминании выделенных слоёв», «использовать `ae_dump_property_tree` при неуверенности в путях») живут **НЕ в system prompt'е**, а в `description`-полях соответствующих tools в catalog'е. Например `ae_get_selection` description начинается с «Use this FIRST when the user refers to "this layer"...». Это паттерн «tool-level guidance» — Claude видит подсказки контекстно когда рассматривает каждый tool, а не из глобального system prompt'а.
 
 ### 2. Description-тексты в `tools_catalog.js`
 Каждое описание — компактный «учебник по применению»:
@@ -736,47 +909,51 @@ Description — основной канал коммуникации. Если C
 
 ## §18. Известные ограничения и обходы
 
-### Ограничения архитектуры
-- **Один JSX-вызов = одна status-row активная фраза.** ExtendScript однопоточный, JS-сторона не получает callback'и пока bridge выполняется. Реальный мувинг прогресс-бар требует разбивки на N маленьких JSX-вызовов с UI-апдейтом между ними (в backlog).
-- **Markers AC payload не переживает JSON roundtrip.** Решение — использовать `transferLayerAnimation` для in-session работы.
-- **`activeItem` нестабилен при CEP-фокусе.** Фолбэк через scan selected CompItems.
+### Архитектурные ограничения
+- **Один JSX-вызов = одна status-row активная фраза.** ExtendScript однопоточный, JS-сторона не получает callback'и пока bridge выполняется. Real progress-bar для долгих операций решено не делать (4 канала визуального фидбэка уже покрывают потребность — status label, Lottie, glow, expanded history).
+- **Markers AC payload не переживает JSON roundtrip.** JSON-snapshot путь полностью удалён в v28, остался только in-session `transferLayerAnimation`.
+- **`activeItem` нестабилен при CEP-фокусе.** Фолбэк через scan selected CompItems в `_resolveCompAndLayer`.
 
-### Не реализовано в v1.0.1 (в backlog)
-- Shape Layer внутренние Contents.
-- Layer styles → effects fallback.
-- Coord-remap при разных размерах comp/source.
-- Camera/3D scene transfer.
-- Saved scripts library.
-- Multi-provider (Gemini/OpenAI/Ollama).
-- Real progress bar для долгих операций.
+### Не применяется при Animation Transfer (snapshot собирает, apply — нет)
+- Masks (paths/vertices/tangents/properties).
+- Text source + animators.
+- Audio levels.
+- `blendingMode` (в `_DIRECT_LAYER_ATTRS` отсутствует — отфильтровывается).
+
+Закладывается в текущий раунд обновлений (см. план).
+
+### Продуктовый backlog
+Список будущих задач (Hotkeys, авто-suggestions, локализация UI, Multi-provider, Mac-версия, ZXP-релиз, GitHub-репо для бэкапа) — в отдельном файле **`BACKLOG.md`** в корне проекта.
 
 ### Эстетика / UX
-- Status-row label'ы статичные. Метка `done` не показывает счётчики результата (счётчики есть в backlog как «result-aware labels»).
 - Sidebar и popover'ы не имеют анимированной иерархии (только базовые transitions). Намеренно, чтобы не отвлекать.
 
 ---
 
 ## §19. Recipes
 
-### Bump product version (1.0.1 → 1.0.2 и т.д.)
+### Bump product version (1.0.2 → 1.0.3 и т.д.)
 
-**Текущая версия:** `v1.0.1`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.0.2`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:
    - `ExtensionBundleVersion="X.Y.Z"`
    - `<Extension Id="..." Version="X.Y.Z"/>`
 2. **`com.aeagent.panel/client/index.html`** — `<span class="ver tabular">vX.Y.Z</span>` в топ-баре.
-3. **`README.md`** — строка `> **Статус**: dev-mode vX.Y.Z.`
+3. **`README.md`** — строка со статусом версии.
 4. **`PLUGIN_OVERVIEW.md`** — заголовок (`# AE-AI-Agent — техническое описание плагина (vX.Y.Z)`) + все упоминания «vX.Y.Z» в тексте (grep по файлу).
-5. **`BACKLOG.md`** — упоминания «vX.Y.Z» (grep).
-6. **Секция «§20. Версии и история»** в этом файле — добавить новую строку с описанием изменений релиза.
+5. **Секция «§20. Версии и история»** в этом файле — добавить новую строку с описанием изменений релиза.
+
+**Что НЕ менять:**
+- `com.aeagent.panel/package.json` — это `version` MCP-зависимостей, имеет независимую версию `0.1.0`. Не относится к продукт-версии.
+- `BACKLOG.md` — там есть только историческая ссылка `baseline v1.0.1` в одном месте, она маркер git-baseline и не должна обновляться.
 
 После Git-релиза (когда репозиторий заведён) — это можно автоматизировать одним sed-скриптом или коммитом «bump version».
 
 ### Добавить новый bounded MCP-tool
 1. В `bridge.jsx` — функция `AEAgent.<methodName> = function(args) {...}`. Возвращает `_okStr(_stringify(...))` или бросает Error.
-2. Бамп `aeagent_loaded()` — `aeagent_bridge_v<N+1>`.
+2. Бамп `aeagent_loaded()` — `aeagent_bridge_v<N+1>` происходит **автоматически** через pre-commit hook (`.git/hooks/pre-commit`) при коммите изменений в `bridge.jsx`. Вручную бампать не нужно.
 3. В `tools_catalog.js` — новая запись `{name: 'ae_xxx', mutation: true|false, jsxMethod: 'methodName', title, description, inputSchema, labels: {active, done}}`. **`mutation:` обязательно** — без него mcp_server упадёт при регистрации с явной ошибкой.
 4. Готово. Перезагрузить панель.
 
@@ -806,11 +983,16 @@ Description — основной канал коммуникации. Если C
 - v29 — заменён `_MUTATION_METHODS` whitelist в bridge.jsx на per-tool флаг `mutation:bool` в `tools_catalog.js`. mcp_server валидирует наличие явного boolean'а; забыть невозможно. `aeagent_call` принимает третьим аргументом `isMutation`.
 - v30 — track matte source auto-clone. Если у source стоял track matte с именем X, и в target comp слоя X нет, bridge клонирует X из source comp (как null с анимацией) и активирует trackMatteType. Также правит хранение mode в snapshot (canonical 'alpha'/'luma'/etc вместо stringified enum).
 
+**Все версии выше — внутри dev-цикла v1.0.1 продукта.**
+
+- **v1.0.1 (git baseline)** — первый Git-коммит проекта, итог dev-цикла v0..v30 зафиксирован как baseline. Дальнейшая история ведётся через git log.
+- **v1.0.2** — Этап 1a: архитектурный фундамент. Поле `category` (опциональное) добавлено всем tools для будущей tool-grouping'и. SYSTEM_PROMPT разбит на блоки + появился `renderSystemPrompt()` с template-substitution (`{{user_language}}` зарегистрирована, активируется в этапе 1c). Новый модуль `client/js/settings.js` (`AEAgentSettings.get/set/setMany/migrate`) — composer.js переключён на read-modify-write по полю вместо перезаписи всего объекта. Бонус: каталог сокращён 52 → 48 tools — слиты `ae_remove_expression` (в `ae_set_expression`), удалены `ae_add_wiggle` / `ae_add_loop` / `ae_add_expression_control` (Claude напрямую пишет нужный expression / matchName эффекта).
+
 ---
 
 ## §21. Контакты по багам / ошибкам
 
 При нестандартном поведении:
-1. Открой Диагностику (через `+` в bottom-bar) — покажет версию CLI, bootstrap-лог.
-2. Посмотри Cep DevTools (надо включить debug mode в Adobe — отдельная инструкция). Console там покажет все JS-ошибки и MCP-обмен.
+1. Открой Диагностику (через `+` в `.composer-bar`) — покажет host info, путь к Claude binary, версию, mcp port, bootstrap-лог.
+2. Посмотри CEP DevTools. Чтобы включить — нужен registry-флаг `PlayerDebugMode = 1` (на Windows: `HKEY_CURRENT_USER\Software\Adobe\CSXS.<version>`). Это делает `scripts/install-dev.ps1` автоматически при установке dev-версии. Console в DevTools покажет все JS-ошибки и MCP-обмен.
 3. Bridge errors всегда в формате `outer: <message>`. Если видишь это в status-row — скопируй текст.

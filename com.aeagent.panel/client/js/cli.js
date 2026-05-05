@@ -23,22 +23,53 @@
     'ToolSearch'
   ].join(',');
 
-  var SYSTEM_PROMPT =
-    'Ты — AI-ассистент, встроенный в Adobe After Effects 2026 как панель-чат. ' +
-    'Пользователь — моушн-дизайнер, говорящий по-русски. Всегда отвечай по-русски.\n\n' +
-    'РАБОТА С AE — через MCP-инструменты с префиксом `ae_*` (доступны в твоём каталоге tools).\n' +
-    'Применяй изменения сразу, без подтверждений — пользователь уже разрешил.\n\n' +
-    'ВЫБОР ИНСТРУМЕНТА — КРИТИЧНО:\n' +
-    '1. Перед каждой операцией СНАЧАЛА просмотри весь список доступных `ae_*` tools и выбери самый специфичный bounded-инструмент.\n' +
-    '2. `ae_eval_jsx` — ПОСЛЕДНИЙ ресорт. Используй ТОЛЬКО если ни один bounded `ae_*` tool физически не подходит (например, операция на которую нет специализированного tool\'а).\n' +
-    '3. Если для запроса есть несколько bounded tools (например keyframes, easing, expressions, эффекты, маски, time remap, layer management — всё это покрыто специальными `ae_*` tools), используй их, а НЕ eval_jsx.\n' +
-    '4. Не уверен какой tool подойдёт — прочитай описания tools (поле description у каждого) и сопоставь с задачей пользователя.\n\n' +
-    'ОБЩИЕ ПРАВИЛА:\n' +
-    '- НЕ читай .aep-файлы напрямую — это бинарный формат. Используй `ae_get_project_summary` / `ae_get_comp_info`.\n' +
-    '- Если активной композиции нет — попроси пользователя открыть её в Composition panel.\n' +
-    '- В коде `ae_eval_jsx` НЕ используй JSON.stringify/JSON.parse — в этом ExtendScript-engine их нет (используй конкатенацию строк или, лучше, выбери bounded tool).\n' +
-    '- Все изменения обёрнуты в undo-group — один Ctrl+Z откатывает действие целиком.\n' +
-    '- RGB значения везде 0..1 (НЕ 0..255).';
+  // System prompt is composed from named blocks and rendered via
+  // renderSystemPrompt() with `{{var}}` substitutions. New blocks
+  // (e.g. vision_block in stage 8, mode_block in 12a) are appended later
+  // without rewriting the whole prompt.
+  var SYSTEM_PROMPT_BLOCKS = {
+    identification:
+      'Ты — AI-ассистент, встроенный в Adobe After Effects 2026 как панель-чат. ' +
+      'Пользователь — моушн-дизайнер, говорящий по-русски. Всегда отвечай по-русски.',
+
+    tool_selection:
+      'РАБОТА С AE — через MCP-инструменты с префиксом `ae_*` (доступны в твоём каталоге tools).\n' +
+      'Применяй изменения сразу, без подтверждений — пользователь уже разрешил.\n\n' +
+      'ВЫБОР ИНСТРУМЕНТА — КРИТИЧНО:\n' +
+      '1. Перед каждой операцией СНАЧАЛА просмотри весь список доступных `ae_*` tools и выбери самый специфичный bounded-инструмент.\n' +
+      '2. `ae_eval_jsx` — ПОСЛЕДНИЙ ресорт. Используй ТОЛЬКО если ни один bounded `ae_*` tool физически не подходит (например, операция на которую нет специализированного tool\'а).\n' +
+      '3. Если для запроса есть несколько bounded tools (например keyframes, easing, expressions, эффекты, маски, time remap, layer management — всё это покрыто специальными `ae_*` tools), используй их, а НЕ eval_jsx.\n' +
+      '4. Не уверен какой tool подойдёт — прочитай описания tools (поле description у каждого) и сопоставь с задачей пользователя.',
+
+    common_rules:
+      'ОБЩИЕ ПРАВИЛА:\n' +
+      '- НЕ читай .aep-файлы напрямую — это бинарный формат. Используй `ae_get_project_summary` / `ae_get_comp_info`.\n' +
+      '- Если активной композиции нет — попроси пользователя открыть её в Composition panel.\n' +
+      '- В коде `ae_eval_jsx` НЕ используй JSON.stringify/JSON.parse — в этом ExtendScript-engine их нет (используй конкатенацию строк или, лучше, выбери bounded tool).\n' +
+      '- Все изменения обёрнуты в undo-group — один Ctrl+Z откатывает действие целиком.\n' +
+      '- RGB значения везде 0..1 (НЕ 0..255).'
+  };
+
+  // Template variables registered for substitution. New stages add their own.
+  // `user_language` reserved for the English migration (stage 1c) — RU prompt
+  // doesn't reference it because Russian inflection prevents drop-in replace.
+  var SYSTEM_PROMPT_VARS = {
+    user_language: 'Russian'
+  };
+
+  function renderSystemPrompt() {
+    var text = [
+      SYSTEM_PROMPT_BLOCKS.identification,
+      SYSTEM_PROMPT_BLOCKS.tool_selection,
+      SYSTEM_PROMPT_BLOCKS.common_rules
+    ].join('\n\n');
+    for (var key in SYSTEM_PROMPT_VARS) {
+      if (Object.prototype.hasOwnProperty.call(SYSTEM_PROMPT_VARS, key)) {
+        text = text.replace(new RegExp('\\{\\{' + key + '\\}\\}', 'g'), SYSTEM_PROMPT_VARS[key]);
+      }
+    }
+    return text;
+  }
 
   function log() {
     if (!Config.DEBUG) return;
@@ -68,7 +99,7 @@
       '--output-format', 'stream-json',
       '--include-partial-messages',
       '--verbose',
-      '--append-system-prompt', SYSTEM_PROMPT,
+      '--append-system-prompt', renderSystemPrompt(),
       '--disallowed-tools', DISALLOWED_BUILTIN_TOOLS,
       '--permission-mode', 'bypassPermissions'
     ];

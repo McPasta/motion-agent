@@ -52,6 +52,7 @@
     {
       name: 'ae_get_project_summary',
       mutation: false,
+      category: 'GetInfo',
       jsxMethod: 'getProjectSummary',
       title: 'AE: сводка проекта',
       description: 'Returns a list of all project items (compositions, footage, ' +
@@ -65,6 +66,7 @@
     {
       name: 'ae_dump_property_tree',
       mutation: false,
+      category: 'GetInfo',
       jsxMethod: 'dumpPropertyTree',
       title: 'AE: дамп дерева свойств',
       description: 'Read-only introspection — returns the recursive property tree ' +
@@ -92,6 +94,7 @@
     {
       name: 'ae_get_selection',
       mutation: false,
+      category: 'GetInfo',
       jsxMethod: 'getSelection',
       title: 'AE: что выделено',
       description: 'Read-only. Returns the active comp and the layers the user ' +
@@ -108,6 +111,7 @@
     {
       name: 'ae_list_compositions',
       mutation: false,
+      category: 'GetInfo',
       jsxMethod: 'listCompositions',
       title: 'AE: список композиций',
       description: 'Read-only. Lists every composition in the project — ' +
@@ -123,6 +127,7 @@
     {
       name: 'ae_get_comp_info',
       mutation: false,
+      category: 'GetInfo',
       jsxMethod: 'getCompInfo',
       title: 'AE: подробности композиции',
       description: 'Read-only. Returns full metadata for ONE composition ' +
@@ -143,6 +148,7 @@
     {
       name: 'ae_get_layer_info',
       mutation: false,
+      category: 'GetInfo',
       jsxMethod: 'getLayerInfo',
       title: 'AE: подробности слоя',
       description: 'Read-only. Returns info about a single layer. ' +
@@ -187,6 +193,7 @@
     {
       name: 'ae_create_solid',
       mutation: true,
+      category: 'Create',
       jsxMethod: 'createSolid',
       title: 'AE: создать солид',
       description: 'Creates a solid color layer in the active composition ' +
@@ -212,6 +219,7 @@
     {
       name: 'ae_set_property',
       mutation: true,
+      category: 'Base',
       jsxMethod: 'setProperty',
       title: 'AE: изменить свойство слоя',
       description: 'Sets a property value on a layer. propertyPath can be either: ' +
@@ -245,15 +253,23 @@
       }
     },
     {
-      name: 'ae_add_expression',
+      name: 'ae_set_expression',
       mutation: true,
-      jsxMethod: 'addExpression',
-      title: 'AE: повесить выражение',
-      description: 'Sets an expression on a layer property. ' +
-                   'Pass an empty string ("") to REMOVE the expression. ' +
-                   'Common expressions: "wiggle(2, 50)" — random shake at 2Hz amplitude 50; ' +
-                   '"loopOut(\\"cycle\\")" — loop animation; ' +
-                   '"thisComp.layer(\\"Null 1\\").transform.position" — link to another layer. ' +
+      category: 'Animation',
+      jsxMethod: 'setExpression',
+      title: 'AE: задать выражение',
+      description: 'Sets or removes an expression on a layer property. ' +
+                   'Pass an empty string ("") in `expression` to REMOVE an existing expression. ' +
+                   'Common patterns the agent should write directly: ' +
+                   '`wiggle(freq, amp, octaves?, ampMult?)` — random shake (e.g. "wiggle(2, 50)"); ' +
+                   '`loopOut("cycle"|"pingpong"|"offset"|"continue", numKeyframes?)` — loop after last key; ' +
+                   '`loopIn(...)` — loop before first key; ' +
+                   '`thisComp.layer("Null 1").transform.position` — link to another layer property; ' +
+                   '`time*N` — linear motion; ' +
+                   '`thisComp.layer("Ctrl").effect("Slider")("Slider")` — rig-driven via Expression Control effects ' +
+                   '(create those via ae_apply_effect with matchName "ADBE Slider Control" / "ADBE Point Control" / ' +
+                   '"ADBE Angle Control" / "ADBE Checkbox Control" / "ADBE Color Control" / "ADBE Layer Control" / ' +
+                   '"ADBE Point3D Control"). ' +
                    'Property must support expressions (most do; checked via canSetExpression).',
       inputSchema: function (z) { return {
         propertyPath: z.string().describe('Dotted path. Example: "Transform.Position"'),
@@ -295,6 +311,7 @@
     {
       name: 'ae_create_text',
       mutation: true,
+      category: 'Text & Create',
       jsxMethod: 'createText',
       title: 'AE: создать текстовый слой',
       description: 'Creates a text layer in the active composition (or specified comp). ' +
@@ -322,6 +339,7 @@
     {
       name: 'ae_create_shape',
       mutation: true,
+      category: 'Shape & Create',
       jsxMethod: 'createShape',
       title: 'AE: создать shape-слой',
       description: 'Creates a shape layer with one primitive (rectangle, ellipse, polygon, or star). ' +
@@ -350,6 +368,7 @@
     {
       name: 'ae_create_null',
       mutation: true,
+      category: 'Create',
       jsxMethod: 'createNull',
       title: 'AE: создать null-объект',
       description: 'Creates a null layer — an invisible 100x100 layer typically used as a parent ' +
@@ -370,6 +389,7 @@
     {
       name: 'ae_create_adjustment',
       mutation: true,
+      category: 'Create',
       jsxMethod: 'createAdjustment',
       title: 'AE: создать adjustment-слой',
       description: 'Creates an adjustment layer (transparent layer that applies effects to all ' +
@@ -390,6 +410,7 @@
     {
       name: 'ae_create_camera',
       mutation: true,
+      category: '3D',
       jsxMethod: 'createCamera',
       title: 'AE: создать камеру',
       description: 'Creates a 3D camera. By default it is two-node (looks at point of interest). ' +
@@ -414,6 +435,7 @@
     {
       name: 'ae_create_light',
       mutation: true,
+      category: '3D',
       jsxMethod: 'createLight',
       title: 'AE: создать свет',
       description: 'Creates a light layer. lightType: parallel (sun-like, directional), ' +
@@ -440,6 +462,7 @@
     {
       name: 'ae_duplicate_layer',
       mutation: true,
+      category: 'Base',
       jsxMethod: 'duplicateLayer',
       title: 'AE: дублировать слой',
       description: 'Duplicates a layer in its composition. The new layer appears ' +
@@ -460,6 +483,7 @@
     {
       name: 'ae_delete_layer',
       mutation: true,
+      category: 'Base',
       jsxMethod: 'deleteLayer',
       title: 'AE: удалить слой',
       description: 'Removes a layer from its composition. Reversible via Ctrl+Z.',
@@ -477,6 +501,7 @@
     {
       name: 'ae_reorder_layer',
       mutation: true,
+      category: 'Base',
       jsxMethod: 'reorderLayer',
       title: 'AE: переставить слой',
       description: 'Reorders a layer in the comp\'s layer stack. ' +
@@ -499,6 +524,7 @@
     {
       name: 'ae_set_layer_blend_mode',
       mutation: true,
+      category: 'Base',
       jsxMethod: 'setLayerBlendMode',
       title: 'AE: режим наложения',
       description: 'Sets a layer\'s blending mode. Common values: ' +
@@ -520,6 +546,7 @@
     {
       name: 'ae_set_layer_parent',
       mutation: true,
+      category: 'Base',
       jsxMethod: 'setLayerParent',
       title: 'AE: задать родителя слоя',
       description: 'Parents a layer to another layer (use parentLayerIndex or ' +
@@ -542,6 +569,7 @@
     {
       name: 'ae_set_layer_visibility',
       mutation: true,
+      category: 'Base',
       jsxMethod: 'setLayerVisibility',
       title: 'AE: видимость / solo / shy / lock',
       description: 'Toggles layer visibility flags. Pass only the keys you want ' +
@@ -565,6 +593,7 @@
     {
       name: 'ae_set_track_matte',
       mutation: true,
+      category: 'Base',
       jsxMethod: 'setTrackMatte',
       title: 'AE: track matte',
       description: 'Sets the track matte mode on a layer. The matte SOURCE is ' +
@@ -586,6 +615,7 @@
     {
       name: 'ae_set_motion_blur',
       mutation: true,
+      category: 'Base',
       jsxMethod: 'setMotionBlur',
       title: 'AE: motion blur',
       description: 'Toggles motion blur on a layer. Note: comp-level motion blur ' +
@@ -605,6 +635,7 @@
     {
       name: 'ae_set_3d_layer',
       mutation: true,
+      category: '3D',
       jsxMethod: 'setThreeDLayer',
       title: 'AE: 3D-слой',
       description: 'Toggles the 3D switch on a layer. Only AV / Text / Shape ' +
@@ -624,6 +655,7 @@
     {
       name: 'ae_center_layers',
       mutation: true,
+      category: 'Base',
       jsxMethod: 'centerLayers',
       title: 'AE: центрировать слои',
       description: 'Centers layers to comp center. ' +
@@ -648,6 +680,7 @@
     {
       name: 'ae_set_keyframe',
       mutation: true,
+      category: 'Animation',
       jsxMethod: 'setKeyframe',
       title: 'AE: ставить keyframe',
       description: 'Sets a keyframe on a property at a specific time. ' +
@@ -673,6 +706,7 @@
     {
       name: 'ae_set_keyframe_easing',
       mutation: true,
+      category: 'Animation',
       jsxMethod: 'setKeyframeEasing',
       title: 'AE: easing на keyframe',
       description: 'Applies an interpolation/easing type to a SINGLE existing keyframe. ' +
@@ -711,6 +745,7 @@
     {
       name: 'ae_apply_easy_ease',
       mutation: true,
+      category: 'Animation',
       jsxMethod: 'applyEasyEase',
       title: 'AE: easy ease на все keyframes',
       description: 'Shortcut to apply easy-ease to ALL existing keyframes on a ' +
@@ -740,108 +775,11 @@
       }
     },
 
-    // ── 7.4 Expressions ──────────────────────────────────────────────────────
-    {
-      name: 'ae_remove_expression',
-      mutation: true,
-      jsxMethod: 'removeExpression',
-      title: 'AE: убрать выражение',
-      description: 'Removes an expression from a property. Equivalent to ' +
-                   'ae_add_expression with expression: "" but explicit and clearer ' +
-                   'when the LLM\'s intent is removal.',
-      inputSchema: function (z) { return {
-        propertyPath: z.string().describe('Dotted path. Example: "Transform.Position"'),
-        layerIndex:   z.number().int().positive().optional(),
-        layerName:    z.string().optional(),
-        compName:     z.string().optional(),
-        compIndex:    z.number().int().positive().optional()
-      }; },
-      labels: {
-        active: function () { return 'Убираю выражение…'; },
-        done:   function () { return 'Убрано выражение'; }
-      }
-    },
-    {
-      name: 'ae_add_wiggle',
-      mutation: true,
-      jsxMethod: 'addWiggle',
-      title: 'AE: wiggle на свойство',
-      description: 'Shortcut to attach `wiggle(freq, amp, octaves, ampMult)` to a property. ' +
-                   'frequency: oscillations per second (default 2). ' +
-                   'amplitude: max deviation in property units — px for Position, deg for Rotation, etc. (default 50). ' +
-                   'octaves: detail/roughness, 1 = smooth, 5 = jittery (default 1). ' +
-                   'ampMult: amplitude multiplier per octave, 0..1 (default 0.5). ' +
-                   'Use this instead of ae_add_expression for wiggle — clearer intent.',
-      inputSchema: function (z) { return {
-        propertyPath: z.string().describe('Dotted path. Example: "Transform.Position"'),
-        frequency:    z.number().positive().optional().describe('Hz. Default 2.'),
-        amplitude:    z.number().optional().describe('Max deviation. Default 50.'),
-        octaves:      z.number().int().positive().optional().describe('Detail. Default 1.'),
-        ampMult:      z.number().min(0).max(1).optional().describe('Amp multiplier per octave. Default 0.5.'),
-        layerIndex:   z.number().int().positive().optional(),
-        layerName:    z.string().optional(),
-        compName:     z.string().optional(),
-        compIndex:    z.number().int().positive().optional()
-      }; },
-      labels: {
-        active: function () { return 'Применяю wiggle…'; },
-        done:   function () { return 'Применён wiggle'; }
-      }
-    },
-    {
-      name: 'ae_add_loop',
-      mutation: true,
-      jsxMethod: 'addLoop',
-      title: 'AE: loop на свойство',
-      description: 'Shortcut to attach a loopIn/loopOut expression to a property. ' +
-                   'direction: "out" (default — extend after last keyframe) or "in" (extend before first). ' +
-                   'type: "cycle" (default — repeat), "pingpong" (back-and-forth), ' +
-                   '"offset" (each cycle picks up where last ended), "continue" (extrapolate the slope of last/first segment). ' +
-                   'numKeyframes: optional integer, how many trailing/leading keyframes to include (0 = all).',
-      inputSchema: function (z) { return {
-        propertyPath: z.string().describe('Dotted path. Example: "Transform.Position"'),
-        direction:    z.enum(['out', 'in']).optional().describe('Default "out".'),
-        type:         z.enum(['cycle', 'pingpong', 'offset', 'continue']).optional().describe('Default "cycle".'),
-        numKeyframes: z.number().int().min(0).optional().describe('0 = use all keyframes (default).'),
-        layerIndex:   z.number().int().positive().optional(),
-        layerName:    z.string().optional(),
-        compName:     z.string().optional(),
-        compIndex:    z.number().int().positive().optional()
-      }; },
-      labels: {
-        active: function () { return 'Применяю loop…'; },
-        done:   function () { return 'Применён loop'; }
-      }
-    },
-    {
-      name: 'ae_add_expression_control',
-      mutation: true,
-      jsxMethod: 'addExpressionControl',
-      title: 'AE: expression control',
-      description: 'Adds an Expression Control effect (Slider, Point, Angle, ' +
-                   'Checkbox, Color, Layer, or 3D Point) to the layer\'s Effects. ' +
-                   'These are knobs used for rigs: one control on a null layer drives ' +
-                   'multiple properties via `thisComp.layer("Ctrl").effect("Slider")("Slider")` expressions. ' +
-                   'After creating, set its initial value via ae_set_property at path ' +
-                   'like "Effects.Slider Control.Slider".',
-      inputSchema: function (z) { return {
-        controlType: z.enum(['slider', 'point', 'angle', 'checkbox', 'color', 'layer', 'point3d']),
-        name:        z.string().optional().describe('Optional rename for the control effect.'),
-        layerIndex:  z.number().int().positive().optional(),
-        layerName:   z.string().optional(),
-        compName:    z.string().optional(),
-        compIndex:   z.number().int().positive().optional()
-      }; },
-      labels: {
-        active: function () { return 'Добавляю expression control…'; },
-        done:   function () { return 'Добавлен expression control'; }
-      }
-    },
-
     // ── 7.5 Effects ──────────────────────────────────────────────────────────
     {
       name: 'ae_apply_effect',
       mutation: true,
+      category: 'Effects',
       jsxMethod: 'applyEffect',
       title: 'AE: применить эффект',
       description: 'Applies any effect to a layer. Pass `matchName` (preferred — ' +
@@ -877,6 +815,7 @@
     {
       name: 'ae_apply_effect_template',
       mutation: true,
+      category: 'Effects',
       jsxMethod: 'applyEffectTemplate',
       title: 'AE: пресет эффектов',
       description: 'Applies a curated effect preset (single or combo) WITH GENERIC DEFAULTS — ' +
@@ -907,6 +846,7 @@
     {
       name: 'ae_remove_effect',
       mutation: true,
+      category: 'Effects',
       jsxMethod: 'removeEffect',
       title: 'AE: убрать эффект',
       description: 'Removes one effect from a layer (by index / name / matchName) or ' +
@@ -930,6 +870,7 @@
     {
       name: 'ae_set_effect_property',
       mutation: true,
+      category: 'Effects',
       jsxMethod: 'setEffectProperty',
       title: 'AE: настроить свойство эффекта',
       description: 'Sets a property value INSIDE an existing effect on a layer. ' +
@@ -957,6 +898,7 @@
     {
       name: 'ae_list_layer_effects',
       mutation: false,
+      category: 'Effects & GetInfo',
       jsxMethod: 'listLayerEffects',
       title: 'AE: список эффектов слоя',
       description: 'Read-only: returns the recursive tree of effects on a layer with ' +
@@ -979,6 +921,7 @@
     {
       name: 'ae_list_available_effects',
       mutation: false,
+      category: 'Effects & GetInfo',
       jsxMethod: 'listAvailableEffects',
       title: 'AE: каталог установленных эффектов',
       description: 'Read-only: lists every effect installed in this AE (built-ins + ' +
@@ -999,6 +942,7 @@
     {
       name: 'ae_create_composition',
       mutation: true,
+      category: 'Composition & Create',
       jsxMethod: 'createComposition',
       title: 'AE: создать композицию',
       description: 'Creates a new composition in the project. Required: name, ' +
@@ -1023,6 +967,7 @@
     {
       name: 'ae_set_composition_properties',
       mutation: true,
+      category: 'Composition',
       jsxMethod: 'setCompositionProperties',
       title: 'AE: настроить композицию',
       description: 'Updates an existing comp\'s properties (name, dimensions, fps, ' +
@@ -1051,6 +996,7 @@
     {
       name: 'ae_add_marker',
       mutation: true,
+      category: 'Markers',
       jsxMethod: 'addMarker',
       title: 'AE: добавить маркер',
       description: 'Adds a marker to a layer\'s timeline OR to the composition\'s ' +
@@ -1079,6 +1025,7 @@
     {
       name: 'ae_add_markers_bulk',
       mutation: true,
+      category: 'Markers',
       jsxMethod: 'addMarkersBulk',
       title: 'AE: добавить маркеры массово',
       description: 'Adds an array of markers in one call. Each item has the same ' +
@@ -1109,6 +1056,7 @@
     {
       name: 'ae_create_mask',
       mutation: true,
+      category: 'Mask',
       jsxMethod: 'createMask',
       title: 'AE: создать маску',
       description: 'Creates a NEW mask on a layer with a path and (optionally) ' +
@@ -1144,6 +1092,7 @@
     {
       name: 'ae_modify_mask_path',
       mutation: true,
+      category: 'Mask',
       jsxMethod: 'modifyMaskPath',
       title: 'AE: изменить path маски',
       description: 'Sets a mask\'s vector path on a layer. Pass `vertices` as an ' +
@@ -1173,6 +1122,7 @@
     {
       name: 'ae_set_mask_properties',
       mutation: true,
+      category: 'Mask',
       jsxMethod: 'setMaskProperties',
       title: 'AE: настроить маску',
       description: 'Sets mask attributes — only the keys you pass are applied. ' +
@@ -1202,6 +1152,7 @@
     {
       name: 'ae_get_mask_info',
       mutation: false,
+      category: 'Mask & GetInfo',
       jsxMethod: 'getMaskInfo',
       title: 'AE: прочитать маску',
       description: 'Read-only snapshot of a mask: vertices, tangents, mode, ' +
@@ -1226,6 +1177,7 @@
     {
       name: 'ae_add_text_animator',
       mutation: true,
+      category: 'Text & Animation',
       jsxMethod: 'addTextAnimator',
       title: 'AE: text animator',
       description: 'Adds a Text Animator group to a TEXT layer with one ' +
@@ -1314,6 +1266,7 @@
     {
       name: 'ae_remove_markers',
       mutation: true,
+      category: 'Markers',
       jsxMethod: 'removeMarkers',
       title: 'AE: удалить маркеры',
       description: 'Removes markers from a layer. mode: "all" (clear every ' +
@@ -1341,6 +1294,7 @@
     {
       name: 'ae_set_time_remapping',
       mutation: true,
+      category: 'Timeremap',
       jsxMethod: 'setTimeRemapping',
       title: 'AE: time remap on/off',
       description: 'Toggles `timeRemapEnabled` on an AV layer (footage or pre-comp). ' +
@@ -1362,6 +1316,7 @@
     {
       name: 'ae_animate_time_remap',
       mutation: true,
+      category: 'Timeremap',
       jsxMethod: 'animateTimeRemap',
       title: 'AE: keyframes time remap',
       description: 'Sets keyframes on a layer\'s Time Remap property — used for ' +
