@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.0.3)
+# AE-AI-Agent — техническое описание плагина (v1.0.5)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -203,7 +203,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── .topbar
 │   ├── ☰ menu
 │   ├── .logo-lock        логотип + название «AE-AI-Agent»
-│   ├── .ver              бейдж версии «v1.0.3»
+│   ├── .ver              бейдж версии «v1.0.5»
 │   └── newChatBtn        + (правый край)
 ├── .body
 │   ├── #state-probing       boot: probe Claude binary
@@ -330,7 +330,7 @@ Read-modify-write — критично: модуль никогда не пер�
 ```
 
 ### Состояния header'а
-- **Live (turn идёт):** маркер в active-стейте (пульсация), текст показывает active-label текущего tool'а. **Не мигает на done-лейблы** между tools — обновление текста только когда стартует следующий `onToolUse` или приходит финал.
+- **Live (turn идёт):** маркер хостит Lottie-плеер ожидания (см. §7.5). Текст показывает active-label текущего tool'а. **Не мигает на done-лейблы** между tools — обновление текста только когда стартует следующий `onToolUse` или приходит финал.
 - **Финальное:**
   - Полный успех: `✓ Запрос выполнен успешно` (зелёная галочка).
   - Полный fail: `✗ Не удалось выполнить запрос` (красный крестик).
@@ -372,6 +372,54 @@ head.addEventListener('click', function () {
 - `Store.updateLastEventInLastTurn(chatId, patch)` — при `onToolResult` для смены state на done/error.
 
 **Критический баг (исправлен):** `lastTurn(c)` в `chat_store.js` ранее останавливался на `'asst'`-сообщениях, что разрывало привязку turn'а ко всем последующим событиям если Claude писал прозу между tool-вызовами. Теперь `lastTurn` останавливается ТОЛЬКО на `'user'`, что корректно отражает «следующий разговорный turn».
+
+---
+
+## §7.5. Lottie-индикатор ожидания (state machine)
+
+Маркер в активном turn'е не статичен — это Lottie-плеер (`waiting_player.js` + `lib/lottie.min.js`), который проигрывает разные анимации в зависимости от того, что агент сейчас делает.
+
+### Источник анимаций
+Один файл `client/assets/plugin_loops.json`. Внутри — несколько именованных сегментов на одном таймлайне (через стандартные Lottie-маркеры в массиве `markers`). Каждое «состояние» представлено тремя сегментами:
+- `<state>_enter` — вход из нейтральной позы (статичный кружок) в форму состояния.
+- `<state>_loop` — лупающаяся часть. Бесшовный цикл.
+- `<state>_exit` — возврат в нейтральную позу.
+
+Все `_exit` всех состояний заканчиваются в одной и той же нейтральной позе, все `_enter` начинаются с неё. Это и обеспечивает плавный переход между любой парой состояний.
+
+### Текущие состояния
+- `thinking` — агент думает над запросом или пишет текстовый ответ.
+- `working` — выполняется обычный инструмент.
+- `recovering` — последний инструмент вернул ошибку, агент анализирует.
+- `vision` — _подключится в этапе 8_ (`ae_render_comp_frame`).
+- `asking` — _подключится в этапе 4_ (`ae_ask_user`).
+
+### Кто и когда переключает (`chat.js`)
+Триггеры — конкретные события стрима Claude:
+- Старт turn'а → `setState('thinking')`.
+- `onToolUse` → читает поле `waitingState` записи tool'а в `tools_catalog.js` (если поля нет — `'working'` по дефолту), вызывает `setState(<это значение>)`.
+- `onToolResult` с ошибкой → `setState('recovering')`.
+- `onToolResult` без ошибки → ничего (loop текущего состояния продолжается).
+- `onText` → `setState('thinking')`.
+- `finalizeTurn` → `closeGracefully(cb)`: текущее состояние корректно отыгрывает exit, потом `cb` заменяет маркер на финальную SVG-иконку.
+
+### Логика плеера (`waiting_player.js`)
+- `currentVisit` — состояние которое играет прямо сейчас.
+- `pendingState` — куда перейти на следующей границе сегмента (если запросили смену).
+- При `setState(X)` сравнивается **только с `currentVisit`**. Если равно — `pendingState` сбрасывается, loop продолжается. Если не равно — записывается в `pendingState`.
+- На границе `_loop` (или `_enter`, если pending уже стоит): если `pendingState` отличается от текущего — играет `_exit`, иначе зацикливает `_loop` ещё раз.
+- После `_exit`: если был запрошен новый state — играет его `_enter`, иначе плеер замирает на нейтральном кадре (статичная точка).
+
+Принцип: реакция только на **смену** состояния. 20 working-инструментов подряд — loop крутится без перерыва, никаких exit/enter между ними.
+
+### Как добавить новое состояние
+1. Сделать в редакторе анимации три новых сегмента и добавить их к существующим в `plugin_loops.json` (имена `<state>_enter` / `<state>_loop` / `<state>_exit` — обязательно). Все стыки нейтральной позы попиксельно идентичные первому/последнему кадру существующих.
+2. В записи нужного tool'а в `tools_catalog.js` указать `waitingState: '<state>'`.
+
+Никаких правок в `chat.js` или `waiting_player.js` не требуется.
+
+### Как заменить существующую анимацию
+Прислать новый `plugin_loops.json` с теми же именами маркеров — заменяется один файл, всё продолжает работать.
 
 ---
 
@@ -574,7 +622,7 @@ Single source of truth. Каждая запись имеет shape:
   mutation: true,                                    // REQUIRED — bool. Без него mcp_server упадёт при регистрации с явной ошибкой.
   category: 'Create',                                // OPTIONAL — string. Для будущего tool-grouping'а (этап 12b). Tools без category — «всегда видимы», лежат вне групп. Сейчас в каталоге без категории: ae_eval_jsx, ae_transfer_layer_animation.
   jsxMethod: 'createSolid',                          // имя функции в AEAgent namespace
-  title: 'AE: создать солид',                        // RU title для MCP listings
+  title: 'AE: create solid',                         // EN title для MCP listings (видит Claude)
   description: 'Creates a solid color layer ...',    // EN, для Claude
   inputSchema: function (z) { return { /* zod */ }; }, // ФУНКЦИЯ — lazy-вызов с инжектом zod в момент регистрации
   labels: {
@@ -938,9 +986,9 @@ Description — основной канал коммуникации. Если C
 
 ## §19. Recipes
 
-### Bump product version (1.0.3 → 1.0.4 и т.д.)
+### Bump product version (1.0.5 → 1.0.6 и т.д.)
 
-**Текущая версия:** `v1.0.3`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.0.5`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:
@@ -948,7 +996,6 @@ Description — основной канал коммуникации. Если C
    - `<Extension Id="..." Version="X.Y.Z"/>`
 2. **`com.aeagent.panel/client/index.html`** — `<span class="ver tabular">vX.Y.Z</span>` в топ-баре.
 3. **`PLUGIN_OVERVIEW.md`** — заголовок (`# AE-AI-Agent — техническое описание плагина (vX.Y.Z)`) + все упоминания «vX.Y.Z» в тексте (grep по файлу).
-4. **Секция «§20. Версии и история»** в этом файле — добавить новую строку с описанием изменений релиза.
 
 **Что НЕ менять:**
 - `com.aeagent.panel/package.json` — это `version` MCP-зависимостей, имеет независимую версию `0.1.0`. Не относится к продукт-версии.
@@ -975,34 +1022,7 @@ Description — основной канал коммуникации. Если C
 
 ---
 
-## §20. Версии и история
-
-- v0..v6 — bootstrap, MCP, базовые write-tools.
-- v7 — большой Phase 7 (28+ bounded tools, разделена на 7.1–7.13).
-- v22 — добавлена `valueAtTime(0, true)` для pre-expression base values.
-- v23 — Animation Transfer (3 базовых tool'а).
-- v24 — `ae_transfer_layer_animation` (one-call с marker-by-ref) + `ae_remove_markers`.
-- v25 → v26 — отказ от селект-фолбэка по умолчанию (только через явный tool `ae_get_selection`).
-- v27 — удалён legacy `ae_get_active_comp` (полностью покрывается `ae_get_comp_info`).
-- v28 — удалены `ae_get_layer_animation` / `ae_apply_layer_animation` / `ae_clone_animations_by_name` (JSON-snapshot путь принципиально не передавал hidden plugin payload). Остался единственный надёжный путь `ae_transfer_layer_animation`.
-- v29 — заменён `_MUTATION_METHODS` whitelist в bridge.jsx на per-tool флаг `mutation:bool` в `tools_catalog.js`. mcp_server валидирует наличие явного boolean'а; забыть невозможно. `aeagent_call` принимает третьим аргументом `isMutation`.
-- v30 — track matte source auto-clone. Если у source стоял track matte с именем X, и в target comp слоя X нет, bridge клонирует X из source comp (как null с анимацией) и активирует trackMatteType. Также правит хранение mode в snapshot (canonical 'alpha'/'luma'/etc вместо stringified enum).
-
-**Все версии выше — внутри dev-цикла v1.0.1 продукта.**
-
-- **v1.0.1 (git baseline)** — первый Git-коммит проекта, итог dev-цикла v0..v30 зафиксирован как baseline. Дальнейшая история ведётся через git log.
-- **v1.0.2** — Этап 1a: архитектурный фундамент. Поле `category` (опциональное) добавлено всем tools для будущей tool-grouping'и. SYSTEM_PROMPT разбит на блоки + появился `renderSystemPrompt()` с template-substitution (`{{user_language}}` зарегистрирована, активируется в этапе 1c). Новый модуль `client/js/settings.js` (`AEAgentSettings.get/set/setMany/migrate`) — composer.js переключён на read-modify-write по полю вместо перезаписи всего объекта. Бонус: каталог сокращён 52 → 48 tools — слиты `ae_remove_expression` (в `ae_set_expression`), удалены `ae_add_wiggle` / `ae_add_loop` / `ae_add_expression_control` (Claude напрямую пишет нужный expression / matchName эффекта).
-- **v1.0.3** — Этап 1b: точечные правки и расширения transfer'а.
-  - `evalRaw` (за `ae_eval_jsx`) — оборачивает код юзера в IIFE, auto-prepend `return` к финальному выражению-statement.
-  - `ae_get_comp_info` — soft-fail при невалидном compIndex (возврат `{resolved:false, available_compositions:[...]}` вместо throw); красная плашка ошибки в UI больше не появляется.
-  - `ae_set_effect_property` — детектит layer-path-prefix в `propertyName` и возвращает читаемую ошибку с подсказкой переключиться на `ae_set_property`.
-  - `_applyToLayer` — применяет к target ветку Audio Group (Audio Levels keyframes); `blendingMode` добавлен в `_DIRECT_LAYER_ATTRS` (теперь переносится при transfer).
-  - `transferLayerAnimation` — Layer Styles warning срабатывает только если хотя бы один из 10 style-слотов реально `enabled` (раньше срабатывал на placeholder'ах, всегда). Поле `warnings` отсутствует в результате когда массив пустой.
-  - `_resolveCompAndLayer` — расширенная цепочка фолбэков для активной композиции: `app.activeViewer.setActive()` (закрывает Vulcan-async race при первом обращении после старта), затем selected в Project panel, затем единственная main composition (CompItem не используется как source ни в одной другой comp). Финальные тексты ошибок переписаны нейтрально, без императива «передай compName/compIndex», с подсказкой «уточни у юзера если непонятно».
-
----
-
-## §21. Контакты по багам / ошибкам
+## §20. Контакты по багам / ошибкам
 
 При нестандартном поведении:
 1. Открой Диагностику (через `+` в `.composer-bar`) — покажет host info, путь к Claude binary, версию, mcp port, bootstrap-лог.

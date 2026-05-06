@@ -8,6 +8,7 @@
   var Labels   = global.AEAgentToolLabels;
   var Composer = global.AEAgentComposer;
   var Store    = global.AEAgentChatStore;
+  var Waiting  = global.AEAgentWaitingPlayer;
 
   var els = {};
   var mcpConfigPath = null;
@@ -40,21 +41,18 @@
   // SVG glyphs for the finalized header marker (check/cross). Stroke colour
   // comes from the surrounding `currentColor`, set by .status-marker.icon.*.
   var CHECK_SVG =
-    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" ' +
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" ' +
     'stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
       '<polyline points="20 6 9 17 4 12"/>' +
     '</svg>';
   var CROSS_SVG =
-    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" ' +
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" ' +
     'stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
       '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>' +
     '</svg>';
   // Filled square — "stop" glyph for the user-cancelled turn header.
-  // 14×14 to match CHECK/CROSS sizes so the icon centers identically against
-  // the text baseline (which is what align-items: center on the header
-  // already ensures, given equal marker sizes).
   var STOP_SVG =
-    '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">' +
+    '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">' +
       '<rect x="6" y="6" width="12" height="12" rx="1.5"/>' +
     '</svg>';
 
@@ -77,6 +75,8 @@
 
     els.input.addEventListener('keydown', onKeyDown);
     els.sendBtn.addEventListener('click', onSendBtnClick);
+
+    if (Waiting) Waiting.init('./assets/plugin_loops.json');
 
     // Always start a fresh chat on panel open / AE restart. Previous chats
     // stay accessible from the sidebar; user opens them explicitly.
@@ -102,6 +102,7 @@
       if (currentTurn.events.length === 0) {
         // Stopped during the "Думаю…" phase, before any tool fired. Nothing
         // to keep — drop the live row entirely (it isn't in the store yet).
+        if (Waiting) { Waiting.detach(); Waiting.reset(); }
         try { currentTurn.el.remove(); } catch (e) {}
       } else {
         var active = lastActiveEvent();
@@ -162,6 +163,8 @@
     sending = v;
     els.input.disabled = v;
     Composer.setSending(v);
+    var composerEl = els.input && els.input.closest('.composer');
+    if (composerEl) composerEl.classList.toggle('is-streaming', v);
   }
 
   function send() {
@@ -203,6 +206,7 @@
           Store.setSessionId(chat.id, sid);
         },
         onText: function (delta) {
+          if (Waiting) Waiting.setState('thinking');
           if (!currentAssistantBubble) {
             currentAssistantBubble = addAssistantBubble('');
             Store.addMessage(chat.id, { role: 'asst', text: '' });
@@ -211,6 +215,10 @@
           Store.appendToLastAssistant(chat.id, delta);
         },
         onToolUse: function (tool) {
+          if (Waiting) {
+            var meta = global.AEAgentToolsByName && global.AEAgentToolsByName[tool.name];
+            Waiting.setState((meta && meta.waitingState) || 'working');
+          }
           pendingTools[tool.id] = { name: tool.name, args: tool.input };
           var activeLabel = Labels.active(tool.name, tool.input);
           var doneLabel   = Labels.done(tool.name, tool.input);
@@ -259,6 +267,7 @@
           var active = lastActiveEvent();
           if (!active) return;
           if (res.is_error) {
+            if (Waiting) Waiting.setState('recovering');
             active.state = 'error';
             active.errorText = extractToolResultText(res.content) || 'Ошибка';
             if (currentTurn.persisted) {
@@ -267,6 +276,11 @@
               });
             }
           } else {
+            // Tool succeeded — stay in 'working' state. Switching to
+            // 'thinking' between tools causes visible enter/exit flipping
+            // when the next tool fires moments later. The dot keeps
+            // 'working' until either the next tool fires (still working),
+            // an error occurs (recovering), or the turn ends (detach).
             active.state = 'done';
             if (currentTurn.persisted) {
               Store.updateLastEventInLastTurn(chat.id, { state: 'done' });
@@ -290,6 +304,7 @@
             }
             if (currentTurn.events.length === 0) {
               // Pure-text response. Drop the live "Думаю…" turn entirely.
+              if (Waiting) { Waiting.detach(); Waiting.reset(); }
               try { currentTurn.el.remove(); } catch (e) {}
               if (currentTurn.persisted) Store.removeLastTurn(chat.id);
               currentTurn = null;
@@ -424,7 +439,11 @@
     head.className = 'status-line__head';
 
     var marker = document.createElement('span');
-    marker.className = 'status-marker active';
+    marker.className = 'status-marker live';
+    if (Waiting) {
+      Waiting.attachTo(marker);
+      Waiting.setState('thinking');
+    }
 
     var txt = document.createElement('span');
     txt.className = 'status-text';
@@ -471,7 +490,7 @@
   // is re-rendered on every event change to reflect the full chain.
   function setHeaderLive(label) {
     if (!currentTurn) return;
-    currentTurn.markerEl.className = 'status-marker active';
+    currentTurn.markerEl.className = 'status-marker live';
     currentTurn.textEl.innerHTML = '';
     currentTurn.textEl.textContent = label || 'Думаю…';
   }
@@ -484,18 +503,19 @@
   // Cancellation takes precedence over error/success — once the user clicks
   // Stop, errors mid-chain become irrelevant context. When any *errors*
   // (not cancellations) remain, an "| ● N" pill is appended on the right.
-  function setHeaderFinal() {
-    if (!currentTurn) return;
-    var evs = currentTurn.events;
+  function setHeaderFinal(turn) {
+    turn = turn || currentTurn;
+    if (!turn) return;
+    var evs = turn.events;
     var nDone = 0, nError = 0, nCancelled = 0;
     for (var i = 0; i < evs.length; i++) {
       if      (evs[i].state === 'done')      nDone++;
       else if (evs[i].state === 'error')     nError++;
       else if (evs[i].state === 'cancelled') nCancelled++;
     }
-    var head   = currentTurn.headerEl;
-    var marker = currentTurn.markerEl;
-    var text   = currentTurn.textEl;
+    var head   = turn.headerEl;
+    var marker = turn.markerEl;
+    var text   = turn.textEl;
 
     marker.className = 'status-marker';
     marker.innerHTML = '';
@@ -619,10 +639,21 @@
 
   function finalizeTurn() {
     if (!currentTurn) return;
-    currentTurn.el.classList.remove('live');
-    currentTurn.el.classList.add('finalized');
-    setHeaderFinal();
+    var thisTurn = currentTurn;
+    thisTurn.el.classList.remove('live');
+    thisTurn.el.classList.add('finalized');
     renderBody();
+    // Marker swap (Lottie → final SVG icon) waits for the current state's
+    // _exit segment to finish playing — visually graceful close. If no
+    // animation is running, closeGracefully fires the cb synchronously.
+    if (Waiting) {
+      Waiting.closeGracefully(function () {
+        Waiting.detach();
+        setHeaderFinal(thisTurn);
+      });
+    } else {
+      setHeaderFinal(thisTurn);
+    }
   }
 
   function extractToolResultText(content) {

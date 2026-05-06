@@ -20,6 +20,13 @@
 //                                    in the chat status-line. <= 30 chars.
 //       done:       fn(args) → str — text shown after success. <= 30 chars.
 //     }
+//     waitingState: string?       — optional. Lottie segment group name in
+//                                    plugin_loops.json that the live status
+//                                    indicator animates while this tool runs.
+//                                    Defaults to 'working'. Use 'vision' for
+//                                    ae_render_comp_frame, 'asking' for
+//                                    ae_ask_user, etc. The player resolves
+//                                    `<value>_enter` / `_loop` / `_exit`.
 //   }
 //
 // The resolver in tool_labels.js looks up entries here for status-line text.
@@ -54,7 +61,7 @@
       mutation: false,
       category: 'GetInfo',
       jsxMethod: 'getProjectSummary',
-      title: 'AE: сводка проекта',
+      title: 'AE: project summary',
       description: 'Returns a list of all project items (compositions, footage, ' +
                    'folders) with their parameters. Read-only.',
       inputSchema: function () { return {}; },
@@ -68,7 +75,7 @@
       mutation: false,
       category: 'GetInfo',
       jsxMethod: 'dumpPropertyTree',
-      title: 'AE: дамп дерева свойств',
+      title: 'AE: dump property tree',
       description: 'Read-only introspection — returns the recursive property tree ' +
                    'of a layer (or sub-property if propertyPath is given). Each node has ' +
                    '`name`, `matchName`, `kind` (property/namedGroup/indexedGroup), ' +
@@ -96,7 +103,7 @@
       mutation: false,
       category: 'GetInfo',
       jsxMethod: 'getSelection',
-      title: 'AE: что выделено',
+      title: 'AE: get selection',
       description: 'Read-only. Returns the active comp and the layers the user ' +
                    'has currently selected in the timeline. Use this FIRST when ' +
                    'the user refers to "this layer", "these layers", "selected", ' +
@@ -113,7 +120,7 @@
       mutation: false,
       category: 'GetInfo',
       jsxMethod: 'listCompositions',
-      title: 'AE: список композиций',
+      title: 'AE: list compositions',
       description: 'Read-only. Lists every composition in the project — ' +
                    '{itemIndex, id, name, numLayers}. Use this to discover ' +
                    'what comps exist before zooming into one with ae_get_comp_info. ' +
@@ -129,7 +136,7 @@
       mutation: false,
       category: 'GetInfo',
       jsxMethod: 'getCompInfo',
-      title: 'AE: подробности композиции',
+      title: 'AE: composition info',
       description: 'Read-only. Returns full metadata for ONE composition ' +
                    '(id, name, width, height, pixelAspect, frameRate, duration, ' +
                    'workArea, bgColor) plus a flat layer list with ' +
@@ -156,7 +163,7 @@
       mutation: false,
       category: 'GetInfo',
       jsxMethod: 'getLayerInfo',
-      title: 'AE: подробности слоя',
+      title: 'AE: layer info',
       description: 'Read-only. Returns info about a single layer. ' +
                    'WITHOUT `include` — lightweight base only (kind, name, ' +
                    'in/out, startTime, stretch, 3D flag, parent, etc.). ' +
@@ -201,7 +208,7 @@
       mutation: true,
       category: 'Create',
       jsxMethod: 'createSolid',
-      title: 'AE: создать солид',
+      title: 'AE: create solid',
       description: 'Creates a solid color layer in the active composition ' +
                    '(or specified comp). RGB values are 0..1 (NOT 0..255). ' +
                    'Width/height/duration default to the comp\'s values. ' +
@@ -227,7 +234,7 @@
       mutation: true,
       category: 'Base',
       jsxMethod: 'setProperty',
-      title: 'AE: изменить свойство слоя',
+      title: 'AE: set layer property',
       description: 'Sets a property value on a layer. propertyPath can be either: ' +
                    '(A) A DOTTED PATH through the AE property tree — e.g. "Transform.Position", ' +
                    '"Transform.Scale", "Opacity", "Effects.Gaussian Blur.Blurriness", ' +
@@ -263,7 +270,7 @@
       mutation: true,
       category: 'Animation',
       jsxMethod: 'setExpression',
-      title: 'AE: задать выражение',
+      title: 'AE: set expression',
       description: 'Sets or removes an expression on a layer property. ' +
                    'Pass an empty string ("") in `expression` to REMOVE an existing expression. ' +
                    'Common patterns the agent should write directly: ' +
@@ -294,7 +301,7 @@
       name: 'ae_eval_jsx',
       mutation: true,
       jsxMethod: 'evalRaw',
-      title: 'AE: выполнить произвольный JSX (escape hatch)',
+      title: 'AE: run raw JSX (escape hatch)',
       description: 'Executes raw ExtendScript code inside After Effects. ' +
                    'USE ONLY when no bounded tool fits — prefer the dedicated ae_* tools ' +
                    'for typical operations. ' +
@@ -319,7 +326,7 @@
       mutation: true,
       category: 'Text & Create',
       jsxMethod: 'createText',
-      title: 'AE: создать текстовый слой',
+      title: 'AE: create text layer',
       description: 'Creates a text layer in the active composition (or specified comp). ' +
                    'Color is RGB 0..1 (NOT 0..255). Position is [x, y] in comp pixels. ' +
                    'fontFamily uses PostScript names (e.g., "ArialMT", "HelveticaNeue-Bold"); ' +
@@ -347,7 +354,7 @@
       mutation: true,
       category: 'Shape & Create',
       jsxMethod: 'createShape',
-      title: 'AE: создать shape-слой',
+      title: 'AE: create shape layer',
       description: 'Creates a shape layer with one primitive (rectangle, ellipse, polygon, or star). ' +
                    'Colors are RGB 0..1. Size is [width, height] for rect/ellipse; for star/polygon ' +
                    'size[0]/2 is used as outer radius. strokeWidth=0 disables stroke. ' +
@@ -376,7 +383,7 @@
       mutation: true,
       category: 'Create',
       jsxMethod: 'createNull',
-      title: 'AE: создать null-объект',
+      title: 'AE: create null',
       description: 'Creates a null layer — an invisible 100x100 layer typically used as a parent ' +
                    'or rig control. Set parent on other layers via ae_set_layer_parent.',
       inputSchema: function (z) { return {
@@ -397,7 +404,7 @@
       mutation: true,
       category: 'Create',
       jsxMethod: 'createAdjustment',
-      title: 'AE: создать adjustment-слой',
+      title: 'AE: create adjustment layer',
       description: 'Creates an adjustment layer (transparent layer that applies effects to all ' +
                    'layers below it). Default size = comp size, default duration = comp duration.',
       inputSchema: function (z) { return {
@@ -418,7 +425,7 @@
       mutation: true,
       category: '3D',
       jsxMethod: 'createCamera',
-      title: 'AE: создать камеру',
+      title: 'AE: create camera',
       description: 'Creates a 3D camera. By default it is two-node (looks at point of interest). ' +
                    'Pass oneNode=true for a one-node camera (no point of interest). ' +
                    'zoom is in pixels (focal length). position/pointOfInterest are [x,y,z].',
@@ -443,7 +450,7 @@
       mutation: true,
       category: '3D',
       jsxMethod: 'createLight',
-      title: 'AE: создать свет',
+      title: 'AE: create light',
       description: 'Creates a light layer. lightType: parallel (sun-like, directional), ' +
                    'spot (cone), point (omnidirectional), ambient (global, no position). ' +
                    'color is RGB 0..1. intensity is percentage (e.g., 100 = default brightness).',
@@ -470,7 +477,7 @@
       mutation: true,
       category: 'Base',
       jsxMethod: 'duplicateLayer',
-      title: 'AE: дублировать слой',
+      title: 'AE: duplicate layer',
       description: 'Duplicates a layer in its composition. The new layer appears ' +
                    'directly above the source. Optional newName overrides the ' +
                    'auto-generated "<name> 2" name.',
@@ -491,7 +498,7 @@
       mutation: true,
       category: 'Base',
       jsxMethod: 'deleteLayer',
-      title: 'AE: удалить слой',
+      title: 'AE: delete layer',
       description: 'Removes a layer from its composition. Reversible via Ctrl+Z.',
       inputSchema: function (z) { return {
         layerIndex: z.number().int().positive().optional(),
@@ -509,7 +516,7 @@
       mutation: true,
       category: 'Base',
       jsxMethod: 'reorderLayer',
-      title: 'AE: переставить слой',
+      title: 'AE: reorder layer',
       description: 'Reorders a layer in the comp\'s layer stack. ' +
                    'position: "beginning" (top), "end" (bottom), "before" (above ref), "after" (below ref). ' +
                    'For "before"/"after" you MUST pass refLayerIndex or refLayerName.',
@@ -532,7 +539,7 @@
       mutation: true,
       category: 'Base',
       jsxMethod: 'setLayerBlendMode',
-      title: 'AE: режим наложения',
+      title: 'AE: set blend mode',
       description: 'Sets a layer\'s blending mode. Common values: ' +
                    'normal, multiply, screen, overlay, add, subtract, difference, ' +
                    'darken, lighten, colorBurn, colorDodge, softLight, hardLight, ' +
@@ -554,7 +561,7 @@
       mutation: true,
       category: 'Base',
       jsxMethod: 'setLayerParent',
-      title: 'AE: задать родителя слоя',
+      title: 'AE: set layer parent',
       description: 'Parents a layer to another layer (use parentLayerIndex or ' +
                    'parentLayerName). Pass unparent=true to remove parenting. ' +
                    'A layer cannot be its own parent.',
@@ -577,7 +584,7 @@
       mutation: true,
       category: 'Base',
       jsxMethod: 'setLayerVisibility',
-      title: 'AE: видимость / solo / shy / lock',
+      title: 'AE: layer visibility / solo / shy / lock',
       description: 'Toggles layer visibility flags. Pass only the keys you want ' +
                    'to change — others are left untouched. enabled=eye icon, ' +
                    'solo=Solo, shy=Shy, locked=Lock.',
@@ -601,7 +608,7 @@
       mutation: true,
       category: 'Base',
       jsxMethod: 'setTrackMatte',
-      title: 'AE: track matte',
+      title: 'AE: set track matte',
       description: 'Sets the track matte mode on a layer. The matte SOURCE is ' +
                    'the layer directly above this one in the stack — make sure ' +
                    'the desired matte layer is positioned above before calling this. ' +
@@ -623,7 +630,7 @@
       mutation: true,
       category: 'Base',
       jsxMethod: 'setMotionBlur',
-      title: 'AE: motion blur',
+      title: 'AE: toggle motion blur',
       description: 'Toggles motion blur on a layer. Note: comp-level motion blur ' +
                    'must also be enabled for this to render visibly.',
       inputSchema: function (z) { return {
@@ -643,7 +650,7 @@
       mutation: true,
       category: '3D',
       jsxMethod: 'setThreeDLayer',
-      title: 'AE: 3D-слой',
+      title: 'AE: toggle 3D layer',
       description: 'Toggles the 3D switch on a layer. Only AV / Text / Shape ' +
                    'layers support this. Cameras and lights are inherently 3D.',
       inputSchema: function (z) { return {
@@ -663,7 +670,7 @@
       mutation: true,
       category: 'Base',
       jsxMethod: 'centerLayers',
-      title: 'AE: центрировать слои',
+      title: 'AE: center layers',
       description: 'Centers layers to comp center. ' +
                    'scope: "layer" (single — use layerIndex/layerName), ' +
                    '"selected" (currently selected), "all" (every layer in comp). ' +
@@ -688,7 +695,7 @@
       mutation: true,
       category: 'Animation',
       jsxMethod: 'setKeyframe',
-      title: 'AE: ставить keyframe',
+      title: 'AE: set keyframe',
       description: 'Sets a keyframe on a property at a specific time. ' +
                    'propertyPath uses the same dotted form as ae_set_property ' +
                    '(e.g. "Transform.Position", "Transform.Scale", "Opacity"). ' +
@@ -714,7 +721,7 @@
       mutation: true,
       category: 'Animation',
       jsxMethod: 'setKeyframeEasing',
-      title: 'AE: easing на keyframe',
+      title: 'AE: set keyframe easing',
       description: 'Applies an interpolation/easing type to a SINGLE existing keyframe. ' +
                    'Locate the keyframe by `time` (uses nearestKeyIndex) or by `keyIndex` (1-based). ' +
                    'type: "easyEase" (F9 — both sides), "easyEaseIn", "easyEaseOut", ' +
@@ -753,7 +760,7 @@
       mutation: true,
       category: 'Animation',
       jsxMethod: 'applyEasyEase',
-      title: 'AE: easy ease на все keyframes',
+      title: 'AE: apply easy ease to all keyframes',
       description: 'Shortcut to apply easy-ease to ALL existing keyframes on a ' +
                    'property at once (the F9 equivalent for the whole timeline). ' +
                    'type: "easyEase" (default — both sides), "easyEaseIn", "easyEaseOut". ' +
@@ -787,7 +794,7 @@
       mutation: true,
       category: 'Effects',
       jsxMethod: 'applyEffect',
-      title: 'AE: применить эффект',
+      title: 'AE: apply effect',
       description: 'Applies any effect to a layer. Pass `matchName` (preferred — ' +
                    'stable across AE versions and locales, e.g. "ADBE Gaussian Blur 2", ' +
                    '"ADBE Drop Shadow", "ADBE CurvesCustom") OR `name` (display name like ' +
@@ -823,7 +830,7 @@
       mutation: true,
       category: 'Effects',
       jsxMethod: 'applyEffectTemplate',
-      title: 'AE: пресет эффектов',
+      title: 'AE: apply effect template',
       description: 'Applies a curated effect preset (single or combo) WITH GENERIC DEFAULTS — ' +
                    'use this only when the user just names the effect ("добавь drop shadow", "сделай glow") ' +
                    'WITHOUT specifying any custom value. ' +
@@ -854,7 +861,7 @@
       mutation: true,
       category: 'Effects',
       jsxMethod: 'removeEffect',
-      title: 'AE: убрать эффект',
+      title: 'AE: remove effect',
       description: 'Removes one effect from a layer (by index / name / matchName) or ' +
                    'ALL effects when removeAll=true. Pass exactly one of effectIndex, ' +
                    'effectName, effectMatchName — or removeAll: true.',
@@ -878,7 +885,7 @@
       mutation: true,
       category: 'Effects',
       jsxMethod: 'setEffectProperty',
-      title: 'AE: настроить свойство эффекта',
+      title: 'AE: set effect property',
       description: 'Sets a property value INSIDE an existing effect on a layer. ' +
                    'Identify the effect by effectIndex / effectName / effectMatchName. ' +
                    'propertyName is either a leaf ("Blurriness", "Color", "Distance") or a dotted ' +
@@ -906,7 +913,7 @@
       mutation: false,
       category: 'Effects & GetInfo',
       jsxMethod: 'listLayerEffects',
-      title: 'AE: список эффектов слоя',
+      title: 'AE: list layer effects',
       description: 'Read-only: returns the recursive tree of effects on a layer with ' +
                    'each property\'s name, matchName, value, numKeys, and expression (if any). ' +
                    'Use this to see what effects are already applied before tweaking. ' +
@@ -929,7 +936,7 @@
       mutation: false,
       category: 'Effects & GetInfo',
       jsxMethod: 'listAvailableEffects',
-      title: 'AE: каталог установленных эффектов',
+      title: 'AE: list available effects',
       description: 'Read-only: lists every effect installed in this AE (built-ins + ' +
                    'third-party plugins) with their displayName / matchName / category. ' +
                    'Use this to discover the right matchName for ae_apply_effect when ' +
@@ -950,7 +957,7 @@
       mutation: true,
       category: 'Composition & Create',
       jsxMethod: 'createComposition',
-      title: 'AE: создать композицию',
+      title: 'AE: create composition',
       description: 'Creates a new composition in the project. Required: name, ' +
                    'width, height (px). Optional: frameRate (default 30), ' +
                    'duration (default 10s), pixelAspect (default 1), bgColor [r,g,b 0..1], ' +
@@ -975,7 +982,7 @@
       mutation: true,
       category: 'Composition',
       jsxMethod: 'setCompositionProperties',
-      title: 'AE: настроить композицию',
+      title: 'AE: set composition properties',
       description: 'Updates an existing comp\'s properties (name, dimensions, fps, ' +
                    'duration, pixelAspect, bgColor, work area). Pass only the keys ' +
                    'you want changed. Defaults to active comp if compIndex/compName omitted.',
@@ -1004,7 +1011,7 @@
       mutation: true,
       category: 'Markers',
       jsxMethod: 'addMarker',
-      title: 'AE: добавить маркер',
+      title: 'AE: add marker',
       description: 'Adds a marker to a layer\'s timeline OR to the composition\'s ' +
                    'timeline. If layerIndex/layerName is passed → layer marker; ' +
                    'else → comp marker. Required: time (in seconds). ' +
@@ -1033,7 +1040,7 @@
       mutation: true,
       category: 'Markers',
       jsxMethod: 'addMarkersBulk',
-      title: 'AE: добавить маркеры массово',
+      title: 'AE: add markers in bulk',
       description: 'Adds an array of markers in one call. Each item has the same ' +
                    'shape as ae_add_marker (time required; comment/duration/chapter/url/label optional). ' +
                    'Per-item try/catch — partial success is reported. Useful for chapter ' +
@@ -1064,7 +1071,7 @@
       mutation: true,
       category: 'Mask',
       jsxMethod: 'createMask',
-      title: 'AE: создать маску',
+      title: 'AE: create mask',
       description: 'Creates a NEW mask on a layer with a path and (optionally) ' +
                    'initial properties — all in one call. ' +
                    'vertices is required: array of [x, y] in LAYER-LOCAL coords ' +
@@ -1100,7 +1107,7 @@
       mutation: true,
       category: 'Mask',
       jsxMethod: 'modifyMaskPath',
-      title: 'AE: изменить path маски',
+      title: 'AE: modify mask path',
       description: 'Sets a mask\'s vector path on a layer. Pass `vertices` as an ' +
                    'array of [x, y] points (layer-local coordinates). Optional ' +
                    '`inTangents` and `outTangents` (same length as vertices, ' +
@@ -1130,7 +1137,7 @@
       mutation: true,
       category: 'Mask',
       jsxMethod: 'setMaskProperties',
-      title: 'AE: настроить маску',
+      title: 'AE: set mask properties',
       description: 'Sets mask attributes — only the keys you pass are applied. ' +
                    'mode: none/add/subtract/intersect/lighten/darken/difference. ' +
                    'inverted (bool — flip what the mask reveals/hides). ' +
@@ -1160,7 +1167,7 @@
       mutation: false,
       category: 'Mask & GetInfo',
       jsxMethod: 'getMaskInfo',
-      title: 'AE: прочитать маску',
+      title: 'AE: get mask info',
       description: 'Read-only snapshot of a mask: vertices, tangents, mode, ' +
                    'inverted, feather, opacity, expansion, and whether path is animated. ' +
                    'If maskIndex/maskName is omitted, returns the LIST of all masks ' +
@@ -1185,7 +1192,7 @@
       mutation: true,
       category: 'Text & Animation',
       jsxMethod: 'addTextAnimator',
-      title: 'AE: text animator',
+      title: 'AE: add text animator',
       description: 'Adds a Text Animator group to a TEXT layer with one ' +
                    'animatable property + a default Range Selector. This is the basis ' +
                    'of motion typography (letter-by-letter / word-by-word reveal, slide-up, scale-pop, etc.). ' +
@@ -1230,7 +1237,7 @@
       name: 'ae_transfer_layer_animation',
       mutation: true,
       jsxMethod: 'transferLayerAnimation',
-      title: 'AE: перенести анимацию (one-call)',
+      title: 'AE: transfer layer animation (one-call)',
       description: 'Copies all animation parameters from a source layer onto a ' +
                    'target layer in one call. Both layers must be open in the ' +
                    'current AE session (same project). Transfers transform with ' +
@@ -1274,7 +1281,7 @@
       mutation: true,
       category: 'Markers',
       jsxMethod: 'removeMarkers',
-      title: 'AE: удалить маркеры',
+      title: 'AE: remove markers',
       description: 'Removes markers from a layer. mode: "all" (clear every ' +
                    'marker — default), "byTime" (remove markers near `time` ' +
                    '± `tolerance` seconds, default tolerance 0.05s), "byIndex" ' +
@@ -1302,7 +1309,7 @@
       mutation: true,
       category: 'Timeremap',
       jsxMethod: 'setTimeRemapping',
-      title: 'AE: time remap on/off',
+      title: 'AE: toggle time remap',
       description: 'Toggles `timeRemapEnabled` on an AV layer (footage or pre-comp). ' +
                    'Must be enabled BEFORE you can animate Time Remap or set keyframes ' +
                    'on it. ae_animate_time_remap auto-enables it for you, so use this ' +
@@ -1324,7 +1331,7 @@
       mutation: true,
       category: 'Timeremap',
       jsxMethod: 'animateTimeRemap',
-      title: 'AE: keyframes time remap',
+      title: 'AE: animate time remap',
       description: 'Sets keyframes on a layer\'s Time Remap property — used for ' +
                    'slow-motion, speed-up, freeze-frame, scrubbing effects. Auto-enables ' +
                    'timeRemapEnabled if not yet on. ' +

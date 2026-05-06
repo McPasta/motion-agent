@@ -215,6 +215,7 @@ button { font-family: inherit; }
   display: inline-flex; flex-direction: column;
   align-self: flex-start;
   padding: 8px 14px;
+  min-width: 150px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
@@ -255,14 +256,37 @@ button { font-family: inherit; }
 /* Final-state header marker: a check or cross icon instead of a dot. The
    SVG inherits colour via currentColor; we just set the colour here. */
 .status-marker.icon {
-  width: 14px; height: 14px;
+  width: 16px; height: 16px;
   background: transparent;
   display: inline-flex; align-items: center; justify-content: center;
   animation: none;
+  position: relative;
 }
 .status-marker.icon.done      { color: var(--success); }
-.status-marker.icon.error     { color: var(--error); }
-.status-marker.icon.cancelled { color: var(--text-secondary); }
+.status-marker.icon.error     { color: var(--error); top: 1px; }
+.status-marker.icon.cancelled { color: var(--text-primary); top: 1px; }
+
+/* Live marker — hosts the Lottie waiting player while a turn is active.
+   Sized larger than the dot variants so the animation is legible. */
+.status-marker.live {
+  width: 30px; height: 30px;
+  background: transparent;
+  border-radius: 0;
+  animation: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.waiting-player {
+  width: 100%;
+  height: 100%;
+}
+.waiting-player svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 
 /* Error-count pill on the right side of the finalised header.
    Format: "| ● N". Only rendered when nError > 0. */
@@ -271,7 +295,9 @@ button { font-family: inherit; }
   flex: none;
   color: var(--text-secondary);
   font-size: var(--fs-12);
+  line-height: 1;
 }
+.status-error-count .status-marker { position: relative; top: 1px; }
 .status-error-count__sep {
   color: var(--border);
   margin: 0 4px;
@@ -293,7 +319,7 @@ button { font-family: inherit; }
 /* Body — collapsed by default; appears beneath the header when expanded. */
 .status-line__body {
   display: none;
-  flex-direction: column; gap: 6px;
+  flex-direction: column; gap: 12px;
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
@@ -303,8 +329,24 @@ button { font-family: inherit; }
 .status-event {
   display: flex; align-items: flex-start; gap: 8px;
   font-size: var(--fs-12);
+  position: relative;
 }
-.status-event .status-marker { margin-top: 6px; }
+.status-event .status-marker { width: 7px; height: 7px; margin-top: 5px; position: relative; z-index: 1; }
+/* Vertical line connecting marker centers across all events in the chain.
+   Drawn on each event except the last; height spans current event + gap so it
+   reaches the next event's marker center. Marker dots have z-index 1 to sit
+   visually on top of the line. */
+.status-event:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 8px;
+  width: 1px;
+  height: calc(100% + 12px);
+  background: var(--text-muted);
+  pointer-events: none;
+  z-index: 0;
+}
 .status-event__label {
   flex: 1; min-width: 0; word-break: break-word;
   color: var(--text-primary);
@@ -347,9 +389,53 @@ button { font-family: inherit; }
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   margin: 8px 12px 12px;
-  transition: border-color var(--dur-base) var(--ease);
+  position: relative;
 }
 .composer:focus-within { border-color: var(--accent); }
+
+/* Shimmering border while a turn is running. The composer's 1px border is
+   filled with a rotating conic gradient via the padding-box/border-box
+   background-clip trick — no bleed into the chat area, only the contour.
+   A small box-shadow adds a subtle halo right at the edge. */
+@property --aeagent-glow-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+.composer.is-streaming {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--surface-2), var(--surface-2)) padding-box,
+    conic-gradient(
+      from var(--aeagent-glow-angle, 0deg),
+      var(--accent),
+      hsl(258, 92%, 78%),
+      hsl(258, 80%, 58%),
+      hsl(258, 92%, 78%),
+      var(--accent)
+    ) border-box;
+  animation:
+    aeagent-glow-rotate 5s linear infinite,
+    aeagent-glow-pulse 3s ease-in-out infinite;
+}
+@keyframes aeagent-glow-rotate {
+  to { --aeagent-glow-angle: 360deg; }
+}
+/* Soft tight halo a few pixels outside the contour. Two-layer box-shadow
+   gives a natural fade (no sharp edge); colours interpolate between accent
+   shades so the halo subtly shifts in sync with the contour shimmer. */
+@keyframes aeagent-glow-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 4px var(--accent),
+      0 0 9px var(--accent-soft);
+  }
+  50% {
+    box-shadow:
+      0 0 6px var(--accent-hover),
+      0 0 12px var(--accent-soft);
+  }
+}
 
 .composer-input-row {
   display: flex; align-items: flex-end; gap: 4px;
