@@ -28,7 +28,7 @@
         </svg>
         <span class="logo-wm">AE-AI-Agent</span>
       </div>
-      <span class="ver tabular">v1.0.5</span>
+      <span class="ver tabular">v1.0.6</span>
       <div style="flex:1"></div>
       <span class="tt-wrap tt-left" hidden id="newChatTip" style="margin-right: 3px;">
         <button id="newChatBtn" class="icon-btn" type="button" aria-label="Новый чат">
@@ -104,7 +104,7 @@
               <div id="composerPlaceholder" class="composer-placeholder" aria-hidden="true">
                 Опишите задачу или задайте вопрос
               </div>
-              <textarea id="chatInput" rows="1"></textarea>
+              <div id="chatInput" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Сообщение"></div>
             </div>
             <span class="tt-wrap tt-left send-tt">
               <button id="sendBtn" class="send-btn-inline" disabled aria-label="Отправить">

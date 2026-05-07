@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.0.5)
+# AE-AI-Agent — техническое описание плагина (v1.0.6)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -70,7 +70,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
             ├── tool_labels.js   ← резолвер RU-фраз для status-row из каталога
             ├── chat_store.js    ← персистенс чатов в localStorage (`ae_chats_v1`), Store.subscribe API
             ├── sidebar.js       ← drawer с провайдерами, аккаунтом, чатами, скриптами
-            ├── composer.js      ← textarea + send, model picker, effort slider, thinking toggle
+            ├── composer.js      ← contenteditable input + send, model picker, effort slider, thinking toggle
             ├── chat.js          ← основная логика чата, status-row turn-based, send pipeline
             └── main.js          ← wire-up: cep_node-чек, bootstrap, sidebar, composer, chat
 ```
@@ -203,7 +203,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── .topbar
 │   ├── ☰ menu
 │   ├── .logo-lock        логотип + название «AE-AI-Agent»
-│   ├── .ver              бейдж версии «v1.0.5»
+│   ├── .ver              бейдж версии «v1.0.6»
 │   └── newChatBtn        + (правый край)
 ├── .body
 │   ├── #state-probing       boot: probe Claude binary
@@ -216,7 +216,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 │   └── #state-chat
 │       ├── .messages        список сообщений
 │       └── .composer
-│           ├── .composer-input-row     textarea + sendBtn + #composerPlaceholder
+│           ├── .composer-input-row     #chatInput (contenteditable div) + sendBtn + #composerPlaceholder
 │           └── .composer-bar           + popover слева, model-pill справа
 └── <details id="diagWrap" hidden>      скрытый <pre id="diag"> с диагностическим логом
 
@@ -257,9 +257,16 @@ Sidebar подписывается на изменения chat-стора че�
 **Тонкость:** `appendToLastAssistant` (для дельт текста ассистента) намеренно НЕ вызывает `notify()` — иначе sidebar бы перерисовывался на каждой токен-дельте, что дорого. Поэтому подписчики получают апдейт только когда сообщение завершено (или заголовок чата меняется), не на streaming.
 
 ### Composer
-- **Textarea** в `.composer-input-row` (multi-line, авто-resize 38-120px ≈ 5-6 строк).
-- **`#composerPlaceholder`** — кастомный placeholder поверх textarea (показывается/прячется в зависимости от `value.length`).
-- **Send-кнопка** справа в `.composer-input-row`: квадрат с rounded corners. Серая когда textarea пуста, акцентная (фиолетовая) когда есть текст. **Превращается в красную stop-кнопку** во время отправки.
+- **`#chatInput`** — `<div contenteditable="true">` в `.composer-input-row` (multi-line, авто-rost от min-height 38px до max-height 120px ≈ 5-6 строк, дальше внутренний скролл). Не `<textarea>` потому что в будущих этапах в поле появятся inline chip-теги от `@`-mention picker'а — а в textarea HTML-элементы посреди строки невозможны.
+  - Чтение значения — через `.innerText` (Chromium вставляет `<br>` на Shift+Enter, `textContent` их теряет, `innerText` нормально конвертирует обратно в `\n`).
+  - Paste-handler через `execCommand('insertText')` — режет rich-HTML из буфера до plain text, чтобы вставка из браузера не тащила шрифты/цвета/span'ы.
+  - Disable во время стриминга — через `el.contentEditable = 'false'` (атрибут `disabled` для div'ов не работает).
+- **`#composerPlaceholder`** — кастомный div поверх `#chatInput` (показывается/прячется в зависимости от `inputText().length`).
+- **Send-кнопка** справа в `.composer-input-row`: квадрат с rounded corners. Серая когда поле пусто, акцентная (фиолетовая) когда есть текст. **Превращается в красную stop-кнопку** во время отправки.
+- **Streaming-визуалы** (когда turn идёт):
+  - Класс `.composer.is-streaming` ставится в `setSending(true)`.
+  - **Halo** — вращающийся фиолетовый conic-gradient на 1px-рамке композера через background-clip padding-box/border-box trick + box-shadow-пульсация. См. `@property --aeagent-glow-angle` в panel.css.
+  - **Dim** — полупрозрачный overlay через `.composer.is-streaming::before` (`position: absolute; inset: 0`) поверх всего содержимого. Любой ребёнок композера автоматически тускнеет, кроме stop-кнопки (`z-index: 3` пробивается над overlay'ем). Будущие кнопки внутри композера получают dim бесплатно, без правок CSS.
 - **`.composer-bar`** (НЕ «bottom-bar» как класс):
   - Слева `+` → popover-меню (`plus-popover` класс): «Очистить чат» (с веником) и «Диагностика» (с EKG-иконкой).
   - Справа model-pill (текстом «Sonnet 4.6», цветовая точка с пульсацией idle/streaming, цвет соответствует **уровню Усилия** через `data-level` атрибут — НЕ модели). Клик → popover с выбором модели + toggle «Мышление» + слайдер Усилия.
@@ -310,7 +317,7 @@ Read-modify-write — критично: модуль никогда не пер�
 По умолчанию скрыта (`<details id="diagWrap" hidden>`). Открывается через `+` → Диагностика → центральная модалка (`#modalBackdrop` + `#modal`, рендерятся вне `.app`). Внутри показывается `textContent` из скрытого `<pre id="diag">`, который заполняется через `diag()` в `main.js`. Содержит: host info, `node:`, `plugin-data:`, `creds-file:`, `bootstrap` (версия CLI + путь), `mcp ready` (порт), boot-логи. **Выбранной модели нет** в diag-выводе (она живёт в settings отдельно).
 
 ### Empty state
-Когда чат пустой — показывается «Добро пожаловать» + 3 chip-кнопки с примерами промптов («Создай красный солид TEST», «Расскажи что в моём проекте», «Применить wiggle на позицию активного слоя»). Клик по chip → подставляется в textarea.
+Когда чат пустой — показывается «Добро пожаловать» + 3 chip-кнопки с примерами промптов («Создай красный солид TEST», «Расскажи что в моём проекте», «Применить wiggle на позицию активного слоя»). Клик по chip → подставляется в `#chatInput`, курсор ставится в конец через Selection API.
 
 ---
 
@@ -986,9 +993,9 @@ Description — основной канал коммуникации. Если C
 
 ## §19. Recipes
 
-### Bump product version (1.0.5 → 1.0.6 и т.д.)
+### Bump product version (1.0.6 → 1.0.7 и т.д.)
 
-**Текущая версия:** `v1.0.5`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.0.6`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:

@@ -188,7 +188,7 @@ button { font-family: inherit; }
   border-radius: var(--r-lg);
   word-wrap: break-word;
 }
-.bubble.user { background: var(--surface-2); color: var(--text-primary); max-width: 80%; }
+.bubble.user { background: var(--surface-2); color: var(--text-primary); max-width: 80%; white-space: pre-wrap; }
 .bubble.asst {
   background: transparent; color: var(--text-primary);
   padding-left: 0; padding-right: 0;
@@ -442,7 +442,20 @@ button { font-family: inherit; }
   padding-right: 6px;
 }
 .composer-ta-wrap { flex: 1; min-width: 0; position: relative; display: flex; }
-.composer-ta-wrap textarea { width: 100%; }
+.composer-ta-wrap #chatInput { width: 100%; }
+/* Single overlay on top of the whole composer — every child dims uniformly,
+   no per-element rules. Stop-button raises above via z-index. New buttons
+   inherit the dim automatically. */
+.composer.is-streaming::before {
+  content: '';
+  position: absolute; inset: 0;
+  background: rgba(30, 30, 30, 0.5);
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+}
+.composer.is-streaming .send-btn-inline { position: relative; z-index: 3; }
+.composer.is-streaming #chatInput { cursor: not-allowed; }
 .composer-placeholder {
   position: absolute; inset: 0;
   padding: 10px 12px;
@@ -451,15 +464,17 @@ button { font-family: inherit; }
   pointer-events: none;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.composer textarea {
+.composer #chatInput {
   width: 100%; min-height: 38px; max-height: 120px;
   padding: 10px 12px;
   background: transparent; border: 0; outline: none;
   color: var(--text-primary);
   font-family: var(--font-sans); font-size: var(--fs-13); line-height: var(--lh-base);
-  resize: none; display: block;
+  display: block; box-sizing: border-box;
+  overflow-y: auto;
+  white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere;
+  cursor: text;
 }
-.composer textarea::placeholder { color: var(--text-muted); }
 
 .send-btn-inline {
   flex: none;

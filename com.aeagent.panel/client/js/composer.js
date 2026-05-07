@@ -359,24 +359,32 @@
 
     if (els.input) {
       els.input.addEventListener('input', function () {
-        if (els.placeholder) els.placeholder.style.display = els.input.value.length > 0 ? 'none' : '';
-        autosize();
+        if (els.placeholder) els.placeholder.style.display = inputText().length > 0 ? 'none' : '';
         updateSendBtn();
       });
+      // Strip rich HTML from clipboard — contenteditable accepts everything
+      // by default (fonts, spans, colors). Force plain text on paste.
+      els.input.addEventListener('paste', function (e) {
+        e.preventDefault();
+        var cd = e.clipboardData || global.clipboardData;
+        var text = cd ? cd.getData('text/plain') : '';
+        if (text) document.execCommand('insertText', false, text);
+      });
     }
-    autosize();
     updateSendBtn();
   }
 
-  function autosize() {
-    if (!els.input) return;
-    els.input.style.height = 'auto';
-    els.input.style.height = Math.min(els.input.scrollHeight, 120) + 'px';
+  // innerText (not textContent) — Chromium inserts <br> for Shift+Enter and
+  // textContent ignores those, collapsing multi-line input to a single line.
+  // innerText converts <br> back to '\n'.
+  function inputText() {
+    if (!els.input) return '';
+    return (els.input.innerText || '').replace(/​/g, '');
   }
 
   function updateSendBtn() {
     if (!els.sendBtn) return;
-    var hasText = els.input && els.input.value.trim().length > 0;
+    var hasText = els.input && inputText().trim().length > 0;
     if (hasText) {
       els.sendBtn.classList.add('active');
       els.sendBtn.disabled = false;
@@ -496,8 +504,7 @@
 
   function clearText() {
     if (els.input) {
-      els.input.value = '';
-      autosize();
+      els.input.textContent = '';
       if (els.placeholder) els.placeholder.style.display = '';
       updateSendBtn();
     }

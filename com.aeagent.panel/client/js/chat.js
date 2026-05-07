@@ -88,6 +88,13 @@
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (!sending) send();
+      return;
+    }
+    // Shift+Enter inserts a literal '\n'. Without this, browsers insert <br>
+    // or <div> wrappers — textContent then loses the newline on send.
+    if (e.key === 'Enter' && e.shiftKey) {
+      e.preventDefault();
+      document.execCommand('insertText', false, '\n');
     }
   }
   function onSendBtnClick() {
@@ -161,14 +168,14 @@
 
   function setSending(v) {
     sending = v;
-    els.input.disabled = v;
+    els.input.contentEditable = v ? 'false' : 'true';
     Composer.setSending(v);
     var composerEl = els.input && els.input.closest('.composer');
     if (composerEl) composerEl.classList.toggle('is-streaming', v);
   }
 
   function send() {
-    var text = els.input.value.trim();
+    var text = (els.input.innerText || '').trim();
     if (!text) return;
 
     var chat = Store.getActive();
@@ -752,9 +759,16 @@
 
     emptyEl.querySelectorAll('.chip').forEach(function (chip) {
       chip.addEventListener('click', function () {
-        els.input.value = chip.dataset.prompt;
+        els.input.textContent = chip.dataset.prompt;
         els.input.dispatchEvent(new Event('input'));
         els.input.focus();
+        // Place caret at end of inserted text.
+        var range = document.createRange();
+        range.selectNodeContents(els.input);
+        range.collapse(false);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
       });
     });
   }
