@@ -9,6 +9,8 @@
   var Composer = global.AEAgentComposer;
   var Store    = global.AEAgentChatStore;
   var Waiting  = global.AEAgentWaitingPlayer;
+  var Markdown = global.AEAgentMarkdown;
+  var Cs       = global.AEAgentCs;
 
   var els = {};
   var mcpConfigPath = null;
@@ -75,6 +77,18 @@
 
     els.input.addEventListener('keydown', onKeyDown);
     els.sendBtn.addEventListener('click', onSendBtnClick);
+
+    // Links inside markdown-rendered assistant bubbles open in the system
+    // browser via CEP — plain target="_blank" doesn't work in CEF panels.
+    if (els.messages) {
+      els.messages.addEventListener('click', function (e) {
+        var a = e.target && e.target.closest && e.target.closest('a[href]');
+        if (!a) return;
+        e.preventDefault();
+        var url = a.getAttribute('href');
+        if (Cs && Cs.csInterface && url) Cs.csInterface.openURLInDefaultBrowser(url);
+      });
+    }
 
     if (Waiting) Waiting.init('./assets/plugin_loops.json');
 
@@ -405,7 +419,10 @@
     ic.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 L14.4 8.9 L21.5 8.9 L15.7 13.2 L17.9 20.1 L12 15.9 L6.1 20.1 L8.3 13.2 L2.5 8.9 L9.6 8.9 Z"/></svg>';
     var b = document.createElement('div');
     b.className = 'bubble asst';
-    b.textContent = text;
+    // Raw markdown source kept on the node so deltas can append and re-render
+    // the full string (innerHTML wipes the source).
+    b.dataset.raw = text || '';
+    b.innerHTML = text ? Markdown.render(text) : '';
     row.appendChild(ic);
     row.appendChild(b);
     els.messages.appendChild(row);
@@ -417,7 +434,8 @@
     if (!row) return;
     var t = row.querySelector('.bubble');
     if (t) {
-      t.textContent += text;
+      t.dataset.raw = (t.dataset.raw || '') + text;
+      t.innerHTML = Markdown.render(t.dataset.raw);
       scrollToBottom();
     }
   }

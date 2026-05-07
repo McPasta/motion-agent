@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.0.6)
+# AE-AI-Agent — техническое описание плагина (v1.0.7)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -71,11 +71,13 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
             ├── chat_store.js    ← персистенс чатов в localStorage (`ae_chats_v1`), Store.subscribe API
             ├── sidebar.js       ← drawer с провайдерами, аккаунтом, чатами, скриптами
             ├── composer.js      ← contenteditable input + send, model picker, effort slider, thinking toggle
+            ├── waiting_player.js← Lottie-плеер для статус-индикатора (state machine, см. §7.5)
+            ├── markdown.js      ← marked + DOMPurify обёртка для рендера ответов агента (см. §7.6)
             ├── chat.js          ← основная логика чата, status-row turn-based, send pipeline
             └── main.js          ← wire-up: cep_node-чек, bootstrap, sidebar, composer, chat
 ```
 
-Реальный порядок подключения скриптов в `index.html` (важен для зависимостей): `lib/CSInterface.js → config.js → settings.js → cs.js → bootstrap.js → auth.js → cli.js → tools_catalog.js → mcp_server.js → tool_labels.js → chat_store.js → sidebar.js → composer.js → chat.js → main.js`. Замечания: `config.js` ПЕРЕД `cs.js` (cs.js использует константы); `settings.js` ПЕРЕД `composer.js` (composer читает/пишет настройки через AEAgentSettings); `tools_catalog.js` ПЕРЕД `mcp_server.js` (иначе при регистрации каталог ещё не определён).
+Реальный порядок подключения скриптов в `index.html` (важен для зависимостей): `lib/CSInterface.js → lib/lottie.min.js → lib/marked.min.js → lib/purify.min.js → js/markdown.js → config.js → settings.js → cs.js → bootstrap.js → auth.js → cli.js → tools_catalog.js → mcp_server.js → tool_labels.js → chat_store.js → sidebar.js → composer.js → waiting_player.js → chat.js → main.js`. Замечания: `config.js` ПЕРЕД `cs.js` (cs.js использует константы); `settings.js` ПЕРЕД `composer.js` (composer читает/пишет настройки через AEAgentSettings); `tools_catalog.js` ПЕРЕД `mcp_server.js` (иначе при регистрации каталог ещё не определён); `marked` + `purify` ПЕРЕД `markdown.js` (последний сам по себе только обёртка).
 
 ---
 
@@ -203,7 +205,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── .topbar
 │   ├── ☰ menu
 │   ├── .logo-lock        логотип + название «AE-AI-Agent»
-│   ├── .ver              бейдж версии «v1.0.6»
+│   ├── .ver              бейдж версии «v1.0.7»
 │   └── newChatBtn        + (правый край)
 ├── .body
 │   ├── #state-probing       boot: probe Claude binary
@@ -427,6 +429,35 @@ head.addEventListener('click', function () {
 
 ### Как заменить существующую анимацию
 Прислать новый `plugin_loops.json` с теми же именами маркеров — заменяется один файл, всё продолжает работать.
+
+---
+
+## §7.6. Markdown-рендеринг ответов агента
+
+Ответы Claude рендерятся как markdown в `.bubble.asst`. Юзерские сообщения, status-row, error/interrupt — остаются plain text.
+
+### Стек
+- **`marked`** (lib/marked.min.js, ~40KB) — GFM-парсер: bold/italic/code/lists/links/headings/tables/strikethrough.
+- **`DOMPurify`** (lib/purify.min.js, ~25KB) — sanitize parsed HTML, белый список тегов и атрибутов.
+- **`client/js/markdown.js`** — обёртка, экспортирует `Markdown.render(text) → safeHTML`.
+
+### Streaming-стратегия
+**Re-parse на каждой дельте**, не buffered. Текст приходит частями через `onText(delta)` → `appendToBubble` накапливает raw markdown в `dataset.raw` элемента, после чего вызывает `Markdown.render(rawAll)` и заменяет `innerHTML` целиком. Re-parse дешёвый, message-volume небольшой, всё чувствуется живым (не «прыгает» в форматированный вид только в конце turn'а).
+
+### Незакрытые `````-блоки во время стрима
+Если модель только начала писать ` ```js ` и пока не закрыла — без preprocessing'а весь дальнейший текст бы рендерился как code. `_closeUnclosed()` подсчитывает чётность fence-маркеров и при необходимости приклеивает синтетический `\n\`\`\`` перед парсом. Когда настоящий closer прилетает — preprocessing его пропускает.
+
+### Sanitize whitelist
+DOMPurify пропускает только: `p, br, strong, em, code, pre, a, ul, ol, li, blockquote, h1-h6, table, thead, tbody, tr, td, th, hr, del, span, div`. Атрибуты — `href, class, title`. `<script>`, `<iframe>`, `on*=`, `javascript:`-URI, `style` — режутся (XSS).
+
+### Ссылки через CEP
+DOMPurify-hook принудительно ставит на каждую `<a>` атрибуты `target="_blank" rel="noopener noreferrer"`. Click-delegate в `chat.js` (на `els.messages`) перехватывает клики на `a[href]`, `preventDefault()` и зовёт `csInterface.openURLInDefaultBrowser(href)`. Без этого CEP webview либо проигнорирует клик, либо попытается навигироваться внутри панели.
+
+### Таблицы на узкой панели
+После DOMPurify post-process `_wrapTables()` оборачивает каждую `<table>` в `<div class="md-table-wrap">` с `overflow-x: auto`. Широкая таблица не разъезжает bubble — внутри обёртки горизонтальный скролл.
+
+### Persistence через перезагрузку
+В store сохраняется raw markdown (через `Store.appendToLastAssistant`). При `rerenderFromStore` `addAssistantBubble(m.text)` снова рендерит через `Markdown.render` — старые сообщения в открытом из sidebar чате выглядят так же как свежие.
 
 ---
 
@@ -993,9 +1024,9 @@ Description — основной канал коммуникации. Если C
 
 ## §19. Recipes
 
-### Bump product version (1.0.6 → 1.0.7 и т.д.)
+### Bump product version (1.0.7 → 1.0.8 и т.д.)
 
-**Текущая версия:** `v1.0.6`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.0.7`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:
