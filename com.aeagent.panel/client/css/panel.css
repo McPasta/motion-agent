@@ -1,5 +1,5 @@
 /* AE-AI-Agent — Panel styles
- * Loaded after tokens.css. Adapted from Design/ui_kits/plugin/plugin.css
+ * Loaded after tokens.css. 
  * with our own state styles (bootstrap / login / etc.) using the same tokens.
  */
 
@@ -142,6 +142,54 @@ button { font-family: inherit; }
   position: relative;
 }
 .chat[hidden] { display: none; }
+
+/* Lock overlay — shown in any chat that isn't the one currently processed. */
+.chat-lock {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: chat-lock-in var(--dur-base) var(--ease) both;
+}
+.chat-lock[hidden] { display: none; }
+@keyframes chat-lock-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.chat-lock__panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-4);
+  max-width: 280px;
+  text-align: center;
+}
+.chat-lock__msg {
+  color: var(--text-primary);
+  font-size: var(--fs-13);
+  line-height: var(--lh-base);
+}
+.chat-lock__btn {
+  padding: 8px 18px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: 0;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  transition: background var(--dur-base) var(--ease),
+              transform 80ms var(--ease);
+}
+.chat-lock__btn:hover { background: var(--accent-hover); }
+.chat-lock__btn:active { transform: scale(0.97); }
 
 .messages {
   overflow-y: auto; overflow-x: hidden;
@@ -810,6 +858,36 @@ button { font-family: inherit; }
   transition: color var(--dur-base) var(--ease), background var(--dur-base) var(--ease);
 }
 .chat-row-del:hover { background: var(--error-soft); color: var(--error); }
+.chat-row-menu {
+  flex: none;
+  background: transparent; border: 0; cursor: pointer;
+  padding: 0 8px;
+  color: var(--text-muted);
+  display: inline-flex; align-items: center; justify-content: center;
+  opacity: 0;
+  transition: color var(--dur-base) var(--ease),
+              background var(--dur-base) var(--ease),
+              opacity var(--dur-base) var(--ease);
+}
+.chat-row:hover .chat-row-menu,
+.chat-row.menu-open .chat-row-menu { opacity: 1; }
+.chat-row-menu:hover { background: var(--surface-3); color: var(--text-primary); }
+.chat-row-rename {
+  flex: 1; min-width: 0;
+  background: var(--surface-1);
+  border: 1px solid var(--text-secondary);
+  border-radius: var(--r-md);
+  padding: 6px 9px;
+  margin: 1px 0;
+  font-family: inherit;
+  font-size: var(--fs-13);
+  color: var(--text-primary);
+  outline: none;
+}
+.chat-row-rename::selection {
+  background: rgba(88, 166, 255, 0.35);
+  color: var(--text-primary);
+}
 
 /* ───────── POPOVER (model + thinking picker) ───────── */
 .pop-shade { position: fixed; inset: 0; z-index: 40; }
@@ -1014,6 +1092,34 @@ button { font-family: inherit; }
   width: 16px; height: 16px;
 }
 .plus-popover .pop-divider { margin: 3px 0; }
+
+/* Chat-row settings menu — positioned via inline top/right relative to viewport. */
+.chat-menu-popover {
+  position: fixed; z-index: 50;
+  min-width: 160px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-popover);
+  padding: 4px;
+  display: flex; flex-direction: column; gap: 1px;
+}
+.chat-menu-popover .pop-row {
+  padding: 5px 7px;
+  font-size: var(--fs-11);
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  gap: 8px;
+}
+.chat-menu-popover .pop-row-ic { width: 16px; height: 16px; }
+.chat-menu-popover .pop-row-ic svg { width: 16px; height: 16px; }
+.chat-menu-popover .pop-divider { margin: 3px 0; }
+.chat-menu-popover .pop-row.danger {
+  color: var(--error);
+  font-weight: 700;
+}
+.chat-menu-popover .pop-row.danger .pop-row-ic { color: var(--error); }
+.chat-menu-popover .pop-row.danger:hover { background: var(--error-soft); }
 
 /* ───────── MODAL ───────── */
 .modal-backdrop {

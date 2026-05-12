@@ -17,7 +17,13 @@
   var currentAssistantBubble = null;
   var currentTurn = null;          // { el, headerEl, bodyEl, events:[], persisted:bool }
   var pendingTools = {};
+  var currentPendingAsk = null;
+  var askAwayTimer = null;
+  var ASK_AWAY_TIMEOUT_MS = 5 * 60 * 1000;
   var sending = false;
+  // Chat the active CLI was spawned for. Used to decide whether a chat-mgmt
+  // action (switch/delete/etc) needs to kill the CLI or can let it run.
+  var processingChatId = null;
   // True between stop() and the next send(). Used to swallow the spurious
   // onError that fires when we kill the CLI process intentionally — Claude
   // exits with code null and would otherwise pollute the bubble with
@@ -92,6 +98,77 @@
 
     if (Waiting) Waiting.init('./assets/plugin_loops.json');
 
+    // Lock overlay: clicking the CTA jumps to the chat that's currently being
+    // processed by the CLI. Only one CLI turn runs at a time, so this is the
+    // only way to interact while another chat is busy.
+    var goBtn = document.getElementById('chatLockGoActive');
+    if (goBtn) {
+      goBtn.addEventListener('click', function () {
+        if (processingChatId) switchChat(processingChatId);
+      });
+    }
+
+    // Subscribe to ask-bus. Each Bus.emit corresponds to ONE ae_ask_user call
+    // from Claude carrying an array of 1-3 typed questions. The ask belongs
+    // to the chat whose CLI turn produced it — never to whatever chat the
+    // user is looking at right now (they may be browsing another chat behind
+    // the lock overlay).
+    if (global.AEAgentAskBus) {
+      global.AEAgentAskBus.on(function (payload) {
+        if (!processingChatId) return;
+        var msg = {
+          role: 'ask',
+          askId: payload.id,
+          questions: (payload.questions || []).map(function (q) {
+            return {
+              type: q.type || 'single',
+              question: q.question || '',
+              options: q.options || []
+            };
+          }),
+          answer: null
+        };
+        Store.addMessage(processingChatId, msg);
+        renderAskBlock(msg, processingChatId);
+      });
+
+      // On active-chat change: hide ask rows belonging to other chats, show
+      // ones for the new chat. If user navigated AWAY from a chat with a
+      // pending ask — start a 5-min timer; if they don't return by then,
+      // force-close the ask.
+      var lastActiveId = null;
+      Store.subscribe(function () {
+        var act = Store.getActive();
+        var newId = act ? act.id : null;
+        if (newId === lastActiveId) return;
+        lastActiveId = newId;
+        updateLockOverlay();
+        syncComposerForActiveChat();
+        // Any DOM tagged via markChatScoped() — show only the ones for this
+        // chat. New chat-scoped UIs (future ask blocks, file previews, etc.)
+        // automatically participate without modifying this handler.
+        var scoped = document.querySelectorAll('.chat-scoped[data-chat-id]');
+        for (var i = 0; i < scoped.length; i++) {
+          scoped[i].style.display = (scoped[i].dataset.chatId === newId) ? '' : 'none';
+        }
+        if (currentPendingAsk) {
+          if (currentPendingAsk.chatId === newId) {
+            if (askAwayTimer) { clearTimeout(askAwayTimer); askAwayTimer = null; }
+          } else {
+            if (askAwayTimer) clearTimeout(askAwayTimer);
+            askAwayTimer = setTimeout(function () {
+              askAwayTimer = null;
+              if (currentPendingAsk) currentPendingAsk.forceClose();
+            }, ASK_AWAY_TIMEOUT_MS);
+          }
+        }
+      });
+    }
+
+    // Cancel any orphan active events from a previous session (panel/AE
+    // closed mid-turn, ae_ask_user left unanswered) before any rendering.
+    if (Store.cleanupActiveOnBoot) Store.cleanupActiveOnBoot();
+
     // Always start a fresh chat on panel open / AE restart. Previous chats
     // stay accessible from the sidebar; user opens them explicitly.
     Store.createChat();
@@ -119,6 +196,14 @@
   function stop() {
     userAborted = true;
     Cli.abort();
+    // If a pending ae_ask_user is showing, remove its row + resolve Bus —
+    // stop = "abandon, do not answer". Same effect as the X close button.
+    if (currentPendingAsk && currentPendingAsk.removeFromUI) {
+      currentPendingAsk.removeFromUI();
+    }
+    // Always write back to the chat that was actually being processed —
+    // not the one the user happens to be looking at right now.
+    var targetChatId = processingChatId || (Store.getActive() && Store.getActive().id);
     if (currentTurn) {
       if (currentTurn.events.length === 0) {
         // Stopped during the "Думаю…" phase, before any tool fired. Nothing
@@ -131,8 +216,8 @@
           // A tool was actually running — mark it cancelled.
           active.state = 'cancelled';
           active.errorText = null;
-          if (currentTurn.persisted) {
-            Store.updateLastEventInLastTurn(Store.getActive().id, {
+          if (currentTurn.persisted && targetChatId) {
+            Store.updateLastEventInLastTurn(targetChatId, {
               state: 'cancelled', errorText: null
             });
           }
@@ -151,41 +236,93 @@
             indexInGroup: 1
           };
           currentTurn.events.push(cancelEv);
-          if (currentTurn.persisted) {
-            Store.addEventToLastTurn(Store.getActive().id, cancelEv);
+          if (currentTurn.persisted && targetChatId) {
+            Store.addEventToLastTurn(targetChatId, cancelEv);
           }
         }
         finalizeTurn();
       }
     }
-    // Subtle gray "Процесс прерван" line — shown on every Stop regardless of
-    // whether the turn-row exists, so the user always sees a clear acknowledge.
-    addInterruptRow();
-    var chat0 = Store.getActive();
-    if (chat0) Store.addMessage(chat0.id, { role: 'interrupt' });
+    // Subtle gray "Процесс прерван" line — persisted to the processing chat,
+    // and shown in DOM only if the user is currently viewing that chat.
+    if (targetChatId) Store.addMessage(targetChatId, { role: 'interrupt' });
+    var nowActive = Store.getActive();
+    if (nowActive && nowActive.id === targetChatId) addInterruptRow();
     setSending(false);
     currentAssistantBubble = null;
     currentTurn = null;
     els.input.focus();
   }
 
-  // Subtle gray "Процесс прерван" line — VS Code Claude-extension style.
-  // Appears once after stop(); persisted to chat history.
-  function addInterruptRow() {
+  // Subtle gray system-info line — VS Code Claude-extension style. Used for
+  // both "Процесс прерван" (stop) and "Все вопросы были завершены" (ask
+  // timeout). Persisted to chat history via role: 'interrupt' + text.
+  function addInterruptRow(text) {
     if (!els.messages) return;
     var row = document.createElement('div');
     row.className = 'chat-interrupt';
-    row.textContent = 'Процесс прерван';
+    row.textContent = text || 'Процесс прерван';
     els.messages.appendChild(row);
     scrollToBottom();
   }
 
   function setSending(v) {
     sending = v;
-    els.input.contentEditable = v ? 'false' : 'true';
-    Composer.setSending(v);
+    syncComposerForActiveChat();
+    updateLockOverlay();
+  }
+
+  // True when the user is currently looking at the chat the CLI is processing.
+  // Module state (sending, currentTurn, currentAssistantBubble) lives on a
+  // single panel, but only matters when the user's view matches.
+  function isViewingProcessingChat() {
+    var act = Store.getActive();
+    return !!(act && processingChatId && act.id === processingChatId);
+  }
+
+  // Composer streaming visuals (stop-icon, is-streaming, read-only input) only
+  // apply when the user is in the processing chat. In any other chat the
+  // composer behaves like idle — it doesn't belong to that turn.
+  function syncComposerForActiveChat() {
+    var inProc = isViewingProcessingChat() && sending;
+    if (els.input) els.input.contentEditable = inProc ? 'false' : 'true';
+    Composer.setSending(inProc);
     var composerEl = els.input && els.input.closest('.composer');
-    if (composerEl) composerEl.classList.toggle('is-streaming', v);
+    if (composerEl) composerEl.classList.toggle('is-streaming', inProc);
+  }
+
+  // Mark a DOM element as belonging to one specific chat. The Store.subscribe
+  // handler hides/shows every '.chat-scoped[data-chat-id]' on chat switch —
+  // so any future pinned UI (file previews, attachments, etc.) just calls
+  // this once and gets the correct visibility for free.
+  function markChatScoped(el, chatId) {
+    if (!el || !chatId) return;
+    el.classList.add('chat-scoped');
+    el.dataset.chatId = chatId;
+    var act = Store.getActive();
+    if (!act || act.id !== chatId) el.style.display = 'none';
+  }
+
+  // Open turn = last 'turn' message after the most recent user message.
+  // Returns its events array, or [] if there's no open turn.
+  function getOpenTurnEvents(chatId) {
+    var c = Store.getChat(chatId);
+    if (!c) return [];
+    for (var i = c.messages.length - 1; i >= 0; i--) {
+      if (c.messages[i].role === 'turn') return c.messages[i].events || [];
+      if (c.messages[i].role === 'user') return [];
+    }
+    return [];
+  }
+
+  // Show the lock overlay in any chat that isn't currently being processed.
+  // Hidden when nothing is running OR the user is in the processing chat.
+  function updateLockOverlay() {
+    var overlay = document.getElementById('chatLockOverlay');
+    if (!overlay) return;
+    var act = Store.getActive();
+    var locked = sending && processingChatId && act && act.id !== processingChatId;
+    overlay.hidden = !locked;
   }
 
   function send() {
@@ -201,6 +338,7 @@
     Store.addMessage(chat.id, { role: 'user', text: text });
     addUserBubble(text);
     Composer.clearText();
+    processingChatId = chat.id;
     setSending(true);
 
     currentAssistantBubble = null;
@@ -209,9 +347,12 @@
     userAborted = false;
 
     // Show an immediate "Думаю…" indicator so the user sees the panel is
-    // working. The turn is NOT persisted to the store until the first tool
-    // fires, so a pure-text response never leaves a stranded "Думаю…" row.
+    // working. Persist the (empty) turn into store right away so that
+    // switching chats and coming back can rebuild a live turn from history.
+    // Empty turns (pure-text responses) get pruned in onResult/onExit.
     currentTurn = createTurn('Думаю…');
+    Store.startTurn(chat.id, null);
+    currentTurn.persisted = true;
 
     var opts = {
       userText:      text,
@@ -227,116 +368,125 @@
           Store.setSessionId(chat.id, sid);
         },
         onText: function (delta) {
+          // Store: appendToLastAssistant creates a fresh asst row when the
+          // last persisted msg isn't 'asst' — no manual addMessage needed.
+          Store.appendToLastAssistant(chat.id, delta);
+          // DOM only when the user is actually viewing this chat.
+          if (!isViewingProcessingChat()) return;
           if (Waiting) Waiting.setState('thinking');
           if (!currentAssistantBubble) {
             currentAssistantBubble = addAssistantBubble('');
-            Store.addMessage(chat.id, { role: 'asst', text: '' });
           }
           appendToBubble(currentAssistantBubble, delta);
-          Store.appendToLastAssistant(chat.id, delta);
         },
         onToolUse: function (tool) {
-          if (Waiting) {
-            var meta = global.AEAgentToolsByName && global.AEAgentToolsByName[tool.name];
-            Waiting.setState((meta && meta.waitingState) || 'working');
-          }
           pendingTools[tool.id] = { name: tool.name, args: tool.input };
           var activeLabel = Labels.active(tool.name, tool.input);
           var doneLabel   = Labels.done(tool.name, tool.input);
 
-          // If the previous event is still 'active' (no result came), implicitly
-          // mark it 'done' before starting a new one.
-          var prev = lastActiveEvent();
-          if (prev) {
-            prev.state = 'done';
-            if (currentTurn.persisted) {
-              Store.updateLastEventInLastTurn(chat.id, { state: 'done' });
-            }
+          // Compute indexInGroup from store events so it stays correct even
+          // when the user is in another chat and currentTurn is null.
+          var storeEvents = getOpenTurnEvents(chat.id);
+          var hasActivePrev = storeEvents.length > 0 &&
+                              storeEvents[storeEvents.length - 1].state === 'active';
+          if (hasActivePrev) {
+            Store.updateLastEventInLastTurn(chat.id, { state: 'done' });
           }
+          var same = 0;
+          for (var i = 0; i < storeEvents.length; i++) {
+            if (storeEvents[i].toolName === tool.name) same++;
+          }
+          var indexInGroup = same + 1;
 
-          // Number this occurrence within its tool group. The first call
-          // gets indexInGroup=1 even though we don't *display* a number
-          // until a second call of the same tool arrives — at which point
-          // renderBody re-decorates all rows in the group.
-          var indexInGroup = countSameTool(currentTurn.events, tool.name) + 1;
           var ev = {
             toolName: tool.name,
             args: tool.input,
             state: 'active',
-            activeLabel: activeLabel,         // base label, no number baked in
+            activeLabel: activeLabel,
             doneLabel: doneLabel,
             errorText: null,
             indexInGroup: indexInGroup
           };
-          currentTurn.events.push(ev);
-          if (!currentTurn.persisted) {
-            Store.startTurn(chat.id, ev);
-            currentTurn.persisted = true;
-          } else {
-            Store.addEventToLastTurn(chat.id, ev);
+          Store.addEventToLastTurn(chat.id, ev);
+
+          // DOM/Lottie/header only when viewing.
+          if (!isViewingProcessingChat()) return;
+          if (Waiting) {
+            // tool.name comes prefixed (mcp__aebridge__ae_…) — strip it before
+            // looking up the catalog entry, otherwise waitingState falls back
+            // to 'working' even for asking/vision tools.
+            var lookupKey = (Labels && Labels.stripPrefix) ? Labels.stripPrefix(tool.name) : tool.name;
+            var meta = global.AEAgentToolsByName && global.AEAgentToolsByName[lookupKey];
+            Waiting.setState((meta && meta.waitingState) || 'working');
           }
-          // Header reflects the *current* tool. If this is the 2nd+ call of
-          // the same tool, decorate with its index.
-          var headerText = (indexInGroup > 1)
-            ? decorateLabelWithIndex(activeLabel, indexInGroup)
-            : activeLabel;
-          setHeaderLive(headerText);
-          renderBody();
+          if (currentTurn) {
+            var prev = lastActiveEvent();
+            if (prev) prev.state = 'done';
+            currentTurn.events.push(ev);
+            var headerText = (indexInGroup > 1)
+              ? decorateLabelWithIndex(activeLabel, indexInGroup)
+              : activeLabel;
+            setHeaderLive(headerText);
+            renderBody();
+          }
         },
         onToolResult: function (res) {
-          if (!currentTurn) return;
-          var active = lastActiveEvent();
-          if (!active) return;
-          if (res.is_error) {
-            if (Waiting) Waiting.setState('recovering');
-            active.state = 'error';
-            active.errorText = extractToolResultText(res.content) || 'Ошибка';
-            if (currentTurn.persisted) {
-              Store.updateLastEventInLastTurn(chat.id, {
-                state: 'error', errorText: active.errorText
-              });
-            }
-          } else {
-            // Tool succeeded — stay in 'working' state. Switching to
-            // 'thinking' between tools causes visible enter/exit flipping
-            // when the next tool fires moments later. The dot keeps
-            // 'working' until either the next tool fires (still working),
-            // an error occurs (recovering), or the turn ends (detach).
-            active.state = 'done';
-            if (currentTurn.persisted) {
-              Store.updateLastEventInLastTurn(chat.id, { state: 'done' });
-            }
+          var pt = pendingTools[res.tool_use_id];
+          if (pt && pt.name && pt.name.indexOf('ae_ask_user') >= 0 && currentPendingAsk) {
+            try { currentPendingAsk.forceClose(); } catch (e) {}
           }
-          // Body re-renders to show the new state. Header text is left alone
-          // here — it stays on the just-finished tool's active label until
-          // the next tool starts (onToolUse) or finalizeTurn replaces it.
+          // Store: update last active event regardless of view.
+          var storeEvents = getOpenTurnEvents(chat.id);
+          var hasActive = storeEvents.length > 0 &&
+                          storeEvents[storeEvents.length - 1].state === 'active';
+          if (!hasActive) return;
+          var errText = res.is_error ? (extractToolResultText(res.content) || 'Ошибка') : null;
+          Store.updateLastEventInLastTurn(chat.id, res.is_error
+            ? { state: 'error', errorText: errText }
+            : { state: 'done' });
+          // DOM only when viewing.
+          if (!isViewingProcessingChat() || !currentTurn) return;
+          if (res.is_error && Waiting) Waiting.setState('recovering');
+          var active = lastActiveEvent();
+          if (active) {
+            active.state = res.is_error ? 'error' : 'done';
+            active.errorText = errText;
+          }
           renderBody();
         },
         onAssistantDone: function () {},
         onResult: function (evt) {
-          if (currentTurn) {
-            // Any still-active event becomes done at result time.
-            var active = lastActiveEvent();
-            if (active) {
-              active.state = 'done';
-              if (currentTurn.persisted) {
-                Store.updateLastEventInLastTurn(chat.id, { state: 'done' });
-              }
-            }
+          // Store: mark any still-active event done; drop the empty turn
+          // (pure-text response). All of this runs regardless of view.
+          var storeEvents = getOpenTurnEvents(chat.id);
+          var hasActive = storeEvents.length > 0 &&
+                          storeEvents[storeEvents.length - 1].state === 'active';
+          if (hasActive) {
+            Store.updateLastEventInLastTurn(chat.id, { state: 'done' });
+          }
+          var emptyTurn = storeEvents.length === 0;
+          if (emptyTurn) Store.removeLastTurn(chat.id);
+
+          // DOM finalization only when viewing.
+          var viewing = isViewingProcessingChat();
+          if (currentTurn && viewing) {
+            // Mirror the store state into in-memory currentTurn.events.
+            var act = lastActiveEvent();
+            if (act) act.state = 'done';
             if (currentTurn.events.length === 0) {
-              // Pure-text response. Drop the live "Думаю…" turn entirely.
               if (Waiting) { Waiting.detach(); Waiting.reset(); }
               try { currentTurn.el.remove(); } catch (e) {}
-              if (currentTurn.persisted) Store.removeLastTurn(chat.id);
               currentTurn = null;
             } else {
               finalizeTurn();
             }
+          } else if (currentTurn && !viewing) {
+            // Drop the orphan DOM ref — its parent was wiped on chat switch.
+            currentTurn = null;
           }
-          if (evt && evt.is_error && !currentTurn) {
-            // CLI-level error with no turn yet — synthesize a single-event
-            // turn so the user sees what happened.
-            currentTurn = createTurn('Ошибка');
+
+          if (evt && evt.is_error) {
+            // CLI-level error — surface as a single-event turn.
             var errEv = {
               toolName: 'cli',
               args: null,
@@ -345,40 +495,64 @@
               doneLabel: 'Ошибка',
               errorText: 'Ошибка: ' + (evt.result || 'unknown')
             };
-            currentTurn.events.push(errEv);
-            Store.startTurn(chat.id, errEv);
-            currentTurn.persisted = true;
-            finalizeTurn();
+            // Append into store (open turn was just removed if empty — start a fresh one).
+            if (emptyTurn) {
+              Store.startTurn(chat.id, errEv);
+            } else {
+              Store.addEventToLastTurn(chat.id, errEv);
+            }
+            if (viewing) {
+              if (!currentTurn) {
+                currentTurn = createTurn('Ошибка');
+                currentTurn.persisted = true;
+              }
+              currentTurn.events.push(errEv);
+              finalizeTurn();
+            }
           }
         },
         onError: function (err) {
           // Swallow the CLI's exit-code-null error that fires when stop()
           // killed the process — stop() already handled the user-facing
-          // bookkeeping (turn marked as cancelled, "[остановлено]" appended).
+          // bookkeeping (turn marked as cancelled, "Процесс прерван" appended).
           if (userAborted) return;
+          var msg = '\n\n[ошибка: ' + (err.message || err) + ']';
+          // Store always: append asst error text + mark active event errored.
+          Store.appendToLastAssistant(chat.id, msg);
+          // Tag the asst message as errored (Store has no setter — patch in place).
+          var c = Store.getChat(chat.id);
+          if (c) {
+            var last = c.messages[c.messages.length - 1];
+            if (last && last.role === 'asst') last.error = true;
+          }
+          var storeEvents = getOpenTurnEvents(chat.id);
+          var hasActive = storeEvents.length > 0 &&
+                          storeEvents[storeEvents.length - 1].state === 'active';
+          if (hasActive) {
+            Store.updateLastEventInLastTurn(chat.id, {
+              state: 'error', errorText: err.message || String(err)
+            });
+          }
+          // DOM only when viewing.
+          if (!isViewingProcessingChat()) return;
           if (!currentAssistantBubble) {
             currentAssistantBubble = addAssistantBubble('');
-            Store.addMessage(chat.id, { role: 'asst', text: '', error: true });
           }
-          appendToBubble(currentAssistantBubble, '\n\n[ошибка: ' + (err.message || err) + ']');
+          appendToBubble(currentAssistantBubble, msg);
           markBubbleError(currentAssistantBubble);
-          Store.appendToLastAssistant(chat.id, '\n\n[ошибка: ' + (err.message || err) + ']');
           if (currentTurn) {
             var active = lastActiveEvent();
             if (active) {
               active.state = 'error';
               active.errorText = err.message || String(err);
-              if (currentTurn.persisted) {
-                Store.updateLastEventInLastTurn(chat.id, {
-                  state: 'error', errorText: active.errorText
-                });
-              }
             }
             finalizeTurn();
           }
         },
         onExit: function () {
+          processingChatId = null;
           setSending(false);
+          // Drop a stranded empty bubble if Claude exited mid-stream with no text.
           if (currentAssistantBubble) {
             var t = currentAssistantBubble.querySelector('.bubble.asst');
             if (t && !t.textContent.trim()) {
@@ -387,7 +561,7 @@
           }
           currentAssistantBubble = null;
           currentTurn = null;
-          els.input.focus();
+          if (els.input && document.activeElement !== els.input) els.input.focus();
         }
       });
     } catch (e) {
@@ -443,6 +617,197 @@
   function markBubbleError(row) {
     var t = row && row.querySelector('.bubble');
     if (t) t.classList.add('error');
+  }
+
+  // ── Ask block (диалог с юзером посреди задачи) ──────────────────────────
+  // Lives in #askArea (pinned just above the composer, not in the message
+  // scroll). On submit/close, the row is removed from DOM — replay from
+  // store skips 'ask' messages, so they don't reappear.
+  function renderAskBlock(msg, chatId) {
+    var area = document.getElementById('askArea');
+    if (!area) return null;
+    var questions = msg.questions || [];
+    if (!questions.length) return null;
+
+    var askChatId = chatId || (Store.getActive() && Store.getActive().id) || null;
+
+    var row = document.createElement('div');
+    row.className = 'ask-block-row';
+    markChatScoped(row, askChatId);
+    area.appendChild(row);
+    var isReadOnly = false;
+
+    // Per-question option mapping: synthetic ids let us recover labels later.
+    function mapOptions(opts) {
+      var out = [];
+      for (var i = 0; i < (opts || []).length; i++) {
+        out.push({
+          id: 'opt_' + i,
+          label: opts[i].label,
+          description: opts[i].description || '',
+          recommended: !!opts[i].recommended,
+          _origLabel: opts[i].label
+        });
+      }
+      return out;
+    }
+
+    // Single askId for the whole batch — Bus.emit returned ONE Promise for
+    // the whole tool call. submitAll resolves it with a combined text.
+    var submitted = false;
+    function submitAll(perQuestionTexts, isForced) {
+      if (submitted || isReadOnly) return;
+      submitted = true;
+      var combined = perQuestionTexts.map(function (txt, idx) {
+        var q = questions[idx];
+        return 'Вопрос ' + (idx + 1) + ' (' + (q.type || 'single') + ') «' +
+               (q.question || '') + '» → ' + txt;
+      }).join('\n');
+      if (askChatId) Store.updateAskAnswer(askChatId, msg.askId, combined);
+      if (global.AEAgentAskBus) global.AEAgentAskBus.answer(msg.askId, combined);
+      row.classList.add('is-submitted');
+      setTimeout(function () { try { row.remove(); } catch (e) {} }, 180);
+      if (isForced) {
+        var notice = 'Все вопросы были завершены по истечению времени';
+        if (askChatId) Store.addMessage(askChatId, { role: 'interrupt', text: notice });
+        var nowActive = Store.getActive();
+        if (nowActive && askChatId && nowActive.id === askChatId) {
+          addInterruptRow(notice);
+        }
+      }
+      if (currentPendingAsk && currentPendingAsk.askId === msg.askId) {
+        currentPendingAsk = null;
+        if (askAwayTimer) { clearTimeout(askAwayTimer); askAwayTimer = null; }
+      }
+    }
+    // Drop the ask row from DOM + resolve Bus with [cancelled]. Used by
+    // both X-close and stop()'s pending-ask cleanup. Does NOT abort the
+    // turn — caller decides whether to do that.
+    function removeAskFromUI() {
+      if (submitted || isReadOnly) return;
+      submitted = true;
+      try { row.remove(); } catch (e) {}
+      if (global.AEAgentAskBus) global.AEAgentAskBus.answer(msg.askId, '[cancelled]');
+      if (currentPendingAsk && currentPendingAsk.askId === msg.askId) {
+        currentPendingAsk = null;
+        if (askAwayTimer) { clearTimeout(askAwayTimer); askAwayTimer = null; }
+      }
+    }
+
+    currentPendingAsk = {
+      askId: msg.askId,
+      chatId: askChatId,
+      forceClose: function () {
+        submitAll(questions.map(function () { return '[нет ответа]'; }), true);
+      },
+      removeFromUI: removeAskFromUI
+    };
+
+    // Close (X) button: behave like the Stop button — abort the whole turn,
+    // mark it cancelled, drop "Процесс прерван" into chat. Claude doesn't
+    // continue. Different from submitAll, which would resolve Bus and let
+    // Claude proceed with the answer.
+    function closeAsk() {
+      removeAskFromUI();
+      stop();
+    }
+    function answerToText(a, mappedOpts) {
+      if (!a) return '[пусто]';
+      if (a.type === 'multi') {
+        var parts = [];
+        var ids = a.values || [];
+        for (var k = 0; k < ids.length; k++) {
+          for (var j = 0; j < mappedOpts.length; j++) {
+            if (mappedOpts[j].id === ids[k]) { parts.push(mappedOpts[j]._origLabel); break; }
+          }
+        }
+        if (a.other) parts.push('Другое: ' + a.other);
+        return parts.length ? parts.join(' + ') : '[пусто]';
+      }
+      if (a.type === 'rank') {
+        if (a.other) return 'Другое: ' + a.other;
+        var ranked = [];
+        var rids = a.values || [];
+        for (var ri = 0; ri < rids.length; ri++) {
+          for (var rj = 0; rj < mappedOpts.length; rj++) {
+            if (mappedOpts[rj].id === rids[ri]) {
+              ranked.push((ri + 1) + '. ' + mappedOpts[rj]._origLabel);
+              break;
+            }
+          }
+        }
+        return ranked.length ? ranked.join('; ') : '[пусто]';
+      }
+      if (a.other) return 'Другое: ' + a.other;
+      if (a.value) {
+        for (var i = 0; i < mappedOpts.length; i++) {
+          if (mappedOpts[i].id === a.value) return mappedOpts[i]._origLabel;
+        }
+      }
+      return '[пусто]';
+    }
+
+    if (typeof window.AEAgentAskBlock === 'undefined') {
+      row.textContent = '[ask-block module not loaded]';
+      scrollToBottom();
+      return row;
+    }
+
+    if (questions.length === 1) {
+      // Single question: no tabs.
+      var q = questions[0];
+      var mapped = mapOptions(q.options);
+      window.AEAgentAskBlock.render(row, {
+        type: q.type || 'single',
+        title: q.question || '',
+        options: mapped,
+        allowOther: true,
+        // i18n: placeholder text — нужно будет менять под язык юзера.
+        otherPlaceholder: 'Свой вариант',
+        onSubmit: function (a) { submitAll([answerToText(a, mapped)]); },
+        onSkip:   function ()  { submitAll(['[skipped]']); },
+        onClose:  function ()  { closeAsk(); }
+      });
+    } else {
+      // Multi-question batch: render with tabs. Each tab uses synthetic id
+      // 'q_<idx>' so we can map answers back to questions in order.
+      var mappedByTabId = {};
+      var tabsCfg = questions.map(function (q, idx) {
+        var m = mapOptions(q.options);
+        var tabId = 'q_' + idx;
+        mappedByTabId[tabId] = m;
+        return {
+          id: tabId,
+          // i18n: tab label — нужно будет менять под язык юзера.
+          label: 'Вопрос ' + (idx + 1),
+          type: q.type || 'single',
+          title: q.question || '',
+          options: m
+        };
+      });
+      window.AEAgentAskBlock.render(row, {
+        tabs: tabsCfg,
+        activeTab: tabsCfg[0].id,
+        title: tabsCfg[0].title,
+        allowOther: true,
+        // i18n: placeholder text — нужно будет менять под язык юзера.
+        otherPlaceholder: 'Свой вариант',
+        onSubmit: function (a) {
+          // Batch payload: a.answers is [{tabId, answer:{value,other,type}}].
+          if (!a || a.type !== 'batch' || !a.answers) return;
+          var byId = {};
+          for (var i = 0; i < a.answers.length; i++) byId[a.answers[i].tabId] = a.answers[i].answer;
+          var ordered = tabsCfg.map(function (t) {
+            return answerToText(byId[t.id], mappedByTabId[t.id] || []);
+          });
+          submitAll(ordered);
+        },
+        onClose: function () { closeAsk(); }
+      });
+    }
+
+    scrollToBottom();
+    return row;
   }
 
   // ── Status line (turn-based: header + collapsible event chain) ──────────
@@ -681,6 +1046,61 @@
     }
   }
 
+  // Build a status-line that's already final — used by rerenderFromStore
+  // for historical turns. Skips Lottie entirely (no "Думаю…" flash, no
+  // graceful exit), since these turns are frozen state, not live processes.
+  function renderFinalizedTurn(events) {
+    var el = document.createElement('div');
+    el.className = 'status-line finalized';
+
+    var head = document.createElement('div');
+    head.className = 'status-line__head';
+
+    var marker = document.createElement('span');
+    marker.className = 'status-marker';
+
+    var txt = document.createElement('span');
+    txt.className = 'status-text';
+
+    var chev = document.createElement('span');
+    chev.className = 'status-chevron';
+    chev.innerHTML =
+      '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
+        '<polyline points="6 9 12 15 18 9"/>' +
+      '</svg>';
+
+    head.appendChild(marker);
+    head.appendChild(txt);
+    head.appendChild(chev);
+
+    var body = document.createElement('div');
+    body.className = 'status-line__body';
+
+    el.appendChild(head);
+    el.appendChild(body);
+    head.addEventListener('click', function () {
+      if (el.classList.contains('has-events')) el.classList.toggle('expanded');
+    });
+
+    els.messages.appendChild(el);
+
+    var turn = {
+      el: el, headerEl: head, bodyEl: body, markerEl: marker, textEl: txt,
+      events: (events || []).slice(),
+      persisted: true
+    };
+
+    // renderBody / updateChevronVisibility read currentTurn — temporary swap.
+    var saved = currentTurn;
+    currentTurn = turn;
+    renderBody();
+    updateChevronVisibility();
+    currentTurn = saved;
+    setHeaderFinal(turn);
+
+    return turn;
+  }
+
   function extractToolResultText(content) {
     if (!content) return '';
     if (typeof content === 'string') return content;
@@ -698,25 +1118,42 @@
   function rerenderFromStore() {
     if (!els.messages) return;
     els.messages.innerHTML = '';
+    // Reset orphan refs — their DOM was just wiped.
+    currentTurn = null;
+    currentAssistantBubble = null;
+
     var chat = Store.getActive();
     if (!chat || chat.messages.length === 0) {
       renderEmptyState();
       return;
     }
 
-    chat.messages.forEach(function (m) {
+    // If we're entering the chat that the CLI is currently processing, the
+    // last 'turn' message in the chain represents an OPEN turn — render it
+    // as live (Lottie + setHeaderLive), not finalized. Compute its index
+    // up-front so the forEach below can branch on it.
+    var openTurnIdx = -1;
+    if (sending && processingChatId === chat.id) {
+      for (var i = chat.messages.length - 1; i >= 0; i--) {
+        if (chat.messages[i].role === 'user') break;
+        if (chat.messages[i].role === 'turn') { openTurnIdx = i; break; }
+      }
+    }
+
+    chat.messages.forEach(function (m, idx) {
       if (m.role === 'user') {
         addUserBubble(m.text || '');
       } else if (m.role === 'asst') {
         var row = addAssistantBubble(m.text || '');
         if (m.error) markBubbleError(row);
       } else if (m.role === 'interrupt') {
-        addInterruptRow();
+        addInterruptRow(m.text);
+      } else if (m.role === 'ask') {
+        // Asks are transient UI surface (live above composer). They don't
+        // get replayed into the scrolling history — the chat just continues
+        // on whatever Claude did with the answer.
       } else if (m.role === 'turn') {
-        var saved = currentTurn;
-        currentTurn = createTurn('');
-        currentTurn.persisted = true;
-        currentTurn.events = (m.events || []).map(function (ev) {
+        var events = (m.events || []).map(function (ev) {
           return {
             toolName:     ev.toolName,
             args:         ev.args,
@@ -727,29 +1164,85 @@
             indexInGroup: ev.indexInGroup || 0
           };
         });
-        finalizeTurn();
-        currentTurn = saved;
+        if (idx === openTurnIdx) {
+          rebuildLiveTurn(events);
+        } else {
+          renderFinalizedTurn(events);
+        }
       } else if (m.role === 'status') {
         // Legacy single-row status format from older chat history.
-        var saved2 = currentTurn;
-        currentTurn = createTurn(m.label || '');
-        currentTurn.persisted = true;
         if (m.state === 'done' || m.state === 'error') {
-          currentTurn.events = [{
+          renderFinalizedTurn([{
             toolName: 'legacy',
             args: null,
             state: m.state,
             activeLabel: m.label || '',
             doneLabel:   m.label || (m.state === 'done' ? 'Готово' : 'Ошибка'),
             errorText:   m.errorDetails || null
-          }];
-          finalizeTurn();
+          }]);
+        } else {
+          // Active legacy status from a previous session — show as cancelled.
+          renderFinalizedTurn([{
+            toolName: '_user_cancel',
+            args: null,
+            state: 'cancelled',
+            activeLabel: 'Процесс прерван',
+            doneLabel:   'Процесс прерван',
+            errorText:   null
+          }]);
         }
-        currentTurn = saved2;
       }
     });
+
+    // If Claude was mid-text-streaming when the user switched chats and is
+    // back now, hook the most recent asst bubble so subsequent onText
+    // deltas extend it instead of creating a new one.
+    if (sending && processingChatId === chat.id) {
+      var lastMsg = chat.messages[chat.messages.length - 1];
+      if (lastMsg && lastMsg.role === 'asst') {
+        var bubbles = els.messages.querySelectorAll('.bubble.asst');
+        var lastBubble = bubbles[bubbles.length - 1];
+        if (lastBubble) {
+          currentAssistantBubble = lastBubble.closest('.row') || lastBubble;
+        }
+      }
+    }
+
     scrollToBottom();
   }
+
+  // Build a live (in-progress) status-line from stored events. Mirrors the
+  // shape createTurn produces but seeds events from history and drives the
+  // header label off the events' state, so rejoining a running turn shows
+  // the correct "Думаю…" / "Работаю…" / per-tool active label + Lottie.
+  function rebuildLiveTurn(events) {
+    var label;
+    if (currentPendingAsk) {
+      label = 'Задаю вопрос…';
+    } else if (events.length === 0) {
+      label = 'Думаю…';
+    } else {
+      var last = events[events.length - 1];
+      if (last.state === 'active') {
+        label = (last.indexInGroup > 1)
+          ? decorateLabelWithIndex(last.activeLabel, last.indexInGroup)
+          : last.activeLabel;
+      } else {
+        label = 'Работаю…';
+      }
+    }
+    currentTurn = createTurn(label);
+    currentTurn.persisted = true;
+    currentTurn.events = events;
+    if (Waiting) {
+      var lottieState = currentPendingAsk ? 'asking'
+                      : (events.length === 0) ? 'thinking'
+                      : 'working';
+      Waiting.setState(lottieState);
+    }
+    renderBody();
+  }
+
 
   // ── Empty state ───────────────────────────────────────
   function renderEmptyState() {
@@ -801,23 +1294,46 @@
     if (els.messages) els.messages.scrollTop = els.messages.scrollHeight;
   }
 
-  // ── Public API ────────────────────────────────────────
-  function startNewChat() {
-    if (sending) Cli.abort();
-    Store.createChat();
+  // Silent kill — used when the user destroys the chat that owns the
+  // currently-running CLI (delete/clear of THE processing chat). Suppresses
+  // the CLI's spurious "exit code null" error and resets module state.
+  function killCli() {
+    if (!sending) return;
+    var chatId = processingChatId;
+    userAborted = true;
+    Cli.abort();
     setSending(false);
     currentAssistantBubble = null;
     currentTurn = null;
+    processingChatId = null;
+    if (askAwayTimer) { clearTimeout(askAwayTimer); askAwayTimer = null; }
+    if (currentPendingAsk) {
+      if (global.AEAgentAskBus) global.AEAgentAskBus.answer(currentPendingAsk.askId, '[cancelled]');
+      currentPendingAsk = null;
+    }
+    if (chatId) {
+      // Sweep any chat-scoped pinned UI belonging to the killed chat — ask
+      // blocks today, future overlays automatically once they use markChatScoped.
+      var scoped = document.querySelectorAll('.chat-scoped[data-chat-id="' + chatId + '"]');
+      for (var i = 0; i < scoped.length; i++) {
+        try { scoped[i].remove(); } catch (e) {}
+      }
+    }
+  }
+
+  // ── Public API ────────────────────────────────────────
+  // None of these kill the CLI by default — pending asks and in-flight
+  // turns survive chat switches and stay reachable from their owning chat.
+  // Composer remains blocked everywhere while ANY CLI is running (one CLI
+  // at a time). Only deleting/clearing the chat that owns the CLI kills it.
+  function startNewChat() {
+    Store.createChat();
     rerenderFromStore();
     if (els.input) els.input.focus();
   }
 
   function switchChat(id) {
-    if (sending) Cli.abort();
     Store.setActive(id);
-    setSending(false);
-    currentAssistantBubble = null;
-    currentTurn = null;
     rerenderFromStore();
     if (els.input) els.input.focus();
   }
@@ -826,27 +1342,25 @@
     var target = Store.getChat(id);
     var label = (target && target.title) ? '«' + target.title + '»' : 'этот чат';
     if (!window.confirm('Удалить ' + label + '?')) return;
-    if (sending) Cli.abort();
+    if (sending && processingChatId === id) killCli();
     var wasActive = (Store.getActive() && Store.getActive().id === id);
     Store.deleteChat(id);
     if (wasActive) {
       Store.createChat();
-      setSending(false);
-      currentAssistantBubble = null;
-      currentTurn = null;
       rerenderFromStore();
     }
+  }
+
+  function renameChat(id, newTitle) {
+    Store.renameChat(id, newTitle);
   }
 
   function clearCurrentChat() {
     var chat = Store.getActive();
     if (!chat) return;
     if (!window.confirm('Очистить текущий чат? Все сообщения будут удалены.')) return;
-    if (sending) Cli.abort();
+    if (sending && processingChatId === chat.id) killCli();
     Store.clearMessages(chat.id);
-    setSending(false);
-    currentAssistantBubble = null;
-    currentTurn = null;
     rerenderFromStore();
   }
 
@@ -863,6 +1377,7 @@
     startNewChat: startNewChat,
     switchChat: switchChat,
     deleteChat: deleteChat,
+    renameChat: renameChat,
     clearCurrentChat: clearCurrentChat,
     // Back-compat shim used by main.js logout flow.
     resetChat: function () { startNewChat(); }

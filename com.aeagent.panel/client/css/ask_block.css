@@ -1,0 +1,533 @@
+/* ============================================================
+   AE-AI-Agent · Ask Block
+   Общая оболочка + per-type стили
+   Использует только переменные из tokens.css
+   ============================================================ */
+
+/* ---------- Container ---------- */
+.ask-block {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  animation: ask-block-in var(--dur-slow) var(--ease) both;
+}
+
+@keyframes ask-block-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ---------- Header ---------- */
+.ask-block__header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.ask-block__title {
+  flex: 1;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+  color: var(--text-primary);
+  margin: 2px 0 0;
+}
+.ask-block__title--sub {
+  flex: 0 1 auto;
+  margin: 0;
+}
+.ask-block__close {
+  flex: none;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--dur-base) var(--ease),
+              color var(--dur-base) var(--ease);
+}
+.ask-block__close:hover {
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+/* ---------- Tabs ---------- */
+.ask-tabs {
+  flex: 1;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+.ask-tabs__pill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+  z-index: 0;
+  transition: transform 260ms var(--ease),
+              width 260ms var(--ease);
+  pointer-events: none;
+  will-change: transform, width;
+  opacity: 0;
+}
+.ask-tabs__pill.is-ready { opacity: 1; }
+
+.ask-tab {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  border: 0;
+  padding: 3px 8px 6px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-tight);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur-base) var(--ease);
+}
+.ask-tab:hover { color: var(--text-primary); }
+.ask-tab.is-active {
+  color: var(--text-primary);
+}
+.ask-tab.is-active:hover { color: var(--text-primary); }
+
+/* ---------- Body switcher ---------- */
+.ask-block__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 24px;
+}
+/* Suppress tooltip overflow only while a tab transition is running. */
+.ask-block__body.is-transitioning {
+  overflow: hidden;
+}
+
+/* Tab content slide-in animations (height is animated inline by JS). */
+@keyframes ask-tab-body-enter-right {
+  from { opacity: 0; transform: translateX(25px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes ask-tab-body-enter-left {
+  from { opacity: 0; transform: translateX(-25px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+.ask-tab-body--enter-right {
+  animation: ask-tab-body-enter-right 180ms var(--ease) both;
+}
+.ask-tab-body--enter-left {
+  animation: ask-tab-body-enter-left 180ms var(--ease) both;
+}
+.ask-block__empty {
+  padding: var(--sp-5) var(--sp-2);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--fs-12);
+}
+
+/* ---------- Options list ---------- */
+.ask-block__options {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- Single option row ---------- */
+.ask-option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-2);
+  background: transparent;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-13);
+  line-height: var(--lh-base);
+  transition: background var(--dur-base) var(--ease),
+              color var(--dur-base) var(--ease);
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Standalone divider — independent of button border-radius */
+.ask-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 0;
+  flex: none;
+}
+
+.ask-option:hover {
+  background: var(--surface-2);
+}
+
+.ask-option__num {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  color: var(--text-secondary);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  transition: background var(--dur-base) var(--ease),
+              color var(--dur-base) var(--ease);
+  position: relative;
+  overflow: hidden;
+}
+
+/* When selected — keep digit visible on accent fill */
+.ask-option.is-selected .ask-option__num {
+  color: #ffffff;
+}
+
+.ask-option__label {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  transition: color var(--dur-base) var(--ease);
+}
+
+.ask-option:hover .ask-option__label {
+  color: var(--text-primary);
+}
+
+/* hover on the row → fully white, bolder number.
+   High specificity + !important to win against per-row overrides. */
+#askMount [role="listbox"] > button.ask-option:hover > .ask-option__num,
+.ask-block [role="listbox"] > button.ask-option:hover > .ask-option__num {
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+.ask-option__enter {
+  display: none !important;
+}
+
+/* ---------- Multi: checkbox replaces digit badge ---------- */
+.ask-option__check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-sm);
+  border: 1.5px solid var(--border-strong);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: transparent;
+  margin-top: 3px;
+  transition: background var(--dur-base) var(--ease),
+              border-color var(--dur-base) var(--ease),
+              color var(--dur-base) var(--ease);
+}
+.ask-option__check svg { width: 10px; height: 10px; }
+
+.ask-option--multi:hover .ask-option__check {
+  border-color: var(--text-muted);
+}
+.ask-option--multi.is-selected .ask-option__check,
+.ask-block .ask-option--multi.is-selected .ask-option__check {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: #ffffff !important;
+}
+
+/* ---------- Rank: drag-to-reorder list ---------- */
+.ask-option--rank {
+  cursor: grab;
+  user-select: none;
+  position: relative;
+  touch-action: none;
+}
+.ask-option--rank.is-dragging { cursor: grabbing; }
+
+/* Pseudo-dividers — auto-track DOM order, hidden during drag */
+.ask-option--rank::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 1px;
+  background: var(--border);
+  pointer-events: none;
+  transition: opacity var(--dur-base) var(--ease);
+}
+.ask-option--rank:first-child::before { display: none; }
+.ask-option--rank:last-child::after {
+  content: '';
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  height: 1px;
+  background: var(--border);
+  pointer-events: none;
+  transition: opacity var(--dur-base) var(--ease);
+}
+.ask-block__options.is-rank-dragging .ask-option--rank::before,
+.ask-block__options.is-rank-dragging .ask-option--rank::after {
+  opacity: 0;
+}
+
+/* Numeric position — plain white digit, fixed-width slot for centering */
+.ask-option__rank-num {
+  flex: none;
+  width: 22px;
+  text-align: center;
+  color: #ffffff;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+  line-height: var(--lh-base);
+}
+
+/* Drag grip — decorative only, vertically centered, 2x bigger */
+.ask-option__handle {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  align-self: center;
+  pointer-events: none;
+}
+
+/* The dragged row floats above with reduced opacity */
+.ask-option--rank.is-dragging {
+  opacity: 0.55;
+  background: var(--surface-2);
+  border-radius: var(--r-md);
+  z-index: 10;
+  will-change: transform;
+}
+
+/* Body-level cursor while dragging */
+body.ask-rank-dragging,
+body.ask-rank-dragging * { cursor: grabbing !important; }
+
+/* ---------- Selected ---------- */
+.ask-option.is-selected {
+  background: var(--surface-2);
+}
+.ask-option.is-selected .ask-option__num,
+.ask-block .ask-option.is-selected .ask-option__num {
+  background: var(--accent) !important;
+  background-color: var(--accent) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+.ask-option.is-selected .ask-option__label {
+  color: var(--text-primary);
+}
+
+/* pulse on click — uniform shrink, no horizontal shift */
+@keyframes ask-option-pulse {
+  0%   { transform: scale(1); }
+  45%  { transform: scale(0.97); }
+  100% { transform: scale(1); }
+}
+.ask-option.is-pulsing {
+  animation: ask-option-pulse 200ms var(--ease);
+  transform-origin: center center;
+  will-change: transform;
+}
+
+/* ---------- Footer (other + skip) ---------- */
+.ask-block__footer {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.ask-other {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-2);
+  min-width: 0;
+  cursor: text;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  transition: background var(--dur-base) var(--ease),
+              border-color var(--dur-base) var(--ease);
+}
+.ask-other:hover {
+  border-color: var(--border);
+}
+.ask-other:focus-within {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+.ask-other__icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--dur-base) var(--ease),
+              color var(--dur-base) var(--ease);
+}
+.ask-other:focus-within .ask-other__icon {
+  background: var(--surface-4);
+  color: var(--text-secondary);
+}
+.ask-other__input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-13);
+  line-height: var(--lh-base);
+  padding: 4px 0;
+}
+.ask-other__input::placeholder {
+  color: var(--text-muted);
+}
+
+.ask-skip {
+  flex: none;
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--dur-base) var(--ease),
+              color var(--dur-base) var(--ease),
+              border-color var(--dur-base) var(--ease),
+              transform 80ms var(--ease),
+              opacity var(--dur-base) var(--ease);
+}
+.ask-skip:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+.ask-skip:active:not(:disabled) { transform: scale(0.97); }
+.ask-skip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+
+/* Send is "armed" — at least one option selected or Other text typed. */
+.ask-skip.is-submit {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: transparent;
+}
+.ask-skip.is-submit:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+/* keyboard focus */
+.ask-option:focus-visible,
+.ask-skip:focus-visible,
+.ask-block__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Main column inside an option (label row + optional description) ---------- */
+.ask-option { align-items: flex-start; }
+.ask-option__num { margin-top: 1px; }
+
+.ask-option__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ask-option__labelrow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.ask-option__rec {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--accent);
+  cursor: default;
+}
+
+.ask-option__desc {
+  display: block;
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+  line-height: var(--lh-base);
+}
+.ask-option:hover .ask-option__desc {
+  color: var(--text-secondary);
+}
+.ask-option.is-selected .ask-option__desc {
+  color: var(--text-secondary);
+}
+
+/* ---------- Pinned area above composer ----------
+   Ask-blocks live in #askArea, between the scrolling messages and the
+   composer. The area collapses to 0 height when empty. */
+.ask-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: 0 12px;
+}
+.ask-area:empty { display: none; }
+.ask-area .ask-block { width: 100%; box-sizing: border-box; }
+
+/* ---------- Replay (read-only) state ---------- */
+.ask-block-row.is-readonly .ask-block { opacity: 0.7; }
+
+/* ---------- Submitted state (all questions answered) ---------- */
+.ask-block-row.is-submitted .ask-block {
+  opacity: 0.55;
+  pointer-events: none;
+  filter: saturate(0.7);
+  transition: opacity var(--dur-base) var(--ease),
+              filter var(--dur-base) var(--ease);
+}

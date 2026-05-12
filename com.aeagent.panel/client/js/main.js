@@ -145,6 +145,7 @@
   function newChat()       { if (Chat) Chat.startNewChat(); }
   function selectChat(id)  { if (Chat) Chat.switchChat(id); }
   function deleteChat(id)  { if (Chat) Chat.deleteChat(id); }
+  function renameChat(id, t) { if (Chat) Chat.renameChat(id, t); }
 
   // ── Bootstrap flow ──
   function bootstrapStart() {
@@ -198,7 +199,8 @@
     onNewChat:     newChat,
     onLogout:      confirmAndLogout,
     onSelectChat:  selectChat,
-    onDeleteChat:  deleteChat
+    onDeleteChat:  deleteChat,
+    onRenameChat:  renameChat
   });
 
   if (els.bootRetryBtn)   els.bootRetryBtn.addEventListener('click', bootstrapStart);

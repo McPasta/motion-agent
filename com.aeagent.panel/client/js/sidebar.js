@@ -9,13 +9,15 @@
     toggle: null
   };
   var isOpen = false;
+  var chatMenuEl = null;
   var state = {
     provider: 'anthropic',
     email: '',
     onNewChat: null,
     onLogout: null,
     onSelectChat: null,
-    onDeleteChat: null
+    onDeleteChat: null,
+    onRenameChat: null
   };
 
   function svg(path, w) {
@@ -33,7 +35,9 @@
     return '<span class="' + cls + '">' + innerHtml +
            '<span class="tt">' + label + '</span></span>';
   }
-  var ICON_TRASH   = svg('<polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14H7L5 6"/><path d="M10 11v6M14 11v6"/>');
+  var ICON_TRASH   = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M22,4H17V2a2,2,0,0,0-2-2H9A2,2,0,0,0,7,2V4H2V6H4V21a3,3,0,0,0,3,3H17a3,3,0,0,0,3-3V6h2ZM9,2h6V4H9Zm9,19a1,1,0,0,1-1,1H7a1,1,0,0,1-1-1V6H18Z"/><rect x="9" y="10" width="2" height="8"/><rect x="13" y="10" width="2" height="8"/></svg>';
+  var ICON_MENU    = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="2.5" r="2.5"/><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="21.5" r="2.5"/></svg>';
+  var ICON_PENCIL  = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M22.987,5.451c-.028-.177-.312-1.767-1.464-2.928-1.157-1.132-2.753-1.412-2.931-1.44-.237-.039-.479,.011-.682,.137-.118,.073-2.954,1.849-8.712,7.566C3.135,14.807,1.545,17.213,1.48,17.312c-.091,.14-.146,.301-.159,.467l-.319,4.071c-.022,.292,.083,.578,.29,.785,.188,.188,.443,.293,.708,.293,.025,0,.051,0,.077-.003l4.101-.316c.165-.013,.324-.066,.463-.155,.1-.064,2.523-1.643,8.585-7.662,5.759-5.718,7.548-8.535,7.622-8.652,.128-.205,.178-.45,.14-.689Zm-9.17,7.922c-4.93,4.895-7.394,6.78-8.064,7.263l-2.665,.206,.206-2.632c.492-.672,2.393-3.119,7.312-8.004,1.523-1.512,2.836-2.741,3.942-3.729,.01,.002,.02,.004,.031,.006,.012,.002,1.237,.214,2.021,.98,.772,.755,.989,1.93,.995,1.959,0,.004,.002,.007,.002,.011-.999,1.103-2.245,2.416-3.78,3.94Zm5.309-5.684c-.239-.534-.597-1.138-1.127-1.656-.524-.513-1.134-.861-1.674-1.093,1.139-.95,1.908-1.516,2.309-1.797,.419,.124,1.049,.377,1.481,.8,.453,.456,.695,1.081,.81,1.469-.285,.4-.851,1.159-1.798,2.278Z"/></svg>';
   var ICON_LOGOUT  = svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>', 14);
   var ICON_X       = svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>');
 
@@ -106,11 +110,11 @@
           '<span class="chat-row-title">' + escapeHtml(c.title) + '</span>' +
         '</button>' +
         tt(
-          '<button class="chat-row-del" data-action="delete" aria-label="Удалить чат">' +
-            ICON_TRASH +
+          '<button class="chat-row-menu" data-action="menu" aria-label="Настройки">' +
+            ICON_MENU +
           '</button>',
-          'Удалить чат',
-          'left'
+          'Настройки',
+          'bottom'
         ) +
       '</div>';
     }).join('') + '</div>';
@@ -178,15 +182,99 @@
             if (state.onSelectChat) state.onSelectChat(row.dataset.chatId);
           }
         }
-        if (act === 'delete') {
+        if (act === 'menu') {
           ev.stopPropagation();
           var row2 = btn.closest('.chat-row');
           if (row2 && row2.dataset.chatId) {
-            if (state.onDeleteChat) state.onDeleteChat(row2.dataset.chatId);
+            openChatMenu(row2.dataset.chatId, btn);
           }
         }
       });
     });
+  }
+
+  function openChatMenu(chatId, btnEl) {
+    if (chatMenuEl) closeChatMenu();
+    var rect = btnEl.getBoundingClientRect();
+    var rowEl = btnEl.closest('.chat-row');
+    if (rowEl) rowEl.classList.add('menu-open');
+
+    var shade = document.createElement('div');
+    shade.className = 'pop-shade';
+    shade.addEventListener('click', closeChatMenu);
+    document.body.appendChild(shade);
+
+    var pop = document.createElement('div');
+    pop.className = 'chat-menu-popover';
+    pop.style.top   = (rect.bottom + 4) + 'px';
+    pop.style.right = (window.innerWidth - rect.right) + 'px';
+    pop.innerHTML =
+      '<button class="pop-row" data-action="rename">' +
+        '<span class="pop-row-ic">' + ICON_PENCIL + '</span>' +
+        '<span>Переименовать</span>' +
+      '</button>' +
+      '<div class="pop-divider"></div>' +
+      '<button class="pop-row danger" data-action="delete">' +
+        '<span class="pop-row-ic">' + ICON_TRASH + '</span>' +
+        '<span>Удалить</span>' +
+      '</button>';
+    document.body.appendChild(pop);
+    chatMenuEl = { shade: shade, pop: pop, rowEl: rowEl };
+
+    pop.querySelector('[data-action="rename"]').addEventListener('click', function () {
+      closeChatMenu();
+      startRename(chatId);
+    });
+    pop.querySelector('[data-action="delete"]').addEventListener('click', function () {
+      closeChatMenu();
+      if (state.onDeleteChat) state.onDeleteChat(chatId);
+    });
+  }
+
+  function closeChatMenu() {
+    if (!chatMenuEl) return;
+    if (chatMenuEl.rowEl) {
+      try { chatMenuEl.rowEl.classList.remove('menu-open'); } catch (e) {}
+    }
+    try { chatMenuEl.shade.remove(); } catch (e) {}
+    try { chatMenuEl.pop.remove(); }   catch (e) {}
+    chatMenuEl = null;
+  }
+
+  function startRename(chatId) {
+    if (!els.drawer) return;
+    var rowEl = els.drawer.querySelector('.chat-row[data-chat-id="' + chatId + '"]');
+    if (!rowEl) return;
+    var mainBtn = rowEl.querySelector('.chat-row-main');
+    if (!mainBtn) return;
+
+    var chat = window.AEAgentChatStore && window.AEAgentChatStore.getChat(chatId);
+    var currentTitle = chat ? chat.title : '';
+
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'chat-row-rename';
+    input.value = currentTitle;
+    input.maxLength = 200;
+    mainBtn.replaceWith(input);
+    setTimeout(function () { input.focus(); input.select(); }, 0);
+
+    var done = false;
+    function finish(commit) {
+      if (done) return;
+      done = true;
+      var newTitle = input.value.trim();
+      if (commit && newTitle && newTitle !== currentTitle) {
+        if (state.onRenameChat) state.onRenameChat(chatId, newTitle);
+      } else {
+        render();
+      }
+    }
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter')      { e.preventDefault(); finish(true);  }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', function () { finish(true); });
   }
 
   function open() {
@@ -217,6 +305,7 @@
       if (opts.onLogout)      state.onLogout     = opts.onLogout;
       if (opts.onSelectChat)  state.onSelectChat = opts.onSelectChat;
       if (opts.onDeleteChat)  state.onDeleteChat = opts.onDeleteChat;
+      if (opts.onRenameChat)  state.onRenameChat = opts.onRenameChat;
     }
 
     if (els.toggle)   els.toggle.addEventListener('click', toggle);

@@ -63,9 +63,13 @@
   var state = {
     modelId:    MODELS[1].id,    // default Sonnet
     modelLabel: MODELS[1].label,
-    thinkingEnabled: false,
+    thinkingEnabled: false,      // GLOBAL — shared across all models
     effortLevel: 'medium',
     effortLabel: 'Medium',
+    // Per-model effort level — map { modelId: levelString }. The active
+    // effortLevel above mirrors the current model's slot; switching models
+    // reads/writes through this map. Toggle (thinkingEnabled) stays global.
+    modelStates: {},
     status: 'idle', // 'idle' | 'thinking' | 'streaming'
     onClearChat: null
   };
@@ -75,11 +79,25 @@
   // not per-chat. Persisted via AEAgentSettings (settings.js) which preserves
   // unrelated keys (vision/mode/etc added by later stages).
   function persistState() {
+    state.modelStates[state.modelId] = state.effortLevel;
     global.AEAgentSettings.setMany({
       modelId:         state.modelId,
       thinkingEnabled: state.thinkingEnabled,
-      effortLevel:     state.effortLevel
+      modelStates:     state.modelStates
     });
+  }
+
+  // Sync state.effortLevel / effortLabel from the per-model map for the
+  // current modelId. If the stored level is no longer allowed for this model,
+  // falls back to its first allowed level. Does NOT touch thinkingEnabled —
+  // toggle is global, not per-model.
+  function applyModelStateToActive() {
+    var savedLevel = state.modelStates[state.modelId] || 'medium';
+    var allowed = effortsForModel(state.modelId).map(function (e) { return e.level; });
+    var lvl = (allowed.indexOf(savedLevel) >= 0) ? savedLevel : (allowed[0] || 'medium');
+    state.effortLevel = lvl;
+    var match = ALL_EFFORTS.filter(function (e) { return e.level === lvl; })[0];
+    state.effortLabel = match ? match.label : (lvl.charAt(0).toUpperCase() + lvl.slice(1));
   }
 
   function loadPersistedState() {
@@ -90,18 +108,27 @@
       state.modelLabel = m.label;
     }
 
+    // Thinking on/off — global setting (shared across models).
     var savedThinking = global.AEAgentSettings.get('thinkingEnabled', null);
     if (typeof savedThinking === 'boolean') {
       state.thinkingEnabled = savedThinking;
     }
 
-    var savedEffort = global.AEAgentSettings.get('effortLevel', null);
-    var allowed = effortsForModel(state.modelId).map(function (e) { return e.level; });
-    if (savedEffort && allowed.indexOf(savedEffort) >= 0) {
-      state.effortLevel = savedEffort;
-      var match = ALL_EFFORTS.filter(function (e) { return e.level === savedEffort; })[0];
-      if (match) state.effortLabel = match.label;
+    // Effort level — per-model map.
+    var savedMap = global.AEAgentSettings.get('modelStates', null);
+    if (savedMap && typeof savedMap === 'object') {
+      state.modelStates = savedMap;
+    } else {
+      // Migration from old single-state schema (one global effortLevel).
+      // Seed only the current model's slot — other models start with default
+      // 'medium' the first time they're switched to.
+      var oldLevel = global.AEAgentSettings.get('effortLevel', null);
+      if (typeof oldLevel === 'string' && oldLevel) {
+        state.modelStates[state.modelId] = oldLevel;
+      }
     }
+
+    applyModelStateToActive();
   }
 
   function updatePillLabel() {
@@ -127,9 +154,18 @@
   // The pill dot inherits its colour from the chosen effort level — gives the
   // user an at-a-glance read of their current thinking config without opening
   // the popover. Falls back to muted grey when thinking is off.
+  // Models with levelsActive=false (Haiku) lock the dot to 'medium' so it
+  // reflects the model's fixed effort, not whatever was last picked on Opus/Sonnet.
   function refreshDotLevel() {
     if (!els.dot) return;
-    var lvl = state.thinkingEnabled ? state.effortLevel : 'off';
+    var lvl;
+    if (!state.thinkingEnabled) {
+      lvl = 'off';
+    } else if (!modelLevelsActive(state.modelId)) {
+      lvl = 'medium';
+    } else {
+      lvl = state.effortLevel;
+    }
     els.dot.setAttribute('data-level', lvl);
   }
 
@@ -211,19 +247,14 @@
         leftIcon: sparkleIcon(m.iconSize, m.iconColor, m.iconGlow)
       });
       row.addEventListener('click', function () {
+        // Save current model's settings into the map (under the OLD modelId)
+        // before switching. Then load the new model's saved state, or fall
+        // back to defaults if it has never been configured.
+        persistState();
         state.modelId    = m.id;
         state.modelLabel = m.label;
-
-        // If new model has no thinking → force toggle off.
-        // If current effort isn't supported → fall back to model's first level.
-        var allowed = effortsForModel(m.id).map(function (e) { return e.level; });
-        if (allowed.length === 0) {
-          state.thinkingEnabled = false;
-        } else if (allowed.indexOf(state.effortLevel) === -1) {
-          state.effortLevel = allowed[0];
-          var first = ALL_EFFORTS.filter(function (e) { return e.level === allowed[0]; })[0];
-          state.effortLabel = first ? first.label : allowed[0];
-        }
+        applyModelStateToActive();
+        if (effortsForModel(m.id).length === 0) state.thinkingEnabled = false;
 
         updatePillLabel();
         refreshDotLevel();

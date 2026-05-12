@@ -95,6 +95,17 @@
     notify();
   }
 
+  function renameChat(id, newTitle) {
+    var c = getChat(id);
+    if (!c) return;
+    var t = String(newTitle == null ? '' : newTitle).trim();
+    if (!t) return;
+    c.title = t;
+    c.titleFromUser = true;
+    save();
+    notify();
+  }
+
   function clearMessages(id) {
     var c = getChat(id);
     if (!c) return;
@@ -212,6 +223,25 @@
     return null;
   }
 
+  // ── Ask block (диалог с юзером посреди задачи) ──────────────────────────
+  // Ask message shape:
+  //   { role: 'ask', askId, questions: [{type, question, options}, …], answer }
+  // One askId for the whole batch (the ae_ask_user tool call). `answer` is
+  // null while pending; set to a combined human-readable string after submit.
+  function updateAskAnswer(id, askId, answer) {
+    var c = getChat(id);
+    if (!c) return;
+    for (var i = c.messages.length - 1; i >= 0; i--) {
+      var m = c.messages[i];
+      if (m.role === 'ask' && m.askId === askId) {
+        m.answer = answer;
+        save();
+        notify();
+        return;
+      }
+    }
+  }
+
   function appendToLastAssistant(id, delta) {
     var c = getChat(id);
     if (!c) return;
@@ -233,6 +263,54 @@
 
   function listAll() { return chats.slice(); }
 
+  // Called once at panel boot. The previous session may have ended abruptly
+  // (panel/AE closed while a tool was running, or while a ae_ask_user was
+  // pending). The CLI process is gone, so any "active" events in storage are
+  // orphans — flip them to cancelled and append a "Процесс прерван" marker
+  // so the turn renders as stopped, not as still-live.
+  function cleanupActiveOnBoot() {
+    var changed = false;
+    for (var ci = 0; ci < chats.length; ci++) {
+      var c = chats[ci];
+      var msgs = c.messages || [];
+
+      // Mark any pending ask as answered (resolved by close).
+      for (var ai = 0; ai < msgs.length; ai++) {
+        var m = msgs[ai];
+        if (m.role === 'ask' && !m.answer) {
+          m.answer = '[прервано закрытием плагина]';
+          changed = true;
+        }
+      }
+
+      // Cancel active events in the most recent open turn.
+      var t = lastTurn(c);
+      if (t && t.events) {
+        var hasActive = false;
+        for (var ti = 0; ti < t.events.length; ti++) {
+          if (t.events[ti].state === 'active') {
+            t.events[ti].state = 'cancelled';
+            t.events[ti].errorText = null;
+            hasActive = true;
+            changed = true;
+          }
+        }
+        if (hasActive) {
+          t.events.push({
+            toolName: '_user_cancel',
+            args: null,
+            state: 'cancelled',
+            activeLabel: 'Процесс прерван',
+            doneLabel: 'Процесс прерван',
+            errorText: null,
+            indexInGroup: 1
+          });
+        }
+      }
+    }
+    if (changed) save();
+  }
+
   load();
 
   global.AEAgentChatStore = {
@@ -243,6 +321,7 @@
     getActive: getActive,
     setActive: setActive,
     deleteChat: deleteChat,
+    renameChat: renameChat,
     clearMessages: clearMessages,
     addMessage: addMessage,
     updateLastStatus: updateLastStatus,
@@ -254,6 +333,8 @@
     hasOpenTurn: hasOpenTurn,
     appendToLastAssistant: appendToLastAssistant,
     setSessionId: setSessionId,
-    listAll: listAll
+    listAll: listAll,
+    updateAskAnswer: updateAskAnswer,
+    cleanupActiveOnBoot: cleanupActiveOnBoot
   };
 })(window);

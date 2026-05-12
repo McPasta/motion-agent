@@ -38,7 +38,6 @@
 c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── PLUGIN_OVERVIEW.md          ← этот файл
 ├── BACKLOG.md                   ← план будущих фич (пре-релизные задачи)
-├── Design/                      ← дизайн-наработки, мокапы
 ├── docs/                        ← дополнительная документация
 ├── scripts/                     ← install-dev.ps1, probe-claude.ps1, uninstall-dev.ps1
 └── com.aeagent.panel/           ← собственно CEP-extension
@@ -48,6 +47,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
     ├── node_modules/            ← MCP SDK, zod (gitignored)
     ├── icons/                   ← иконки плагина для AE
     ├── scripts/smoke-mcp.js     ← smoke-тест MCP-сервера
+    ├── mcp_bridge.js            ← stdio↔HTTP JSON-RPC прокси (~85 строк, без deps); CLI спавнит как stdio-клиент к локальному MCP-серверу. Зачем — §7.7/§9.
     ├── .debug                   ← debug-флаг для CEP
     ├── host/
     │   ├── bridge.jsx           ← ExtendScript bridge (~3165 строк, ВСЕ AE-операции)
@@ -57,7 +57,8 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
         ├── lib/CSInterface.js   ← Adobe CEP-библиотека (включена в репо)
         ├── css/
         │   ├── tokens.css       ← дизайн-токены (цвета, отступы, шрифты)
-        │   └── panel.css        ← общие стили компонентов
+        │   ├── panel.css        ← общие стили компонентов
+        │   └── ask_block.css    ← стили ask-блока (single/multi/rank, табы, drag)
         └── js/
             ├── config.js        ← пути к Claude binary (PROBE_PATHS, BUNDLED_CLAUDE, BIN_DIR), MIN_CLAUDE_VERSION, install-PS1 URL
             ├── settings.js      ← централизованный AEAgentSettings store над localStorage['ae_settings_v1'] (get/set/setMany/migrate)
@@ -65,19 +66,21 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
             ├── bootstrap.js     ← probe Claude binary + auto-download через `irm | iex` если не найден
             ├── auth.js          ← OAuth-логин из панели, watcher на credentials.json, status detection
             ├── cli.js           ← запуск `claude` процесса, парсинг JSONL stream, system prompt (модульные блоки + template-substitution)
-            ├── tools_catalog.js ← single source of truth для всех MCP-tools (48 шт), глобалы AEAgentTools и AEAgentToolsByName
+            ├── tools_catalog.js ← single source of truth для всех MCP-tools, глобалы AEAgentTools и AEAgentToolsByName
             ├── mcp_server.js    ← локальный HTTP MCP-сервер (stateless, server-per-request), loopback-only
             ├── tool_labels.js   ← резолвер RU-фраз для status-row из каталога
-            ├── chat_store.js    ← персистенс чатов в localStorage (`ae_chats_v1`), Store.subscribe API
+            ├── chat_store.js    ← персистенс чатов в localStorage (`ae_chats_v1`), Store.subscribe + cleanupActiveOnBoot API
+            ├── ask_bus.js       ← async pending-bus для ae_ask_user (Promise + listeners; см. §7.7)
+            ├── ask_block.js     ← рендерер ask-блока (single/multi/rank + табы, FLIP drag-anim)
             ├── sidebar.js       ← drawer с провайдерами, аккаунтом, чатами, скриптами
             ├── composer.js      ← contenteditable input + send, model picker, effort slider, thinking toggle
             ├── waiting_player.js← Lottie-плеер для статус-индикатора (state machine, см. §7.5)
             ├── markdown.js      ← marked + DOMPurify обёртка для рендера ответов агента (см. §7.6)
-            ├── chat.js          ← основная логика чата, status-row turn-based, send pipeline
+            ├── chat.js          ← основная логика чата, status-row turn-based, send pipeline, multi-chat invariant (§7.7)
             └── main.js          ← wire-up: cep_node-чек, bootstrap, sidebar, composer, chat
 ```
 
-Реальный порядок подключения скриптов в `index.html` (важен для зависимостей): `lib/CSInterface.js → lib/lottie.min.js → lib/marked.min.js → lib/purify.min.js → js/markdown.js → config.js → settings.js → cs.js → bootstrap.js → auth.js → cli.js → tools_catalog.js → mcp_server.js → tool_labels.js → chat_store.js → sidebar.js → composer.js → waiting_player.js → chat.js → main.js`. Замечания: `config.js` ПЕРЕД `cs.js` (cs.js использует константы); `settings.js` ПЕРЕД `composer.js` (composer читает/пишет настройки через AEAgentSettings); `tools_catalog.js` ПЕРЕД `mcp_server.js` (иначе при регистрации каталог ещё не определён); `marked` + `purify` ПЕРЕД `markdown.js` (последний сам по себе только обёртка).
+Реальный порядок подключения скриптов в `index.html` (важен для зависимостей): `lib/CSInterface.js → lib/lottie.min.js → lib/marked.min.js → lib/purify.min.js → js/markdown.js → config.js → settings.js → cs.js → bootstrap.js → auth.js → cli.js → tools_catalog.js → mcp_server.js → tool_labels.js → chat_store.js → ask_bus.js → ask_block.js → sidebar.js → composer.js → waiting_player.js → chat.js → main.js`. Замечания: `config.js` ПЕРЕД `cs.js` (cs.js использует константы); `settings.js` ПЕРЕД `composer.js` (composer читает/пишет настройки через AEAgentSettings); `tools_catalog.js` ПЕРЕД `mcp_server.js` (иначе при регистрации каталог ещё не определён); `marked` + `purify` ПЕРЕД `markdown.js`; `ask_bus.js`+`ask_block.js` ПЕРЕД `chat.js` (chat.js подписывается на bus и вызывает renderer).
 
 ---
 
@@ -164,7 +167,8 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ### Типы сообщений (поле `role`)
 - `user` — текст юзера. `{role:'user', text}`.
 - `asst` — ответ Claude (стримится по дельтам через `appendToLastAssistant`). `{role:'asst', text, error?: true}`. Поле `error: true` ставится когда CLI вернул ошибку (для красного оформления сообщения).
-- `turn` — multi-event tool-row (см. §7). `{role:'turn', events:[...]}`.
+- `turn` — multi-event tool-row (см. §7). `{role:'turn', events:[...]}`. Persist'ится сразу при старте turn-а (в `send()`), даже до первого `tool_use` — это позволяет восстанавливать live-состояние при переключении в processing-чат и обратно. Пустой turn (pure-text ответ без tool calls) удаляется в `onResult` через `Store.removeLastTurn`.
+- `ask` — pending-вопрос от Claude (`ae_ask_user`). `{role:'ask', askId, questions:[{type, question, options}], answer}`. `answer` остаётся `null` пока юзер не ответил/не закрыл. Сохраняется в чате, который реально обрабатывается CLI (см. §7.7). В history не реплеется — `rerenderFromStore` пропускает.
 - `interrupt` — короткая курсивная плашка «Процесс прерван» под turn'ом, появляется когда юзер нажал stop. `{role:'interrupt'}`.
 - `status` — legacy single-event row из ранних версий, поддерживается на read-only в `rerenderFromStore`. Содержит поля `{label, state, errorDetails}`.
 
@@ -180,7 +184,8 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 Сохраняется через `Store.setSessionId(chatId, sid)` сразу после получения.
 
 ### Поведение при открытии панели и удалении чата
-- **При открытии панели** — всегда создаётся новый чат через `Store.createChat()`. Старые чаты остаются в sidebar и доступны кликом.
+- **При открытии панели** — `chat_store.js` сначала вызывает `cleanupActiveOnBoot()`: пробегается по всем сохранённым чатам, помечает любые `state: 'active'` события как `cancelled` + добавляет synthetic `_user_cancel` event с лейблом «Процесс прерван». Любой `ask`-message без `answer` → `answer: '[прервано закрытием плагина]'`. Это покрывает кейс, когда плагин/AE закрыли пока CLI работал — orphan'ы не висят как «живые».
+- После cleanup — всегда создаётся новый чат через `Store.createChat()`. Старые чаты остаются в sidebar и доступны кликом.
 - **При удалении активного чата** — также создаётся новый через `Store.createChat()`. Не падаем на соседний.
 
 Это исключает «по привычке начал писать в старый чат». Логика в `chat.js` (init и `deleteChat`).
@@ -216,10 +221,12 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 │   ├── #state-loggingin     ожидание OAuth (silent или console fallback)
 │   ├── #state-loginfailed   login fail с retry
 │   └── #state-chat
-│       ├── .messages        список сообщений
-│       └── .composer
-│           ├── .composer-input-row     #chatInput (contenteditable div) + sendBtn + #composerPlaceholder
-│           └── .composer-bar           + popover слева, model-pill справа
+│       ├── .messages           список сообщений (очищается на rerender)
+│       ├── #askArea            pinned-зона над композером для chat-scoped UI (ask-blocks; см. §7.7)
+│       ├── .composer
+│       │   ├── .composer-input-row     #chatInput (contenteditable div) + sendBtn + #composerPlaceholder
+│       │   └── .composer-bar           + popover слева, model-pill справа
+│       └── #chatLockOverlay    блокировка чата когда CLI работает в другом (см. §7.7)
 └── <details id="diagWrap" hidden>      скрытый <pre id="diag"> с диагностическим логом
 
 # Вне .app
@@ -248,9 +255,11 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
   - **Provider tabs** — Anthropic (active), Gemini / OpenAI / Ollama (disabled с тултипом «Появится в v1.x»).
   - **Account-card** — аватарка с инициалом + подпись «Вошли как» + email юзера + кнопка «Выйти».
 - **Секция «Чаты»** — заголовок + `+` справа.
-  - Список чатов — каждая строка: title, trash-иконка справа.
+  - Список чатов — каждая строка: title, кнопка-меню (3 точки) справа. Видна только при ховере на ряд (или когда у этого ряда открыт popover).
   - Клик по строке → активирует этот чат.
-  - Клик по trash → confirm + удаление.
+  - Клик по меню → popover с двумя пунктами:
+    - **Переименовать** — название чата превращается в input прямо на месте. Enter или клик мимо сохраняют, Esc — отмена. Пустая строка не сохраняется.
+    - **Удалить** (красный текст и иконка) — confirm + удаление.
   - Только чаты с `messages.length > 0` показываются.
 - **Секция «Сохранённые скрипты»** — placeholder с подписью «Появится в v1.x», реализация в плане текущего раунда обновлений.
 
@@ -288,7 +297,7 @@ Popover содержит **три секции**:
 3. **Слайдер «Усилие»** — уровни зависят от модели:
    - **Opus**: `low / medium / high / xhigh / max` — 5 уровней. Уровень `max` отображается с glow-эффектом (брендовый топ).
    - **Sonnet**: `low / medium / high / max` — 4 уровня (без xhigh).
-   - **Haiku**: те же 4 уровня **но disabled** (`levelsActive: false` — слайдер серый, без подсветки активного уровня).
+   - **Haiku**: те же 4 уровня **но disabled** (`levelsActive: false` — слайдер серый, без подсветки активного уровня). Цветная точка в pill зафиксирована на `medium` (отражает реальный уровень модели, а не последний выбранный на Opus/Sonnet).
 
 При hover на каждом уровне в slider'е — tooltip с цветной точкой и названием уровня.
 
@@ -303,11 +312,23 @@ Read-modify-write — критично: модуль никогда не пер�
 
 Текущие поля в `ae_settings_v1`:
 ```js
-{ modelId: 'claude-sonnet-4-6', effortLevel: 'medium', thinkingEnabled: false }
+{
+  modelId:         'claude-sonnet-4-6',
+  thinkingEnabled: false,
+  modelStates:     { 'claude-opus-4-7': 'high', 'claude-sonnet-4-6': 'medium' }
+}
 ```
-Это **дефолтные** значения (Sonnet, medium effort, thinking off). Юзер меняет — `composer.js` зовёт `Settings.setMany(...)`.
 
-При загрузке (`loadPersistedState()`) — три отдельных `Settings.get(...)` с fallback'ами; невалидные значения (модель не в MODELS, effort недопустим для модели) откатываются на default-модель / первый допустимый уровень.
+**Toggle «Мышление» (on/off) — глобальный**, одно поле `thinkingEnabled` для всех моделей.
+
+**Уровень мышления (effort) — per-модель.** Карта `modelStates: { modelId: levelString }` хранит последний выбранный уровень для каждой модели. При переключении модели — её уровень читается из карты (fallback `medium` если впервые). При смене уровня в слайдере — пишется в карту под текущей моделью.
+
+Дефолты при первом запуске: Sonnet, thinking off, карта пустая (все модели начинают с `medium`).
+
+При загрузке (`loadPersistedState()`):
+- `modelId`, `thinkingEnabled` — читаются напрямую с fallback'ами.
+- `modelStates` — читается как карта. Если её нет (миграция со старой single-state схемы) — старое поле `effortLevel` переносится в слот текущей модели; остальные модели стартуют с дефолта при первом касании.
+- `applyModelStateToActive()` синхронизирует активные `state.effortLevel/Label` со слотом текущей модели; невалидный уровень → fallback на первый допустимый для этой модели.
 
 ### Тултипы
 Единый стиль через `.tt-wrap` + `.tt`. Варианты позиционирования: `tt-left`, `tt-right`, `tt-bottom`, `tt-bottom-right`.
@@ -372,13 +393,16 @@ head.addEventListener('click', function () {
 - Юзер нажимает stop → `Cli.abort()` → `process.kill()`.
 - Флаг `userAborted = true` подавляет ложный CLI-error «exited with code null», который иначе попал бы в bubble.
 - Если на момент Stop активного tool нет (Claude писал текст) — в цепочку дописывается синтетический `cancelled`-event.
-- Под turn'ом всегда показывается standalone мелкая курсивная серая строка `Процесс прерван` (`role: 'interrupt'`, persisted).
+- Все store-записи (`updateLastEventInLastTurn`, `addEventToLastTurn`, `addMessage` для interrupt) идут в **`processingChatId`**, не в `Store.getActive()` — гарантирует что данные попадают в правильный чат даже если бы юзер был не в нём (хотя UI lock overlay (§7.7) такой случай и не позволяет).
+- Под turn'ом показывается standalone курсивная серая строка `Процесс прерван` (`role: 'interrupt'`, persisted). DOM-вставка делается только если юзер сейчас смотрит processing chat.
+- Если есть pending `ae_ask_user` (`currentPendingAsk`) — `removeAskFromUI()` резолвит Bus с `'[cancelled]'` и удаляет ask-row перед остальным cleanup'ом.
 
 ### Сохранение в storage
 Каждое событие пишется в localStorage сразу:
-- `Store.startTurn(chatId, firstEvent)` — при первом `onToolUse`.
-- `Store.addEventToLastTurn(chatId, evt)` — для последующих.
+- `Store.startTurn(chatId, null)` — сразу в `send()` после создания DOM live-turn'а (раньше — после первого `tool_use`; persistить раньше нужно для восстановления live-состояния при возврате в processing chat).
+- `Store.addEventToLastTurn(chatId, evt)` — на каждом `onToolUse`.
 - `Store.updateLastEventInLastTurn(chatId, patch)` — при `onToolResult` для смены state на done/error.
+- `Store.removeLastTurn(chatId)` — в `onResult` если turn пустой (pure-text ответ без tools).
 
 **Критический баг (исправлен):** `lastTurn(c)` в `chat_store.js` ранее останавливался на `'asst'`-сообщениях, что разрывало привязку turn'а ко всем последующим событиям если Claude писал прозу между tool-вызовами. Теперь `lastTurn` останавливается ТОЛЬКО на `'user'`, что корректно отражает «следующий разговорный turn».
 
@@ -400,8 +424,8 @@ head.addEventListener('click', function () {
 - `thinking` — агент думает над запросом или пишет текстовый ответ.
 - `working` — выполняется обычный инструмент.
 - `recovering` — последний инструмент вернул ошибку, агент анализирует.
+- `asking` — Claude вызвал `ae_ask_user` и ждёт ответа от юзера (см. §7.7).
 - `vision` — _подключится в этапе 8_ (`ae_render_comp_frame`).
-- `asking` — _подключится в этапе 4_ (`ae_ask_user`).
 
 ### Кто и когда переключает (`chat.js`)
 Триггеры — конкретные события стрима Claude:
@@ -461,6 +485,59 @@ DOMPurify-hook принудительно ставит на каждую `<a>` �
 
 ---
 
+## §7.7. Ask-block + multi-chat invariant
+
+Один CLI работает за раз (singleton `currentChild` в `cli.js`). Юзер при этом может переключаться между чатами. Все «живые» UI-элементы (live status-line, asst stream-bubble, composer streaming-state, ask-blocks) обязаны быть видны ТОЛЬКО в чате, который CLI реально обрабатывает (`processingChatId`).
+
+### Lock overlay
+`#chatLockOverlay` лежит абсолютно внутри `#state-chat`, `z-index: 50`, полупрозрачный (`rgba(0,0,0,0.55)` + `backdrop-filter: blur(2px)`). Внутри — текст «В другом чате идёт запрос…» + accent-кнопка «Перейти к активному чату». Контролируется `updateLockOverlay()` в `chat.js`: показывается если `sending && processingChatId && active.id !== processingChatId`. Покрывает messages, askArea и composer — кликнуть ничего нельзя кроме CTA. Кнопка зовёт `switchChat(processingChatId)`.
+
+### `markChatScoped(el, chatId)` — общий контракт chat-scoped UI
+Любой DOM-элемент, который относится к ОДНОМУ чату и живёт ВНЕ `els.messages` (т.е. не очищается на rerender), должен быть помечен через хелпер:
+```js
+markChatScoped(askRow, processingChatId);
+```
+Хелпер ставит `class="chat-scoped"` + `data-chat-id="<id>"` и сразу прячет элемент (`display: none`), если юзер не в этом чате.
+
+`Store.subscribe` handler в `chat.js` при смене активного чата делает один общий проход:
+```js
+document.querySelectorAll('.chat-scoped[data-chat-id]')
+        .forEach(el => el.style.display = (el.dataset.chatId === newId) ? '' : 'none');
+```
+Любой будущий pinned UI (file-attachment превью, multi-step wizard и т.п.) — один вызов `markChatScoped` и видимость работает автоматически.
+
+`killCli()` (вызывается при удалении/clears processing chat) удаляет все `.chat-scoped[data-chat-id="<killedId>"]` через тот же селектор.
+
+### `ae_ask_user` и ask-block UI
+Tool из категории `asking` ([tools_catalog.js](com.aeagent.panel/client/js/tools_catalog.js)). Один tool с `z.discriminatedUnion('type', […])` принимает массив 1-3 вопросов, каждый — `single` / `multi` / `rank`:
+- **single** — выбор одного варианта из 2-4 опций. Опции с цифровыми бейджами (1-N), digit-shortcut на клавиатуре. Поддерживает `recommended: true` (★-маркер) и `description`.
+- **multi** — выбор нескольких из 2-6. Чекбоксы 18×18 (вместо бейджей), accent fill при выборе. Other-text сосуществует с галочками.
+- **rank** — drag-to-reorder список 2-6. Цифры белые слева (динамические — обновляются при перестановке), grip-handle справа (декоративный, не кликабельный — drag по всей строке). FLIP-анимация остальных строк при перестановке. Other-text взаимоисключающий с порядком.
+
+Несколько вопросов в одном вызове рендерятся в табах с pill-индикатором + slide-анимацией контента (направление зависит от стороны переключения, плавный resize высоты).
+
+### Pending-bus (`ask_bus.js`)
+MCP-handler `ae_ask_user` вызывает `Bus.emit({questions})` и `await`-ит Promise. UI подписан на Bus, рендерит ask-block через `renderAskBlock(msg, processingChatId)` и резолвит Promise через `Bus.answer(askId, value)` когда юзер ответил/закрыл.
+
+`renderAskBlock` берёт `chatId` явным параметром (не `Store.getActive()`) и помечает row через `markChatScoped`. Это гарантирует что ask «приземлится» именно в processing chat, даже если в момент `Bus.emit` юзер смотрит другой чат.
+
+### CLI callbacks: гейт DOM, store всегда
+Все callbacks в `Cli.runTurn` (`onText`, `onToolUse`, `onToolResult`, `onResult`, `onError`) делают **store-операции по closured `chat.id` всегда** (источник правды — store), но **DOM-операции гейтнуты** через `isViewingProcessingChat()`. Если юзер в другом чате — store обновляется молча, при возврате в processing-чат `rerenderFromStore` отстраивает всё с нуля + `rebuildLiveTurn(events)` восстанавливает live status-line + Lottie + currentTurn ref.
+
+### `Store.cleanupActiveOnBoot` (см. §5)
+При загрузке плагина все orphan'ные `state: 'active'` events во всех чатах помечаются `cancelled` + `_user_cancel` event добавляется в конец turn'а; pending asks без `answer` получают `'[прервано закрытием плагина]'`. Это предотвращает зомби-«живые» turn'ы после закрытия плагина/AE.
+
+### Stdio bridge для MCP (`mcp_bridge.js`)
+Claude CLI имеет hardcoded ~60 секунд timeout на любой MCP tool через HTTP transport — то есть `ae_ask_user`, который ждёт ответа юзера минутами, по HTTP не работает. Решение: CLI запускает `node mcp_bridge.js --panel-url http://127.0.0.1:<port>/mcp` как stdio-процесс. Bridge — крошечный JSON-RPC ↔ HTTP прокси (~85 строк, без зависимостей). Stdio transport не имеет timeout-а вовсе.
+
+В `mcp_server.js` MCP-config теперь:
+```js
+{ command: 'node', args: [bridgePath, '--panel-url', panelUrl] }
+```
+вместо прямого `transport: 'http'` config.
+
+---
+
 ## §8. CLI runner (`cli.js`)
 
 Запускает процесс `claude` для каждого user-сообщения. Пайплайн:
@@ -494,8 +571,8 @@ DOMPurify-hook принудительно ставит на каждую `<a>` �
 
 Блоки сейчас три:
 1. **`identification`** — идентификация, целевой пользователь, формат ответа.
-2. **`tool_selection`** — РАБОТА С AE + ВЫБОР ИНСТРУМЕНТА (4 пункта) — приоритет bounded `ae_*` tools, `ae_eval_jsx` как последний ресорт.
-3. **`common_rules`** — НЕ читать `.aep` напрямую; просить открыть Composition panel если активной комп'ы нет; НЕ использовать `JSON.stringify/parse` в `ae_eval_jsx`; все изменения в undo-group; RGB 0..1.
+2. **`tool_selection`** — РАБОТА С AE + ВЫБОР ИНСТРУМЕНТА (4 пункта): сначала просмотри весь список `ae_*` tools и выбери самый подходящий bounded; читай descriptions сопоставляя с задачей; при неоднозначности выбора — зови `ae_ask_user`; `ae_eval_jsx` как последний ресорт.
+3. **`common_rules`** — НЕ читать `.aep` напрямую; НЕ использовать `JSON.stringify/parse` в `ae_eval_jsx`; все изменения в undo-group; RGB 0..1.
 
 Будущие этапы добавляют новые блоки в этот же объект:
 - Этап 8 (Vision) → блок `vision_block` с описанием бюджета кадров (вставляется только когда vision включён).
@@ -514,7 +591,13 @@ DOMPurify-hook принудительно ставит на каждую `<a>` �
 
 ## §9. MCP server (`mcp_server.js`)
 
-Локальный HTTP MCP-server (по протоколу Anthropic Model Context Protocol). Поднимается при старте панели на динамическом порту. Конфиг сохраняется во временный JSON и передаётся `claude` через `--mcp-config`. **Server name в конфиге — `aebridge`** (НЕ `ae`), endpoint — `/mcp`.
+Локальный HTTP MCP-server (по протоколу Anthropic Model Context Protocol). Поднимается при старте панели на динамическом порту. **Server name в конфиге — `aebridge`** (НЕ `ae`), endpoint — `/mcp`.
+
+CLI обращается к серверу не напрямую по HTTP, а через **stdio-прокси** [mcp_bridge.js](com.aeagent.panel/mcp_bridge.js) (~85 строк, без зависимостей). Конфиг для CLI:
+```js
+{ command: 'node', args: [bridgePath, '--panel-url', panelUrl] }
+```
+Bridge читает JSON-RPC сообщения с stdin, форвардит их POST-ом на `/mcp`, ответ пишет в stdout. Зачем: Claude CLI имеет hardcoded ~60-секундный timeout на любой MCP tool call через HTTP transport — а `ae_ask_user` ждёт ответа юзера минутами. Stdio transport timeout-а не имеет, поэтому ask-tool работает корректно. См. §7.7.
 
 ### Stateless архитектура
 Свежий `McpServer` + `transport` создаются на **каждый HTTP-запрос** (`mcp_server.js:91-115`) — это требование MCP SDK для stateless-режима. Никаких persistent-сессий между запросами.
@@ -686,7 +769,7 @@ Single source of truth. Каждая запись имеет shape:
 
 ---
 
-## §12. Полный каталог tools v1.0.1
+## §12. Полный каталог tools
 
 ### Read-only исследование
 - `ae_get_project_summary` — список всех project items с метаданными.
@@ -760,6 +843,9 @@ Single source of truth. Каждая запись имеет shape:
 
 ### Animation Transfer
 - `ae_transfer_layer_animation` — единственный путь. One-call source→target внутри одной AE-сессии. Markers копируются по ссылке (preserves AC и любых других плагинов hidden payload). Опциональный блок `options{wipeExisting, applyParents, applyTrackMatte, applyMarkers, applyExpressions, applyEffects}` для toggle какие компоненты переносить. Bulk-сценарий — Claude вызывает циклом N раз для N пар. Подробности — §13.
+
+### Asking (диалог с юзером посреди задачи)
+- `ae_ask_user` — задаёт юзеру 1-3 уточняющих вопроса. Один tool с `z.discriminatedUnion('type', […])` принимает массив; каждый вопрос — `single` (выбор 1 из 2-4), `multi` (выбор нескольких из 2-6, чекбоксы) или `rank` (drag-to-reorder 2-6, FLIP-анимация). Поле `recommended: true` подсвечивает звёздочку у опции (single/multi). Поле `description` — нейтральное описание варианта. UI и async-механика — см. §7.7.
 
 ### Escape hatch
 - `ae_eval_jsx` — произвольный ExtendScript (имеет `mutation: true` в catalog'е, обёрнут в beginUndoGroup).
@@ -980,8 +1066,8 @@ ADBE Text Animator
 ### 1. System prompt в `cli.js`
 - Идентификация (моушн-дизайнер, отвечать по-русски).
 - Биас на bounded `ae_*` tools перед `ae_eval_jsx` (последний — escape hatch).
+- При неоднозначности выбора — звать `ae_ask_user` вместо угадывания.
 - Не читать `.aep` файлы напрямую (бинарный формат).
-- Если активной композиции нет — попросить юзера открыть в Composition panel.
 - В коде `ae_eval_jsx` НЕ использовать `JSON.stringify` / `JSON.parse` (нет в этом ExtendScript).
 - Все изменения автоматически в undo-group (плагин обернёт сам).
 - RGB значения 0..1, не 0..255.

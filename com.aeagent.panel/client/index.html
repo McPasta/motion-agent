@@ -5,6 +5,7 @@
   <title>AE-AI-Agent</title>
   <link rel="stylesheet" href="./css/tokens.css">
   <link rel="stylesheet" href="./css/panel.css">
+  <link rel="stylesheet" href="./css/ask_block.css">
 </head>
 <body class="theme-purple">
   <div class="app">
@@ -98,6 +99,9 @@
       <!-- Chat (main state) -->
       <div id="state-chat" class="chat" hidden>
         <div class="messages" id="messages"></div>
+        <!-- Ask-blocks live here, pinned just above the composer (not in the
+             scrolling messages flow). Empty when no ask is pending. -->
+        <div id="askArea" class="ask-area"></div>
         <div class="composer">
           <div class="composer-input-row">
             <div class="composer-ta-wrap">
@@ -136,6 +140,15 @@
             </div>
           </div>
         </div>
+        <!-- Lock overlay: shown in any chat that isn't the one currently being
+             processed by the CLI. Blocks all interaction (messages, ask blocks,
+             composer) and offers a single CTA to jump back to the active chat. -->
+        <div id="chatLockOverlay" class="chat-lock" hidden>
+          <div class="chat-lock__panel">
+            <div class="chat-lock__msg">В другом чате идёт запрос. Дождитесь завершения или прервите его.</div>
+            <button id="chatLockGoActive" class="chat-lock__btn" type="button">Перейти к активному чату</button>
+          </div>
+        </div>
       </div>
 
     </main>
@@ -167,12 +180,14 @@
   <script src="./js/auth.js"></script>
   <script src="./js/cli.js"></script>
   <script src="./js/tools_catalog.js"></script>
+  <script src="./js/ask_bus.js"></script>
   <script src="./js/mcp_server.js"></script>
   <script src="./js/tool_labels.js"></script>
   <script src="./js/chat_store.js"></script>
   <script src="./js/sidebar.js"></script>
   <script src="./js/composer.js"></script>
   <script src="./js/waiting_player.js"></script>
+  <script src="./js/ask_block.js"></script>
   <script src="./js/chat.js"></script>
   <script src="./js/main.js"></script>
 </body>
