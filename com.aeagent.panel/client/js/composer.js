@@ -458,6 +458,8 @@
     shade.addEventListener('click', closePlusMenu);
     document.body.appendChild(shade);
 
+    var contextLabel = formatContextLabel();
+
     var pop = document.createElement('div');
     pop.className = 'plus-popover';
     pop.innerHTML =
@@ -469,6 +471,17 @@
           '</svg>' +
         '</span>' +
         '<span>Очистить чат</span>' +
+      '</button>' +
+      '<div class="pop-divider"></div>' +
+      '<button class="pop-row" data-action="context">' +
+        '<span class="pop-row-ic">' +
+          '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<path d="M3 3v18h18"/>' +
+            '<path d="M7 14l4-4 4 4 5-5"/>' +
+          '</svg>' +
+        '</span>' +
+        '<span>Контекст</span>' +
+        '<span class="pop-row-state">' + contextLabel + '</span>' +
       '</button>' +
       '<div class="pop-divider"></div>' +
       '<button class="pop-row" data-action="diag">' +
@@ -486,10 +499,72 @@
       closePlusMenu();
       if (typeof state.onClearChat === 'function') state.onClearChat();
     });
+    pop.querySelector('[data-action="context"]').addEventListener('click', function () {
+      closePlusMenu();
+      openContextModal();
+    });
     pop.querySelector('[data-action="diag"]').addEventListener('click', function () {
       closePlusMenu();
       openDiagModal();
     });
+  }
+
+  // Compact label for the plus-menu row: e.g. "23k". Active chat's
+  // accumulated tokens (cache_create + cache_read + input + output).
+  function formatContextLabel() {
+    var Store = global.AEAgentChatStore;
+    if (!Store) return '0';
+    var act = Store.getActive();
+    if (!act) return '0';
+    var u = Store.getUsage(act.id);
+    if (!u) return '0';
+    var total = u.cacheCreate + u.cacheRead + u.input + u.output;
+    if (total >= 1000) return Math.round(total / 100) / 10 + 'k';
+    return String(total);
+  }
+
+  function openContextModal() {
+    var backdrop = document.getElementById('modalBackdrop');
+    var modal    = document.getElementById('modal');
+    if (!backdrop || !modal) return;
+
+    var Store = global.AEAgentChatStore;
+    var act = Store ? Store.getActive() : null;
+    var u = (Store && act) ? Store.getUsage(act.id) : null;
+    var rows;
+    if (!u || u.turns === 0) {
+      rows = '<div class="ctx-empty">В этом чате ещё не было запросов.</div>';
+    } else {
+      var total = u.cacheCreate + u.cacheRead + u.input + u.output;
+      var hitPct = total > 0 ? Math.round(u.cacheRead / (u.cacheRead + u.cacheCreate + u.input) * 1000) / 10 : 0;
+      function fmt(n) { return n.toLocaleString('ru-RU'); }
+      rows =
+        '<table class="ctx-table">' +
+          '<tr><td>Запросов</td><td class="num">' + u.turns + '</td></tr>' +
+          '<tr><td>Cache read (из кэша)</td><td class="num">' + fmt(u.cacheRead) + '</td></tr>' +
+          '<tr><td>Cache create (в кэш)</td><td class="num">' + fmt(u.cacheCreate) + '</td></tr>' +
+          '<tr><td>Input (вне кэша)</td><td class="num">' + fmt(u.input) + '</td></tr>' +
+          '<tr><td>Output</td><td class="num">' + fmt(u.output) + '</td></tr>' +
+          '<tr class="ctx-total"><td>Всего</td><td class="num">' + fmt(total) + '</td></tr>' +
+          '<tr class="ctx-ratio"><td>Cache hit ratio</td><td class="num">' + hitPct + '%</td></tr>' +
+        '</table>';
+    }
+
+    modal.innerHTML =
+      '<div class="modal-head">' +
+        '<span class="modal-title">Контекст текущего чата</span>' +
+        '<button class="icon-btn sm" data-action="close" aria-label="Закрыть">' +
+          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>' +
+          '</svg>' +
+        '</button>' +
+      '</div>' +
+      '<div class="modal-body">' + rows + '</div>';
+    modal.querySelector('[data-action="close"]').addEventListener('click', closeModal);
+    backdrop.addEventListener('click', closeModal, { once: true });
+
+    backdrop.hidden = false;
+    modal.hidden = false;
   }
 
   function closePlusMenu() {

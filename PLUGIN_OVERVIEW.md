@@ -1,9 +1,9 @@
-# AE-AI-Agent — техническое описание плагина (v1.0.7)
+# AE-AI-Agent — техническое описание плагина (v1.0.8)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
 Версии:
-- Bridge ExtendScript: `aeagent_bridge_v30`
+- Bridge ExtendScript: `aeagent_bridge_v32` (pre-commit hook бампает автоматически)
 - Settings storage: `ae_settings_v1`
 - Chat storage: `ae_chats_v1`
 
@@ -210,7 +210,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── .topbar
 │   ├── ☰ menu
 │   ├── .logo-lock        логотип + название «AE-AI-Agent»
-│   ├── .ver              бейдж версии «v1.0.7»
+│   ├── .ver              бейдж версии «v1.0.8»
 │   └── newChatBtn        + (правый край)
 ├── .body
 │   ├── #state-probing       boot: probe Claude binary
@@ -279,7 +279,7 @@ Sidebar подписывается на изменения chat-стора че�
   - **Halo** — вращающийся фиолетовый conic-gradient на 1px-рамке композера через background-clip padding-box/border-box trick + box-shadow-пульсация. См. `@property --aeagent-glow-angle` в panel.css.
   - **Dim** — полупрозрачный overlay через `.composer.is-streaming::before` (`position: absolute; inset: 0`) поверх всего содержимого. Любой ребёнок композера автоматически тускнеет, кроме stop-кнопки (`z-index: 3` пробивается над overlay'ем). Будущие кнопки внутри композера получают dim бесплатно, без правок CSS.
 - **`.composer-bar`** (НЕ «bottom-bar» как класс):
-  - Слева `+` → popover-меню (`plus-popover` класс): «Очистить чат» (с веником) и «Диагностика» (с EKG-иконкой).
+  - Слева `+` → popover-меню (`plus-popover` класс): «Очистить чат» (с веником), «Контекст» (показывает накопленные токены текущего чата с разбивкой cache_read / cache_create / input / output / turns / cache hit ratio в модалке — данные из `usage` блока `result` event'а stream-json, хранятся на `chat.usage`), «Диагностика» (с EKG-иконкой).
   - Справа model-pill (текстом «Sonnet 4.6», цветовая точка с пульсацией idle/streaming, цвет соответствует **уровню Усилия** через `data-level` атрибут — НЕ модели). Клик → popover с выбором модели + toggle «Мышление» + слайдер Усилия.
 
 ### Model picker (composer popover)
@@ -640,30 +640,47 @@ ExtendScript-сторона. ~3165 строк. Версия `aeagent_bridge_v30`
 
 ### Принципы
 - **ES3 (нет нативного JSON, нет ES5+).** Используются helper'ы `_stringify` / `_parseJsonArgs(s)` (через `eval('('+s+')')`). НЕ вводить `JSON.stringify/parse` нигде.
-- **Все мутации обёрнуты в `app.beginUndoGroup`** на уровне диспетчера `aeagent_call`. Один Ctrl+Z откатывает всю tool-операцию.
+- **Все мутации обёрнуты в `app.beginUndoGroup`** на уровне диспетчера `aeagent_call`. Один Ctrl+Z откатывает всю tool-операцию (включая весь массив операций при батче).
+- **Все mutation-tools принимают `operations: [...]`** — массив операций. Один tool-call = N операций за один round-trip. Tool обязан атомарно откатить весь массив если упал любой элемент: возвращает `_errStrRollback(...)`, и `aeagent_call` после `endUndoGroup` дёргает AE-Undo чтобы стереть частичное применение.
 - **Universal property walker** — функция `_walkPropertyPath` справляется с любыми путями AE без per-feature хаков.
 
 ### Входная точка
-Псевдокод (упрощённый — реальный имеет вложенный try/catch на парсе аргументов чтобы parse-ошибки возвращались как `_errStr`, не как throw):
+Псевдокод (упрощённый):
 ```js
 function aeagent_call(method, argsJson, isMutation) {
   isMutation = (isMutation === true);
   if (isMutation) app.beginUndoGroup('AE-AI-Agent: ' + method);
+  var result;
   try {
     var fn = AEAgent[method];
-    if (typeof fn !== 'function') return _errStr('Unknown method: ' + method);
-    var args;
-    try { args = argsJson ? _parseJsonArgs(argsJson) : null; }
-    catch (eParse) { return _errStr('Bad argsJson: ' + eParse.message); }
-    var result = fn(args);  // строка с _okStr(...) или _errStr(...)
-    return result;
+    if (typeof fn !== 'function') result = _errStr('Unknown method: ' + method);
+    else {
+      var args;
+      try { args = argsJson ? _parseJsonArgs(argsJson) : null; }
+      catch (eParse) { result = _errStr('Bad argsJson: ' + eParse.message); }
+      if (!result) result = fn(args);  // строка _okStr(...) / _errStr(...) / _errStrRollback(...)
+    }
   } catch (e) {
-    return _errStr('outer: ' + e.message);
+    result = _errStr('outer: ' + e.message);
   } finally {
-    if (isMutation) try { app.endUndoGroup(); } catch (_) {}
+    if (isMutation) {
+      try { app.endUndoGroup(); } catch (_) {}
+      // Атомарный откат батча: если tool вернул _errStrRollback (с флагом
+      // "rollback":true в JSON), сразу же дёргаем AE-Undo — стираем то
+      // что успело примениться до падения элемента массива.
+      if (result && result.indexOf('"rollback":true') !== -1) {
+        try { app.executeCommand(app.findMenuCommandId('Undo')); } catch (_) {}
+      }
+    }
   }
+  return result;
 }
 ```
+
+**Возврат от mutation-метода — три варианта:**
+- `_okStr(_stringify({results: [...], count: N}))` — успех. `results` = массив объектов по числу операций.
+- `_errStr(msg)` — ошибка ДО первой операции (например невалидный input). Кэш undoGroup пустой, Undo не нужен.
+- `_errStrRollback(msg)` — упало посреди батча, в проекте остались следы. `aeagent_call` сделает Undo автоматически.
 
 **Третий аргумент `isMutation`** приходит из `cs.js` который получает его из `mcp_server.js` который получает из per-tool поля `mutation: bool` в catalog'е. Никакого whitelist-объекта в bridge нет — single source of truth для mutation живёт **только** в catalog'е (см. §11).
 
@@ -672,7 +689,7 @@ function aeagent_call(method, argsJson, isMutation) {
 **Низкоуровневые:**
 - `_isArray`, `_strEscape`, `_stringify`, `_parseJsonArgs` — JSON-аналоги.
 - `_safeProp(obj, prop, fallback)` — безопасный доступ к property с try/catch.
-- `_errStr(msg)` / `_okStr(jsonBody)` — единые форматы возврата (всегда строка).
+- `_errStr(msg)` / `_okStr(jsonBody)` — единые форматы возврата (всегда строка). `_errStrRollback(msg)` — error-формат с флагом `"rollback":true`, который `aeagent_call` ловит для атомарного отката батча через AE-Undo.
 
 **Контекст:**
 - `_resolveCompAndLayer(args)` — резолв comp + layer по args (compIndex/compName/layerIndex/layerName). С фолбэком на `app.project.activeItem` и сканом selected CompItem в Project-панели если activeItem не comp (это случается когда CEP-панель в фокусе).
@@ -744,14 +761,28 @@ Single source of truth. Каждая запись имеет shape:
   category: 'Create',                                // OPTIONAL — string. Для будущего tool-grouping'а (этап 12b). Tools без category — «всегда видимы», лежат вне групп. Сейчас в каталоге без категории: ae_eval_jsx, ae_transfer_layer_animation.
   jsxMethod: 'createSolid',                          // имя функции в AEAgent namespace
   title: 'AE: create solid',                         // EN title для MCP listings (видит Claude)
-  description: 'Creates a solid color layer ...',    // EN, для Claude
-  inputSchema: function (z) { return { /* zod */ }; }, // ФУНКЦИЯ — lazy-вызов с инжектом zod в момент регистрации
+  description: 'Creates one or more solid layers. Batch via `operations`...',  // EN, для Claude
+  inputSchema: function (z) { return {               // ФУНКЦИЯ — lazy-вызов с инжектом zod в момент регистрации
+    operations: z.array(z.object({                   // ВСЕ mutation-tools имеют единственное поле верхнего уровня — operations.
+      // ... per-op params ...
+    })).min(1)
+  }; },
   labels: {
-    active: function (args) { return 'Создаю солид…'; },  // текст в active-стейте
-    done:   function (args) { return 'Создан солид'; }    // текст в done-стейте
+    active: function (args) {                        // labels принимают args и сами решают singular/plural
+      var n = (args && args.operations && args.operations.length) || 0;
+      return n > 1 ? 'Создаю солиды (' + n + ')…' : 'Создаю солид…';
+    },
+    done: function (args) {
+      var n = (args && args.operations && args.operations.length) || 0;
+      return n > 1 ? 'Создано солидов: ' + n : 'Создан солид';
+    }
   }
 }
 ```
+
+**Inputs всех mutation-tools — массивные.** Единственное поле верхнего уровня — `operations: z.array(z.object({...})).min(1)`. Внутри элементы массива содержат то что раньше было плоскими параметрами single-call версии. ОДИН tool-call = N операций за один round-trip к Anthropic API — кардинально снижает количество round-trips на тяжёлых задачах (создать 10 кейфреймов = 1 round-trip вместо 10). Атомарность гарантируется на уровне `aeagent_call` через `_errStrRollback` + AE-Undo (см. §10). Исключение — `ae_eval_jsx` (escape hatch, единственный mutation без массива).
+
+Read-only tools оставлены single-call — они вызываются раз для сбора инфы, массив бессмыслен.
 
 Каталог экспортирует **две** глобальные переменные:
 - `AEAgentTools` — массив записей, для итерации в `mcp_server.js` при регистрации.
@@ -825,8 +856,7 @@ Single source of truth. Каждая запись имеет shape:
 - `ae_set_composition_properties` — настроить существующую (name/dims/fps/duration/work area/bg/pixelAspect).
 
 ### Маркеры
-- `ae_add_marker` — на слой или comp в зависимости от наличия layerIndex.
-- `ae_add_markers_bulk` — массив за один вызов, partial-success.
+- `ae_add_marker` — на слой или comp в зависимости от наличия layerIndex. Массивный input (`operations`), как и все остальные mutation-tools — батч маркеров за один вызов.
 - `ae_remove_markers` — mode: all / byTime / byIndex.
 
 ### Маски
@@ -842,13 +872,13 @@ Single source of truth. Каждая запись имеет shape:
 - `ae_animate_time_remap` — keyframes (auto-enable'ит time remap если нужно).
 
 ### Animation Transfer
-- `ae_transfer_layer_animation` — единственный путь. One-call source→target внутри одной AE-сессии. Markers копируются по ссылке (preserves AC и любых других плагинов hidden payload). Опциональный блок `options{wipeExisting, applyParents, applyTrackMatte, applyMarkers, applyExpressions, applyEffects}` для toggle какие компоненты переносить. Bulk-сценарий — Claude вызывает циклом N раз для N пар. Подробности — §13.
+- `ae_transfer_layer_animation` — единственный путь. One-call source→target. Markers копируются по ссылке (preserves AC и любых других плагинов hidden payload). Опциональный блок `options{wipeExisting, applyParents, applyTrackMatte, applyMarkers, applyExpressions, applyEffects}` для toggle какие компоненты переносить. Bulk-сценарий — массивная форма (`operations`) с несколькими source→target парами за один вызов. Подробности — §13.
 
 ### Asking (диалог с юзером посреди задачи)
 - `ae_ask_user` — задаёт юзеру 1-3 уточняющих вопроса. Один tool с `z.discriminatedUnion('type', […])` принимает массив; каждый вопрос — `single` (выбор 1 из 2-4), `multi` (выбор нескольких из 2-6, чекбоксы) или `rank` (drag-to-reorder 2-6, FLIP-анимация). Поле `recommended: true` подсвечивает звёздочку у опции (single/multi). Поле `description` — нейтральное описание варианта. UI и async-механика — см. §7.7.
 
 ### Escape hatch
-- `ae_eval_jsx` — произвольный ExtendScript (имеет `mutation: true` в catalog'е, обёрнут в beginUndoGroup).
+- `ae_eval_jsx` — произвольный ExtendScript. **Единственный mutation-tool без `operations`-массива** — code-блок и так может содержать произвольную логику, батч не нужен. Имеет `mutation: true` в catalog'е, обёрнут в beginUndoGroup.
 
 ---
 
@@ -1110,9 +1140,9 @@ Description — основной канал коммуникации. Если C
 
 ## §19. Recipes
 
-### Bump product version (1.0.7 → 1.0.8 и т.д.)
+### Bump product version (1.0.8 → 1.0.9 и т.д.)
 
-**Текущая версия:** `v1.0.7`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.0.8`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:

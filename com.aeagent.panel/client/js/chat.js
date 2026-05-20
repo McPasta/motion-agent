@@ -456,6 +456,10 @@
         },
         onAssistantDone: function () {},
         onResult: function (evt) {
+          // Token accounting — aggregate-per-turn from CLI's `result` event.
+          // Stored on the chat object; surfaces in the plus-menu "Контекст" row.
+          if (evt && evt.usage) Store.addUsage(chat.id, evt.usage);
+
           // Store: mark any still-active event done; drop the empty turn
           // (pure-text response). All of this runs regardless of view.
           var storeEvents = getOpenTurnEvents(chat.id);

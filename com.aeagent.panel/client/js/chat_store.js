@@ -313,6 +313,29 @@
 
   load();
 
+  // Lazy-init usage accumulator on a chat. Old chats from before the field
+  // existed get zeroed totals on first access — no explicit migration needed.
+  function getUsage(id) {
+    var c = getChat(id);
+    if (!c) return null;
+    if (!c.usage) {
+      c.usage = { cacheCreate: 0, cacheRead: 0, input: 0, output: 0, turns: 0 };
+    }
+    return c.usage;
+  }
+
+  function addUsage(id, u) {
+    var usage = getUsage(id);
+    if (!usage || !u) return;
+    usage.cacheCreate += (+u.cache_creation_input_tokens || 0);
+    usage.cacheRead   += (+u.cache_read_input_tokens     || 0);
+    usage.input       += (+u.input_tokens                || 0);
+    usage.output      += (+u.output_tokens               || 0);
+    usage.turns       += 1;
+    save();
+    notify();
+  }
+
   global.AEAgentChatStore = {
     subscribe: subscribe,
     createChat: createChat,
@@ -335,6 +358,8 @@
     setSessionId: setSessionId,
     listAll: listAll,
     updateAskAnswer: updateAskAnswer,
-    cleanupActiveOnBoot: cleanupActiveOnBoot
+    cleanupActiveOnBoot: cleanupActiveOnBoot,
+    getUsage: getUsage,
+    addUsage: addUsage
   };
 })(window);
