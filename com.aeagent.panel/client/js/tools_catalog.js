@@ -877,16 +877,17 @@
       }
     },
     {
-      name: 'ae_set_keyframe_easing',
+      name: 'ae_set_keyframe_interpolation',
       mutation: true,
       category: 'Animation',
-      jsxMethod: 'setKeyframeEasing',
-      title: 'AE: set keyframe easing',
-      description: 'Applies easing to specific keyframes. Batch via `operations`. ' +
-                   'Locate each keyframe by `time` (nearestKeyIndex) or `keyIndex` (1-based). ' +
-                   'type: "easyEase" (F9 — both sides), "easyEaseIn", "easyEaseOut", ' +
+      jsxMethod: 'setKeyframeInterpolation',
+      title: 'AE: set keyframe interpolation',
+      description: 'Sets the interpolation type and (optionally) ease curve on existing keyframes. ' +
+                   'Batch via `operations`. Locate each keyframe by `time` (nearestKeyIndex) or ' +
+                   '`keyIndex` (1-based). type covers both ease presets and non-ease types: ' +
+                   '"easyEase" (F9 — both sides), "easyEaseIn", "easyEaseOut", ' +
                    '"linear" (no curve), "hold" (no interpolation, instant snap). ' +
-                   'For fine-tuning, optionally pass easeIn/easeOut {speed, influence}. ' +
+                   'For fine-tuning bezier curves, optionally pass easeIn/easeOut {speed, influence}. ' +
                    'influence 0.1..100 (F9 default = 33.333). Whole batch is atomic.',
       inputSchema: function (z) { return {
         operations: z.array(z.object({
@@ -911,11 +912,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Применяю easing (' + n + ')…' : 'Применяю easing…';
+          return n > 1 ? 'Настраиваю интерполяцию (' + n + ')…' : 'Настраиваю интерполяцию…';
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Применено easing: ' + n : 'Применён easing';
+          return n > 1 ? 'Настроена интерполяция: ' + n : 'Настроена интерполяция';
         }
       }
     },
@@ -1346,6 +1347,46 @@
       }
     },
     {
+      name: 'ae_set_shape_path',
+      mutation: true,
+      category: 'Shape & Create',
+      jsxMethod: 'setShapePath',
+      title: 'AE: set shape path',
+      description: 'Sets the vector path on a shape-layer Path property (the leaf under ' +
+                   '"ADBE Vector Shape - Group", reached via a Pen-tool path). Batch via `operations`. ' +
+                   'Each operation: `propertyPath` dotted path to the Path leaf inside Contents ' +
+                   '(e.g. "Contents.Shape 1.Path 1.Path"); `vertices` as [x,y] points (layer-local). ' +
+                   'Optional `inTangents`/`outTangents` (same length, [tx,ty]) — omit for sharp corners. ' +
+                   '`closed` defaults to true. Pass `time` to set a KEYFRAME at that time (path morphing). ' +
+                   'Without `time`, sets the static value. Whole batch is atomic. ' +
+                   'NOTE: parametric primitives (rectangle/ellipse/star/polygon) are NOT paths — use ' +
+                   'ae_set_property on Size/Position/etc. for those.',
+      inputSchema: function (z) { return {
+        operations: z.array(z.object({
+          propertyPath: z.string().min(1).describe('Dotted path to the Path leaf inside Contents.'),
+          vertices:     z.array(z.array(z.number()).length(2)).min(2).describe('[[x,y], …] in layer coords.'),
+          inTangents:   z.array(z.array(z.number()).length(2)).optional(),
+          outTangents:  z.array(z.array(z.number()).length(2)).optional(),
+          closed:       z.boolean().optional().describe('Closed path. Default true.'),
+          time:         z.number().optional().describe('If passed, sets keyframe at this time.'),
+          layerIndex:   z.number().int().positive().optional(),
+          layerName:    z.string().optional(),
+          compName:     z.string().optional(),
+          compIndex:    z.number().int().positive().optional()
+        })).min(1).describe('Array of shape-path edits.')
+      }; },
+      labels: {
+        active: function (a) {
+          var n = (a && a.operations && a.operations.length) || 0;
+          return n > 1 ? 'Меняю path shape\'ов (' + n + ')…' : 'Меняю path shape\'а…';
+        },
+        done: function (a) {
+          var n = (a && a.operations && a.operations.length) || 0;
+          return n > 1 ? 'Изменено path shape\'ов: ' + n : 'Изменён path shape\'а';
+        }
+      }
+    },
+    {
       name: 'ae_set_mask_properties',
       mutation: true,
       category: 'Mask',
@@ -1451,50 +1492,6 @@
       }
     },
 
-    // ── 7.13 Animation Transfer ──────────────────────────────────────────────
-    {
-      name: 'ae_transfer_layer_animation',
-      mutation: true,
-      jsxMethod: 'transferLayerAnimation',
-      title: 'AE: transfer layer animation (one-call)',
-      description: 'Copies all animation from source layers to target layers. Batch via `operations` ' +
-                   'for multiple source→target pairs in one call. Both layers must be in the same project. ' +
-                   'Transfers transform with keyframes/expressions, effects (full tree), masks, text + ' +
-                   'animators, time remap, audio levels, parent chain (auto-creates missing parent layers), ' +
-                   'track matte, and markers. Markers copied BY REFERENCE — preserving hidden plugin payload ' +
-                   '(Animation Composer TR markers etc.). Layer-styles emit a warning if AE scripting cannot ' +
-                   'fully transfer them. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          sourceLayerIndex: z.number().int().positive().optional(),
-          sourceLayerName:  z.string().optional(),
-          sourceCompIndex:  z.number().int().positive().optional(),
-          sourceCompName:   z.string().optional(),
-          targetLayerIndex: z.number().int().positive().optional(),
-          targetLayerName:  z.string().optional(),
-          targetCompIndex:  z.number().int().positive().optional(),
-          targetCompName:   z.string().optional(),
-          options: z.object({
-            wipeExisting:      z.boolean().optional(),
-            applyParents:      z.boolean().optional(),
-            applyTrackMatte:   z.boolean().optional(),
-            applyMarkers:      z.boolean().optional(),
-            applyExpressions:  z.boolean().optional(),
-            applyEffects:      z.boolean().optional()
-          }).optional()
-        })).min(1).describe('Array of source→target transfers.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Переношу анимации (' + n + ')…' : 'Переношу анимацию…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Перенесено анимаций: ' + n : 'Перенесена анимация';
-        }
-      }
-    },
     {
       name: 'ae_remove_markers',
       mutation: true,

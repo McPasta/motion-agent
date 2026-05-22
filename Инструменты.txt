@@ -106,8 +106,8 @@ category: "Base"
 Описание: "Ставит ключ (keyframe) на свойство слоя в указанное время. Если на этом времени уже есть ключ — обновляет его."
 category: "Animation"
 
-28. ae_set_keyframe_easing
-Описание: "Задаёт интерполяцию одному ключу — easy ease (F9), easy ease in/out, linear или hold. Можно тонко настроить speed/influence."
+28. ae_set_keyframe_interpolation
+Описание: "Задаёт тип интерполяции одному ключу — easy ease (F9), easy ease in/out, linear или hold. Опционально — speed/influence для тонкой настройки bezier-кривой."
 category: "Animation"
 
 29. ae_apply_easy_ease
@@ -174,22 +174,18 @@ category: "Mask & GetInfo"
 Описание: "Добавляет к текстовому слою аниматор — для анимации позиции, масштаба, поворота, прозрачности, цвета, обводки, трекинга или blur по буквам/словам. Можно сразу задать ключи на Offset для последовательного появления букв."
 category: "Text & Animation"
 
-45. ae_transfer_layer_animation
-Описание: "Переносит всю анимацию с одного слоя на другой за один вызов — трансформ, ключи, выражения, эффекты, маски, текст с аниматорами, time remap, родителя, trackmatte, маркеры."
-category: Я бы ему не давал категорию, пуст сразу будет видемым для агента
-
-46. ae_remove_markers
+45. ae_remove_markers
 Описание: "Удаляет маркеры со слоя — все сразу, по времени или по индексу."
 category: "Markers"
 
-47. ae_set_time_remapping
+46. ae_set_time_remapping
 Описание: "Включает или выключает time remap у слоя."
 category: "Timeremap"
 
-48. ae_animate_time_remap
+47. ae_animate_time_remap
 Описание: "Ставит ключи на Time Remap — для замедления, ускорения, заморозки кадра или скраббинга. Time remap включается автоматически если был выключен."
 category: "Timeremap"
 
-49. ae_ask_user
+48. ae_ask_user
 Описание: "Задаёт пользователю уточняющий вопрос (single/multi/rank) когда есть реальная развилка и однозначное решение из контекста не следует."
 category: "asking"

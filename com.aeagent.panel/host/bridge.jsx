@@ -872,15 +872,24 @@ function _createLightOne(op) {
   var comp = ctx.comp;
   var name = (typeof op.name === 'string' && op.name.length) ? op.name : 'Light';
   var lt = String(op.lightType || 'point').toLowerCase();
-  var ltMap = { parallel: 1, spot: 2, point: 3, ambient: 4 };
+  var ltMap = {
+    parallel: LightType.PARALLEL,
+    spot:     LightType.SPOT,
+    point:    LightType.POINT,
+    ambient:  LightType.AMBIENT
+  };
   var ltValue = ltMap[lt];
-  if (!ltValue) throw new Error('createLight: lightType must be parallel|spot|point|ambient');
+  if (ltValue === undefined) throw new Error('createLight: lightType must be parallel|spot|point|ambient');
 
   var light = comp.layers.addLight(name, [comp.width / 2, comp.height / 2]);
+  // lightType is a direct attribute on LightLayer — the property-tree path
+  // "ADBE Light Options Group → ADBE Light Type" doesn't exist in modern AE.
+  light.lightType = ltValue;
   var opts = light.property('ADBE Light Options Group');
-  opts.property('ADBE Light Type').setValue(ltValue);
-  if (typeof op.intensity === 'number') opts.property('ADBE Light Intensity').setValue(op.intensity);
-  if (_isArray(op.color) && op.color.length === 3) opts.property('ADBE Light Color').setValue(op.color);
+  if (opts) {
+    if (typeof op.intensity === 'number') opts.property('ADBE Light Intensity').setValue(op.intensity);
+    if (_isArray(op.color) && op.color.length === 3) opts.property('ADBE Light Color').setValue(op.color);
+  }
 
   if (_isArray(op.position) && op.position.length === 3) {
     light.property('ADBE Transform Group').property('ADBE Position').setValue(op.position);
@@ -1446,20 +1455,20 @@ AEAgent.setKeyframe = function (args) {
 // op: { layerIndex?|layerName?, compIndex?|compName?,
 //       propertyPath, type: 'easyEase'|'easyEaseIn'|'easyEaseOut'|'linear'|'hold',
 //       time? OR keyIndex? — at least one (time wins via nearestKeyIndex). }
-function _setKeyframeEasingOne(op) {
+function _setKeyframeInterpolationOne(op) {
   op = op || {};
   if (typeof op.propertyPath !== 'string' || !op.propertyPath.length) {
-    throw new Error('setKeyframeEasing: propertyPath required');
+    throw new Error('setKeyframeInterpolation: propertyPath required');
   }
   var ctx = _requireLayer(op);
   var prop = _walkPropertyPath(ctx.layer, op.propertyPath);
-  if (prop.numKeys === 0) throw new Error('Property has no keyframes to ease.');
+  if (prop.numKeys === 0) throw new Error('Property has no keyframes to modify.');
   var keyIndex = null;
   if (typeof op.time === 'number') keyIndex = prop.nearestKeyIndex(op.time);
   else if (typeof op.keyIndex === 'number') keyIndex = op.keyIndex;
-  else throw new Error('setKeyframeEasing: pass time or keyIndex.');
+  else throw new Error('setKeyframeInterpolation: pass time or keyIndex.');
   if (keyIndex < 1 || keyIndex > prop.numKeys) {
-    throw new Error('setKeyframeEasing: keyIndex ' + keyIndex + ' out of range (1..' + prop.numKeys + ').');
+    throw new Error('setKeyframeInterpolation: keyIndex ' + keyIndex + ' out of range (1..' + prop.numKeys + ').');
   }
   _applyEaseToKey(prop, keyIndex, op.type || 'easyEase', op.easeIn, op.easeOut);
   return {
@@ -1472,13 +1481,13 @@ function _setKeyframeEasingOne(op) {
   };
 }
 
-AEAgent.setKeyframeEasing = function (args) {
+AEAgent.setKeyframeInterpolation = function (args) {
   args = args || {};
   var ops = args.operations;
   if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
   var results = [];
   for (var i = 0; i < ops.length; i++) {
-    try { results.push(_setKeyframeEasingOne(ops[i])); }
+    try { results.push(_setKeyframeInterpolationOne(ops[i])); }
     catch (e) {
       return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
                              (e && e.message || String(e)) +
@@ -2296,6 +2305,70 @@ AEAgent.setMaskProperties = function (args) {
   return _okStr(_stringify({ results: results, count: results.length }));
 };
 
+// op: { layerIndex?|layerName?, compIndex?|compName?,
+//       propertyPath (required) — dotted path to the Path leaf inside Contents,
+//         e.g. "Contents.Shape 1.Path 1.Path" or "Contents.1.Contents.1.Path"
+//         (Path-typed property under "ADBE Vector Shape - Group"),
+//       vertices: [[x,y], ...] (required, at least 2 points),
+//       inTangents?  [[x,y], ...] (default zeros),
+//       outTangents? [[x,y], ...] (default zeros),
+//       closed?: bool (default true),
+//       time?: number — when set, creates a keyframe at that time instead of static value }
+function _setShapePathOne(op) {
+  op = op || {};
+  if (typeof op.propertyPath !== 'string' || !op.propertyPath.length) {
+    throw new Error('setShapePath: propertyPath required');
+  }
+  if (!_isArray(op.vertices) || op.vertices.length < 2) {
+    throw new Error('setShapePath: vertices array (at least 2 points) required');
+  }
+  var ctx = _requireLayer(op);
+  var prop = _walkPropertyPath(ctx.layer, op.propertyPath);
+  if (!prop) throw new Error('setShapePath: property not found: ' + op.propertyPath);
+
+  var n = op.vertices.length;
+  var inT  = (_isArray(op.inTangents)  && op.inTangents.length  === n) ? op.inTangents  : null;
+  var outT = (_isArray(op.outTangents) && op.outTangents.length === n) ? op.outTangents : null;
+  if (!inT)  { inT = []; for (var a = 0; a < n; a++) inT.push([0, 0]); }
+  if (!outT) { outT = []; for (var b = 0; b < n; b++) outT.push([0, 0]); }
+  var closed = (op.closed !== false);
+
+  var shape = new Shape();
+  shape.vertices    = op.vertices;
+  shape.inTangents  = inT;
+  shape.outTangents = outT;
+  shape.closed      = closed;
+
+  if (typeof op.time === 'number') {
+    prop.setValueAtTime(op.time, shape);
+  } else {
+    prop.setValue(shape);
+  }
+
+  return {
+    layer: { index: ctx.layer.index, name: ctx.layer.name },
+    property: op.propertyPath,
+    vertexCount: n, closed: closed,
+    keyframedAt: (typeof op.time === 'number') ? op.time : null
+  };
+}
+
+AEAgent.setShapePath = function (args) {
+  args = args || {};
+  var ops = args.operations;
+  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
+  var results = [];
+  for (var i = 0; i < ops.length; i++) {
+    try { results.push(_setShapePathOne(ops[i])); }
+    catch (e) {
+      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
+                             (e && e.message || String(e)) +
+                             '. Nothing applied; fix and retry the whole batch.');
+    }
+  }
+  return _okStr(_stringify({ results: results, count: results.length }));
+};
+
 // Read-only — args: { layerIndex?|layerName?, compIndex?|compName?,
 //                     maskIndex?|maskName? }
 AEAgent.getMaskInfo = function (args) {
@@ -2912,721 +2985,6 @@ AEAgent.getCompInfo = function (args) {
   }));
 };
 
-// ── 7.13 Animation Transfer ─────────────────────────────────────────────────
-
-function _scanRefsFromExpression(text, refsOut) {
-  if (!text || typeof text !== 'string') return;
-  var re = /layer\s*\(\s*["']([^"']+)["']\s*\)/g;
-  var m;
-  while ((m = re.exec(text)) !== null) refsOut[m[1]] = 1;
-}
-
-// Walk a serialized node tree (output of _serializeNode) and collect:
-// (a) layer-name refs from any `expression` field;
-// (b) layer-index refs from properties that look like LAYER_INDEX type
-//     — heuristic: numeric value with name/matchName containing "Layer".
-function _harvestRefs(node, layerByIndex, refsOut) {
-  if (!node) return;
-  if (node.expression) _scanRefsFromExpression(node.expression, refsOut);
-  // Layer-index params (Set Matte / Displacement Map): value is a number
-  // pointing to a layer index in the same comp.
-  if (typeof node.value === 'number' && node.matchName &&
-      /Layer/i.test(node.matchName) && layerByIndex && layerByIndex[node.value]) {
-    refsOut[layerByIndex[node.value]] = 1;
-  }
-  if (node.children && node.children.length) {
-    for (var i = 0; i < node.children.length; i++) _harvestRefs(node.children[i], layerByIndex, refsOut);
-  }
-}
-
-function _layerNameMap(comp) {
-  var map = {};
-  for (var i = 1; i <= comp.numLayers; i++) {
-    try { map[i] = comp.layer(i).name; } catch (e) {}
-  }
-  return map;
-}
-
-function _collectMarkersFromLayer(layer) {
-  var prop = null;
-  try { prop = layer.property('ADBE Marker'); } catch (eP) {}
-  if (!prop) return [];
-  var n = 0;
-  try { n = prop.numKeys; } catch (eN) { return []; }
-  var out = [];
-  for (var i = 1; i <= n; i++) {
-    var spec = { time: 0 };
-    try { spec.time = prop.keyTime(i); } catch (eT) {}
-    try {
-      var mv = prop.keyValue(i);
-      if (mv) {
-        if (mv.comment)  spec.comment  = mv.comment;
-        if (mv.duration) spec.duration = mv.duration;
-        if (mv.chapter)  spec.chapter  = mv.chapter;
-        if (mv.url)      spec.url      = mv.url;
-        if (typeof mv.label === 'number') spec.label = mv.label;
-      }
-    } catch (eV) {}
-    out.push(spec);
-  }
-  return out;
-}
-
-function _collectParentChain(layer, maxDepth) {
-  if (!maxDepth) maxDepth = 10;
-  var chain = [];
-  var seen = {};
-  var cur = null;
-  try { cur = layer.parent; } catch (eP) { return chain; }
-  while (cur && chain.length < maxDepth) {
-    var idx = cur.index;
-    if (seen[idx]) break;
-    seen[idx] = 1;
-    chain.push({
-      layerIndex: idx,
-      name: _safeProp(cur, 'name', '?'),
-      kind: _layerKindStr(cur)
-    });
-    try { cur = cur.parent; } catch (eUp) { cur = null; }
-  }
-  return chain;
-}
-
-// Stitches together a complete animation snapshot for one source layer.
-// Reuses _serializeNode/_collectKeyframes; post-processes the tree to
-// drop empty sections and harvest layer-name references.
-function _buildAnimationSnapshot(layer, comp, args) {
-  args = args || {};
-  var inc = (args.include && typeof args.include === 'object') ? args.include : {};
-  // defaults: pull everything that exists
-  var on = function (k, dflt) { return inc[k] === undefined ? (dflt !== false) : (inc[k] === true); };
-  var opts = { keyframes: on('keyframes', true), expressions: on('expressions', true) };
-
-  var snapshot = {
-    schemaVersion: 1,
-    source: {
-      compId:       _safeProp(comp, 'id', null),
-      compName:     _safeProp(comp, 'name', '?'),
-      compWidth:    _safeProp(comp, 'width', 0),
-      compHeight:   _safeProp(comp, 'height', 0),
-      layerIndex:   layer.index,
-      layerName:    _safeProp(layer, 'name', '?'),
-      layerKind:    _layerKindStr(layer)
-    }
-  };
-  try {
-    if (layer instanceof AVLayer && layer.source) {
-      snapshot.source.sourceWidth  = _safeProp(layer.source, 'width', 0);
-      snapshot.source.sourceHeight = _safeProp(layer.source, 'height', 0);
-      if (layer.source instanceof CompItem) {
-        snapshot.source.sourceCompId   = _safeProp(layer.source, 'id', null);
-        snapshot.source.sourceCompName = _safeProp(layer.source, 'name', null);
-      } else {
-        snapshot.source.sourceFootageName = _safeProp(layer.source, 'name', null);
-      }
-    }
-  } catch (eSrc) {}
-
-  // layerAttrs — direct JS-fields, only those that diverge from sensible defaults
-  var attrs = {};
-  var pushAttr = function (k) { try { attrs[k] = layer[k]; } catch (e) {} };
-  var attrKeys = ['inPoint','outPoint','startTime','stretch','enabled','threeDLayer',
-                  'motionBlur','adjustmentLayer','timeRemapEnabled','audioEnabled',
-                  'guideLayer','collapseTransformation','solo','shy','locked','blendingMode'];
-  for (var ai = 0; ai < attrKeys.length; ai++) pushAttr(attrKeys[ai]);
-  snapshot.layerAttrs = attrs;
-
-  var refsOut = {};
-  var layerNamesByIndex = _layerNameMap(comp);
-
-  // transform
-  if (on('transform', true)) {
-    try {
-      var tg = layer.property('ADBE Transform Group');
-      if (tg) {
-        var tNode = _serializeNode(tg, opts, 0, 2);
-        _harvestRefs(tNode, layerNamesByIndex, refsOut);
-        // Anchor relative — convenience for coord-remap on apply
-        try {
-          var anchor = tg.property('ADBE Anchor Point');
-          if (anchor && snapshot.source.sourceWidth && snapshot.source.sourceHeight) {
-            var av = anchor.value;
-            if (_isArray(av) && av.length >= 2) {
-              snapshot.anchorRelative = [av[0] / snapshot.source.sourceWidth,
-                                          av[1] / snapshot.source.sourceHeight];
-            }
-          }
-        } catch (eAR) {}
-        snapshot.transform = tNode;
-      }
-    } catch (eTr) {}
-  }
-
-  // effects (only if any)
-  if (on('effects', true)) {
-    try {
-      var ep = layer.property('ADBE Effect Parade');
-      if (ep && ep.numProperties > 0) {
-        var eNode = _serializeNode(ep, opts, 0, 5);
-        _harvestRefs(eNode, layerNamesByIndex, refsOut);
-        snapshot.effects = eNode;
-      }
-    } catch (eEf) {}
-  }
-
-  // masks
-  if (on('masks', true)) {
-    try {
-      var mg = layer.property('ADBE Mask Parade');
-      if (mg && mg.numProperties > 0) {
-        snapshot.masks = _serializeNode(mg, opts, 0, 4);
-      }
-    } catch (eMk) {}
-  }
-
-  // text
-  if (on('text', true) && (layer instanceof TextLayer)) {
-    try {
-      var tp = layer.property('ADBE Text Properties');
-      var txt = {};
-      try {
-        var docProp = tp.property('ADBE Text Document');
-        var doc = docProp.value;
-        txt.sourceText = {
-          text: _safeProp(doc, 'text', ''),
-          fontSize: _safeProp(doc, 'fontSize', 0),
-          font: _safeProp(doc, 'font', '')
-        };
-        try { txt.sourceText.fillColor = doc.fillColor; } catch (eFc) {}
-      } catch (eDoc) {}
-      try {
-        var ans = tp.property('ADBE Text Animators');
-        if (ans && ans.numProperties > 0) {
-          var aNode = _serializeNode(ans, opts, 0, 6);
-          _harvestRefs(aNode, layerNamesByIndex, refsOut);
-          txt.animators = aNode;
-        }
-      } catch (eA) {}
-      if (txt.sourceText || txt.animators) snapshot.text = txt;
-    } catch (eT) {}
-  }
-
-  // timeRemap
-  if (on('timeRemap', true)) {
-    try {
-      if (_safeProp(layer, 'timeRemapEnabled', false)) {
-        var trProp = layer.property('ADBE Time Remapping');
-        if (trProp) snapshot.timeRemap = _serializeNode(trProp, opts, 0, 0);
-      }
-    } catch (eTR) {}
-  }
-
-  // audio
-  if (on('audio', true)) {
-    try {
-      var ag = layer.property('ADBE Audio Group');
-      if (ag) {
-        var aud = _serializeNode(ag, opts, 0, 2);
-        if (aud && aud.children && aud.children.length) snapshot.audio = aud;
-      }
-    } catch (eAu) {}
-  }
-
-  // markers
-  if (on('markers', true)) {
-    var markers = _collectMarkersFromLayer(layer);
-    if (markers.length) snapshot.markers = markers;
-  }
-
-  // parentChain
-  if (on('parentChain', true)) {
-    var chain = _collectParentChain(layer, 10);
-    if (chain.length) snapshot.parentChain = chain;
-  }
-
-  // trackMatte
-  if (on('trackMatte', true)) {
-    try {
-      var tmt = layer.trackMatteType;
-      if (tmt && tmt !== TrackMatteType.NO_TRACK_MATTE) {
-        // Map enum back to canonical mode-name we can resolve on apply.
-        var modeName = 'alpha';
-        try {
-          if      (tmt === TrackMatteType.ALPHA)          modeName = 'alpha';
-          else if (tmt === TrackMatteType.ALPHA_INVERTED) modeName = 'alphaInverted';
-          else if (tmt === TrackMatteType.LUMA)           modeName = 'luma';
-          else if (tmt === TrackMatteType.LUMA_INVERTED)  modeName = 'lumaInverted';
-        } catch (eMd) {}
-        var matteName = null;
-        try {
-          var above = layer.index > 1 ? comp.layer(layer.index - 1) : null;
-          if (above) matteName = _safeProp(above, 'name', null);
-        } catch (eAb) {}
-        snapshot.trackMatte = {
-          mode: modeName,
-          sourceLayerName: matteName
-        };
-        if (matteName) refsOut[matteName] = 1;
-      }
-    } catch (eTM) {}
-  }
-
-  // referencedLayerNames — dedup keys from refsOut, drop self-name
-  var refList = [];
-  for (var k in refsOut) {
-    if (refsOut.hasOwnProperty(k) && k !== snapshot.source.layerName) refList.push(k);
-  }
-  if (refList.length) snapshot.referencedLayerNames = refList;
-
-  return snapshot;
-}
-
-// ── Apply engine ──────────────────────────────────────────────────────────
-
-function _findLayerByName(comp, name) {
-  if (!name) return null;
-  for (var i = 1; i <= comp.numLayers; i++) {
-    try { if (comp.layer(i).name === name) return comp.layer(i); } catch (e) {}
-  }
-  return null;
-}
-
-function _findCompById(id) {
-  if (id == null) return null;
-  var p = app.project;
-  for (var i = 1; i <= p.numItems; i++) {
-    try {
-      var it = p.item(i);
-      if (it instanceof CompItem && _safeProp(it, 'id', -1) === id) return it;
-    } catch (e) {}
-  }
-  return null;
-}
-
-function _findCompByName(name) {
-  if (!name) return null;
-  var p = app.project;
-  for (var i = 1; i <= p.numItems; i++) {
-    try {
-      var it = p.item(i);
-      if (it instanceof CompItem && it.name === name) return it;
-    } catch (e) {}
-  }
-  return null;
-}
-
-// Apply keyframes & static values for a single property by walking node.
-function _applyAnimNode(prop, node, comp, opts, warningsOut) {
-  if (!prop || !node) return;
-  // Expression first (since setting value can break expression semantics)
-  if (node.expression && opts.applyExpressions !== false) {
-    try { prop.expression = node.expression; } catch (eEx) {
-      warningsOut.push('Failed to set expression on ' + (node.name || node.matchName) + ': ' + (eEx.message || eEx));
-    }
-  }
-  // Keyframes
-  if (node.keyframes && node.keyframes.length) {
-    for (var i = 0; i < node.keyframes.length; i++) {
-      var k = node.keyframes[i];
-      try { prop.setValueAtTime(k.time, k.value); } catch (eKv) { continue; }
-      var kIdx = -1;
-      try { kIdx = prop.nearestKeyIndex(k.time); } catch (eKi) {}
-      if (kIdx > 0) {
-        try {
-          var iIn = (k.interpIn  === 'linear') ? KeyframeInterpolationType.LINEAR :
-                    (k.interpIn  === 'hold')   ? KeyframeInterpolationType.HOLD   :
-                                                 KeyframeInterpolationType.BEZIER;
-          var iOut= (k.interpOut === 'linear') ? KeyframeInterpolationType.LINEAR :
-                    (k.interpOut === 'hold')   ? KeyframeInterpolationType.HOLD   :
-                                                 KeyframeInterpolationType.BEZIER;
-          prop.setInterpolationTypeAtKey(kIdx, iIn, iOut);
-        } catch (eIn) {}
-        if (k.easeIn && k.easeOut && k.easeIn.length && k.easeOut.length) {
-          try {
-            var ins = [], outs = [];
-            for (var ei = 0; ei < k.easeIn.length;  ei++) ins.push(_newEase(k.easeIn[ei].speed,  k.easeIn[ei].influence));
-            for (var eo = 0; eo < k.easeOut.length; eo++) outs.push(_newEase(k.easeOut[eo].speed, k.easeOut[eo].influence));
-            prop.setTemporalEaseAtKey(kIdx, ins, outs);
-          } catch (eEs) {}
-        }
-      }
-    }
-  } else if (!node.expression && node.value !== undefined) {
-    // Static value
-    try { prop.setValue(node.value); } catch (eSv) {}
-  }
-}
-
-// Walk a serialized group node (transform / effect-parade / animators) and
-// apply leaf values onto matching properties of `targetGroup`.
-function _applyGroupNode(targetGroup, sourceNode, comp, opts, warningsOut) {
-  if (!sourceNode || !sourceNode.children) return;
-  for (var i = 0; i < sourceNode.children.length; i++) {
-    var child = sourceNode.children[i];
-    var tProp = null;
-    try { tProp = _findChild(targetGroup, child.matchName, 1) || _findChild(targetGroup, child.name, 1); } catch (eF) {}
-    if (!tProp) {
-      warningsOut.push('Property not found on target: ' + (child.name || child.matchName));
-      continue;
-    }
-    var isLeaf = false;
-    try { isLeaf = (tProp.propertyType === PropertyType.PROPERTY); } catch (eK) {}
-    if (isLeaf) {
-      _applyAnimNode(tProp, child, comp, opts, warningsOut);
-    } else {
-      _applyGroupNode(tProp, child, comp, opts, warningsOut);
-    }
-  }
-}
-
-function _wipeKeyframes(prop) {
-  try {
-    while (prop.numKeys > 0) prop.removeKey(1);
-  } catch (e) {}
-}
-
-function _wipeGroupKeys(group) {
-  if (!group) return;
-  var n = 0; try { n = group.numProperties; } catch (e) { return; }
-  for (var i = 1; i <= n; i++) {
-    try {
-      var c = group.property(i);
-      if (!c) continue;
-      if (c.propertyType === PropertyType.PROPERTY) {
-        _wipeKeyframes(c);
-        try { if (c.expression) c.expression = ''; } catch (eEx) {}
-      } else {
-        _wipeGroupKeys(c);
-      }
-    } catch (eIt) {}
-  }
-}
-
-function _wipeEffectsOnLayer(layer) {
-  try {
-    var ep = layer.property('ADBE Effect Parade');
-    while (ep && ep.numProperties > 0) ep.property(1).remove();
-  } catch (e) {}
-}
-
-function _wipeMarkersOnLayer(layer) {
-  try {
-    var mp = layer.property('ADBE Marker');
-    while (mp && mp.numKeys > 0) mp.removeKey(1);
-  } catch (e) {}
-}
-
-function _addEffectFromNode(layer, effectNode, comp, opts, warningsOut) {
-  var ep = null;
-  try { ep = layer.property('ADBE Effect Parade'); } catch (e) { return null; }
-  if (!ep) return null;
-  var fx = null;
-  try { fx = ep.addProperty(effectNode.matchName); } catch (e1) {
-    try { fx = ep.addProperty(effectNode.name); } catch (e2) {
-      warningsOut.push('Could not add effect: ' + (effectNode.matchName || effectNode.name));
-      return null;
-    }
-  }
-  if (effectNode.name && effectNode.name !== fx.name) {
-    try { fx.name = effectNode.name; } catch (eN) {}
-  }
-  // Apply each child property
-  if (effectNode.children) {
-    for (var i = 0; i < effectNode.children.length; i++) {
-      var ch = effectNode.children[i];
-      var tp = null;
-      try { tp = _findChild(fx, ch.matchName, 1) || _findChild(fx, ch.name, 1); } catch (eF) {}
-      if (!tp) continue;
-      try {
-        if (tp.propertyType === PropertyType.PROPERTY) {
-          _applyAnimNode(tp, ch, comp, opts, warningsOut);
-        } else {
-          _applyGroupNode(tp, ch, comp, opts, warningsOut);
-        }
-      } catch (eApp) {}
-    }
-  }
-  return fx;
-}
-
-// Resolve all referencedLayerNames: ensure each exists in target comp.
-// If missing — clone from source comp via recursive snapshot+apply.
-function _resolveReferencedLayers(snapshot, targetComp, opts, warningsOut, clonedOut) {
-  if (!snapshot.referencedLayerNames || !snapshot.referencedLayerNames.length) return;
-  var sourceComp = _findCompById(snapshot.source.compId) || _findCompByName(snapshot.source.compName);
-  if (!sourceComp) {
-    warningsOut.push('Source comp for referenced layers not found; expression refs may break.');
-    return;
-  }
-  for (var i = 0; i < snapshot.referencedLayerNames.length; i++) {
-    var name = snapshot.referencedLayerNames[i];
-    if (_findLayerByName(targetComp, name)) continue;
-    var src = _findLayerByName(sourceComp, name);
-    if (!src) { warningsOut.push('Referenced layer "' + name + '" not in source comp; skipped.'); continue; }
-    // Clone: copy via duplicate then move; simplest is to use comp.layers methods + applyAnimation
-    // We add a Null with the same name and apply the animation snapshot.
-    try {
-      var subSnap = _buildAnimationSnapshot(src, sourceComp, { include: {} });
-      var cloned = null;
-      // Best-effort: addNull keeps name; for AV-source layers we'd need source clone, skipped in v1.
-      cloned = targetComp.layers.addNull(targetComp.duration);
-      cloned.name = name;
-      _applyToLayer(cloned, subSnap, targetComp, opts, warningsOut);
-      clonedOut.push(name);
-    } catch (eCl) {
-      warningsOut.push('Failed to clone referenced layer "' + name + '": ' + (eCl.message || eCl));
-    }
-  }
-}
-
-function _resolveParentChain(snapshot, targetLayer, targetComp, opts, warningsOut, clonedOut) {
-  if (!snapshot.parentChain || !snapshot.parentChain.length) return;
-  // Walk from immediate parent up
-  var prevChild = targetLayer;
-  for (var i = 0; i < snapshot.parentChain.length; i++) {
-    var pInfo = snapshot.parentChain[i];
-    var existing = _findLayerByName(targetComp, pInfo.name);
-    if (!existing) {
-      try {
-        existing = targetComp.layers.addNull(targetComp.duration);
-        existing.name = pInfo.name;
-        clonedOut.push(pInfo.name);
-      } catch (eMk) {
-        warningsOut.push('Failed to create parent "' + pInfo.name + '": ' + (eMk.message || eMk));
-        return;
-      }
-    }
-    try { prevChild.parent = existing; } catch (ePar) {
-      warningsOut.push('Failed to link parent "' + pInfo.name + '": ' + (ePar.message || ePar));
-    }
-    prevChild = existing;
-  }
-}
-
-function _applyToLayer(targetLayer, snapshot, targetComp, opts, warningsOut) {
-  // 1. layerAttrs
-  if (snapshot.layerAttrs) {
-    for (var k in snapshot.layerAttrs) {
-      if (!snapshot.layerAttrs.hasOwnProperty(k)) continue;
-      if (!_DIRECT_LAYER_ATTRS.hasOwnProperty(k)) continue;
-      try { targetLayer[k] = snapshot.layerAttrs[k]; } catch (e) {}
-    }
-  }
-  // 2. wipe (transform keys + effects + markers + masks)
-  if (opts.wipeExisting !== false) {
-    try { _wipeGroupKeys(targetLayer.property('ADBE Transform Group')); } catch (e) {}
-    _wipeEffectsOnLayer(targetLayer);
-    _wipeMarkersOnLayer(targetLayer);
-  }
-  // 3. transform
-  if (snapshot.transform) {
-    try {
-      var tg = targetLayer.property('ADBE Transform Group');
-      _applyGroupNode(tg, snapshot.transform, targetComp, opts, warningsOut);
-    } catch (eT) { warningsOut.push('Transform apply: ' + (eT.message || eT)); }
-  }
-  // 4. effects
-  if (snapshot.effects && opts.applyEffects !== false && snapshot.effects.children) {
-    for (var ei = 0; ei < snapshot.effects.children.length; ei++) {
-      _addEffectFromNode(targetLayer, snapshot.effects.children[ei], targetComp, opts, warningsOut);
-    }
-  }
-  // 5. markers
-  if (snapshot.markers && opts.applyMarkers !== false) {
-    try {
-      var mp = targetLayer.property('ADBE Marker');
-      for (var mi = 0; mi < snapshot.markers.length; mi++) {
-        var spec = snapshot.markers[mi];
-        var mv = new MarkerValue(spec.comment || '');
-        if (typeof spec.duration === 'number') mv.duration = spec.duration;
-        if (spec.chapter) mv.chapter = spec.chapter;
-        if (spec.url)     mv.url = spec.url;
-        if (typeof spec.label === 'number') mv.label = spec.label;
-        try { mp.setValueAtTime(spec.time, mv); } catch (eMv) {}
-      }
-    } catch (eMk) {}
-  }
-  // 6. timeRemap
-  if (snapshot.timeRemap && snapshot.timeRemap.keyframes) {
-    try {
-      targetLayer.timeRemapEnabled = true;
-      var trp = targetLayer.property('ADBE Time Remapping');
-      _wipeKeyframes(trp);
-      _applyAnimNode(trp, snapshot.timeRemap, targetComp, opts, warningsOut);
-    } catch (eTR) {}
-  }
-  // 7. audio (Audio Levels keyframes / mute / etc).
-  if (snapshot.audio) {
-    try {
-      var ap = targetLayer.property('ADBE Audio Group');
-      if (ap) {
-        _wipeGroupKeys(ap);
-        _applyGroupNode(ap, snapshot.audio, targetComp, opts, warningsOut);
-      }
-    } catch (eAu) { warningsOut.push('Audio apply: ' + (eAu.message || eAu)); }
-  }
-}
-
-// One-call transfer: source → target inside a single bridge invocation.
-// Critical advantage over get+apply: native AE objects (MarkerValue with
-// hidden plugin payload like AC's TR In/TR Out parameters, Shape objects
-// in mask paths, TextDocument internals) are copied BY REFERENCE without
-// JSON round-trip, preserving data scripting can't read explicitly.
-function _transferLayerAnimationOne(op) {
-  op = op || {};
-  // Resolve source
-  var src = _resolveCompAndLayer({
-    compIndex: op.sourceCompIndex,
-    compName:  op.sourceCompName,
-    layerIndex: op.sourceLayerIndex,
-    layerName:  op.sourceLayerName
-  });
-  if (!src.layer) throw new Error('transferLayerAnimation: source layer required');
-
-  // Resolve target
-  var tgt = _resolveCompAndLayer({
-    compIndex: op.targetCompIndex,
-    compName:  op.targetCompName,
-    layerIndex: op.targetLayerIndex,
-    layerName:  op.targetLayerName
-  });
-  if (!tgt.layer) throw new Error('transferLayerAnimation: target layer required');
-
-  var opts = op.options || {};
-  var warnings = [];
-  var cloned = [];
-
-  // ADBE Layer Styles always exposes 10 placeholder slots on every layer —
-  // check enabled per child instead of numProperties to avoid false warnings.
-  try {
-    var ls = src.layer.property('ADBE Layer Styles');
-    if (ls) {
-      var hasActiveStyle = false;
-      for (var lsi = 1; lsi <= ls.numProperties; lsi++) {
-        var styleProp = null;
-        try { styleProp = ls.property(lsi); } catch (eLsi) { continue; }
-        if (!styleProp) continue;
-        var mn = '';
-        try { mn = String(styleProp.matchName || ''); } catch (eMn) { mn = ''; }
-        if (mn.indexOf('Blending Options') !== -1) continue;
-        try {
-          if (styleProp.enabled === true) { hasActiveStyle = true; break; }
-        } catch (eEn) {}
-      }
-      if (hasActiveStyle) {
-        warnings.push('Source has Layer Styles — they may not transfer fully (AE scripting limitation). ' +
-                      'If target also comes from the same PSD, its own styles remain intact.');
-      }
-    }
-  } catch (eLs) {}
-
-  // Build snapshot for non-marker data + apply
-  var snap = _buildAnimationSnapshot(src.layer, src.comp, { include: {} });
-  // Strip markers from snapshot — we'll copy by reference below
-  delete snap.markers;
-
-  _resolveReferencedLayers(snap, tgt.comp, opts, warnings, cloned);
-  if (opts.applyParents !== false) {
-    _resolveParentChain(snap, tgt.layer, tgt.comp, opts, warnings, cloned);
-  }
-  _applyToLayer(tgt.layer, snap, tgt.comp, opts, warnings);
-
-  // Copy markers BY REFERENCE — preserves AC's hidden parameters
-  if (opts.applyMarkers !== false) {
-    try {
-      var srcMP = src.layer.property('ADBE Marker');
-      var tgtMP = tgt.layer.property('ADBE Marker');
-      if (srcMP && tgtMP) {
-        // wipe target markers first
-        try { while (tgtMP.numKeys > 0) tgtMP.removeKey(1); } catch (eW) {}
-        for (var mi = 1; mi <= srcMP.numKeys; mi++) {
-          try {
-            var mt = srcMP.keyTime(mi);
-            var mv = srcMP.keyValue(mi);  // native MarkerValue, hidden data intact
-            tgtMP.setValueAtTime(mt, mv);
-          } catch (eM) { warnings.push('Marker ' + mi + ' transfer failed: ' + (eM.message || eM)); }
-        }
-      }
-    } catch (eMP) {}
-  }
-
-  // Track matte — auto-clone source matte layer if missing in target.
-  if (opts.applyTrackMatte !== false && snap.trackMatte && snap.trackMatte.sourceLayerName) {
-    try {
-      var matteName = snap.trackMatte.sourceLayerName;
-      var matteSrc = _findLayerByName(tgt.comp, matteName);
-
-      // If missing in target, clone from source comp (same logic as
-      // _resolveReferencedLayers for expression-refs).
-      if (!matteSrc) {
-        var sourceComp = _findCompById(snap.source.compId) || _findCompByName(snap.source.compName);
-        if (sourceComp) {
-          var srcMatte = _findLayerByName(sourceComp, matteName);
-          if (srcMatte) {
-            try {
-              var matteSnap = _buildAnimationSnapshot(srcMatte, sourceComp, { include: {} });
-              matteSrc = tgt.comp.layers.addNull(tgt.comp.duration);
-              matteSrc.name = matteName;
-              _applyToLayer(matteSrc, matteSnap, tgt.comp, opts, warnings);
-              cloned.push(matteName);
-              if (!(srcMatte instanceof AVLayer && srcMatte.nullLayer)) {
-                warnings.push('Track matte source "' + matteName +
-                  '" was a visual layer; cloned as null with animation only. ' +
-                  'Re-link the original footage/precomp manually if visual is needed.');
-              }
-            } catch (eClone) {
-              warnings.push('Failed to clone track matte source "' + matteName + '": ' + (eClone.message || eClone));
-            }
-          } else {
-            warnings.push('Track matte source "' + matteName + '" not found in source comp; skipped.');
-          }
-        }
-      }
-
-      // Position above target + activate trackMatteType.
-      if (matteSrc) {
-        try { matteSrc.moveBefore(tgt.layer); } catch (eMb) {}
-        try {
-          var modeMap = {
-            'alpha':         TrackMatteType.ALPHA,
-            'alphaInverted': TrackMatteType.ALPHA_INVERTED,
-            'luma':          TrackMatteType.LUMA,
-            'lumaInverted':  TrackMatteType.LUMA_INVERTED
-          };
-          var resolvedMode = modeMap[snap.trackMatte.mode];
-          if (resolvedMode) tgt.layer.trackMatteType = resolvedMode;
-        } catch (eMode) { warnings.push('Track matte mode apply: ' + (eMode.message || eMode)); }
-      }
-    } catch (eTM) { warnings.push('Track matte: ' + (eTM.message || eTM)); }
-  }
-
-  // Zero-noise: omit warnings field entirely when empty so the model has no
-  // hook to comment on a non-issue.
-  var _result = {
-    source: { compName: src.comp.name, layerIndex: src.layer.index, layerName: src.layer.name },
-    target: { compName: tgt.comp.name, layerIndex: tgt.layer.index, layerName: tgt.layer.name },
-    clonedLayers: cloned
-  };
-  if (warnings.length) _result.warnings = warnings;
-  return _result;
-}
-
-AEAgent.transferLayerAnimation = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_transferLayerAnimationOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
 // Remove markers from a layer.
 // op: { layerIndex|layerName, compIndex?|compName?, mode: 'all'|'byTime'|'byIndex',
 //       time?, keyIndex?, tolerance? }
@@ -3785,4 +3143,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v33'; }
+function aeagent_loaded() { return 'aeagent_bridge_v34'; }

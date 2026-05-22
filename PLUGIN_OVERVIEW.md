@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.0.8)
+# AE-AI-Agent — техническое описание плагина (v1.0.9)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -26,7 +26,6 @@
 - Создавать и анимировать маски (vertices/tangents/path keyframes).
 - Создавать text animators с keyframes на selector offset (letter-by-letter reveals).
 - Управлять Time Remap, time stretch, маркерами.
-- **Animation Transfer** (флагман-фича): копировать анимацию между слоями в одном вызове — Transform / Effects / Markers (с hidden plugin-payload Animation Composer) / Time Remap / Parent chain / Layer attrs. Auto-clone track matte source-слоя в v30. JSON-snapshot путь удалён в v28 (см. §13). **Известные пропуски в apply** (snapshot собирает, но не применяет): masks / text / audio / blendingMode.
 - Read-only исследование проекта: список комп, дамп property tree, детальный snapshot слоя с opt-in флагами (`transform`, `effects`, `masks`, `text`, `timeRemap`, `audio`, `keyframes`, `expressions`).
 - Escape hatch — `ae_eval_jsx` для произвольного ExtendScript когда нет подходящего bounded-tool.
 
@@ -210,7 +209,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── .topbar
 │   ├── ☰ menu
 │   ├── .logo-lock        логотип + название «AE-AI-Agent»
-│   ├── .ver              бейдж версии «v1.0.8»
+│   ├── .ver              бейдж версии «v1.0.9»
 │   └── newChatBtn        + (правый край)
 ├── .body
 │   ├── #state-probing       boot: probe Claude binary
@@ -698,7 +697,7 @@ function aeagent_call(method, argsJson, isMutation) {
 **Property walker:**
 - `_findChild(parent, name, maxDepth)` — резолвер property: native lookup → итерация children с матчем по name/matchName → 1-level dive в sub-groups (для путей которые **пропускают** intermediate-группу, например `Animator 1.Range Selector 1.Offset` — walker сам нырнёт в `Selectors`-группу за `Range Selector 1`).
 - `_walkPropertyPath(layer, pathStr)` — главный walker. Знает hardcoded shortcuts (Transform/Effects/Text/Masks/Time Remap/Audio), numeric-сегменты как 1-based индексы, полный fallback на `_findChild`.
-- `_DIRECT_LAYER_ATTRS` — whitelist layer-direct attributes (`inPoint`, `outPoint`, `startTime`, `stretch`, `name`, `label`, `enabled`, `solo`, `shy`, `locked`, `motionBlur`, `threeDLayer`, `adjustmentLayer`, `timeRemapEnabled`, `audioEnabled`, `environmentLayer`, `guideLayer`, `collapseTransformation`, `blendingMode` — 19 штук). НЕ являются частью property tree, доступ через `layer[name]`. `setProperty` route'ит на эту ветку если path — single segment из whitelist. То же значение whitelist используется в `_applyToLayer` для копирования layerAttrs из snapshot на target.
+- `_DIRECT_LAYER_ATTRS` — whitelist layer-direct attributes (`inPoint`, `outPoint`, `startTime`, `stretch`, `name`, `label`, `enabled`, `solo`, `shy`, `locked`, `motionBlur`, `threeDLayer`, `adjustmentLayer`, `timeRemapEnabled`, `audioEnabled`, `environmentLayer`, `guideLayer`, `collapseTransformation`, `blendingMode` — 19 штук). НЕ являются частью property tree, доступ через `layer[name]`. `setProperty` route'ит на эту ветку если path — single segment из whitelist.
 - `_capabilityCheck(prop, cap)` — проверка `canSetValue` / `canSetExpression` / `canSetTime`.
 - `_setPropertyValue(prop, value, comp, mode)` — модовая установка: `auto` / `replace` / `atTime`.
 
@@ -709,15 +708,9 @@ function aeagent_call(method, argsJson, isMutation) {
 - `_applyEaseToKey(prop, keyIndex, type, customIn, customOut)` — применяет easyEase / easyEaseIn/Out / linear / hold + опциональные overrides.
 - `_collectKeyframes(prop)` — сериализует все keyframes (time/value/easeIn/easeOut/interpIn/interpOut).
 
-**Snapshot/serialize:**
-- `_serializeNode(prop, opts, depth, maxDepth)` — рекурсивный сериализатор групп/leaf-properties. Для leaf с expression использует `valueAtTime(0, true)` (pre-expression value) — критично для AC и других expression-based анимаций.
+**Serialize (для read-only tools типа `ae_get_layer_info`):**
+- `_serializeNode(prop, opts, depth, maxDepth)` — рекурсивный сериализатор групп/leaf-properties. Для leaf с expression использует `valueAtTime(0, true)` (pre-expression value).
 - `_layerKindStr(L)` — нормализует тип слоя в строку.
-- `_buildAnimationSnapshot(layer, comp, args)` — главный сборщик slepok'а для Animation Transfer. **Zero-noise**: секции без контента отсутствуют в выдаче, не «hasParent: false».
-
-**Animation Transfer specific:**
-- `_collectMarkersFromLayer`, `_collectParentChain`, `_layerNameMap`, `_scanRefsFromExpression`, `_harvestRefs` (из expression text + LAYER_INDEX-properties эффектов типа Set Matte).
-- `_findLayerByName`, `_findCompById`, `_findCompByName` — навигация по проекту (используется в `_resolveReferencedLayers` и track-matte auto-clone).
-- Apply-engine: `_applyAnimNode`, `_applyGroupNode`, `_addEffectFromNode`, `_wipeKeyframes`, `_wipeGroupKeys`, `_wipeEffectsOnLayer`, `_wipeMarkersOnLayer`, `_resolveReferencedLayers` (auto-clone упомянутых слоёв в target comp — клон = null + animation, не visual copy), `_resolveParentChain`, `_applyToLayer`.
 
 **Прочие helpers:**
 - `_serializeEffectProperty` — отдельный сериализатор для effects properties с собственной логикой (помимо `_serializeNode`).
@@ -758,7 +751,7 @@ Single source of truth. Каждая запись имеет shape:
 {
   name: 'ae_create_solid',                           // имя для Claude
   mutation: true,                                    // REQUIRED — bool. Без него mcp_server упадёт при регистрации с явной ошибкой.
-  category: 'Create',                                // OPTIONAL — string. Для будущего tool-grouping'а (этап 12b). Tools без category — «всегда видимы», лежат вне групп. Сейчас в каталоге без категории: ae_eval_jsx, ae_transfer_layer_animation.
+  category: 'Create',                                // OPTIONAL — string. Для будущего tool-grouping'а (этап 12b). Tools без category — «всегда видимы», лежат вне групп. Сейчас в каталоге без категории: ae_eval_jsx.
   jsxMethod: 'createSolid',                          // имя функции в AEAgent namespace
   title: 'AE: create solid',                         // EN title для MCP listings (видит Claude)
   description: 'Creates one or more solid layers. Batch via `operations`...',  // EN, для Claude
@@ -795,7 +788,7 @@ Read-only tools оставлены single-call — они вызываются �
 **Правила добавления нового tool'а:**
 1. Один метод в `bridge.jsx` (с правильным именем в AEAgent namespace).
 2. Одна запись в `tools_catalog.js` с **обязательным** полем `mutation: true|false` + **опциональным** `category` (для будущей tool-grouping'и; пропустить = «всегда видим») + схемой + labels.
-3. Бамп `aeagent_loaded()` версии (см. recipe в §19; pre-commit hook автоматически делает это при коммите).
+3. Бамп `aeagent_loaded()` версии (см. recipe в §18; pre-commit hook автоматически делает это при коммите).
 4. Никаких изменений в `mcp_server.js` или `tool_labels.js` не требуется.
 
 ---
@@ -839,7 +832,7 @@ Read-only tools оставлены single-call — они вызываются �
 
 ### Keyframes
 - `ae_set_keyframe` — на конкретное время.
-- `ae_set_keyframe_easing` — на один key (по time или keyIndex). Типы: easyEase / easyEaseIn / easyEaseOut / linear / hold. Custom `easeIn` / `easeOut` с speed+influence.
+- `ae_set_keyframe_interpolation` — устанавливает тип интерполяции на один key (по time или keyIndex). Типы: easyEase / easyEaseIn / easyEaseOut / linear / hold. Опционально — custom `easeIn` / `easeOut` со speed+influence для тонкой настройки bezier-кривой.
 - `ae_apply_easy_ease` — на ВСЕ keyframes property (F9-эквивалент по всему таймлайну). Параметр `type` (easyEase/easyEaseIn/easyEaseOut) + опциональные override-параметры `easeIn` / `easeOut` с `{speed, influence}` для кастомизации поверх F9-дефолтов.
 
 ### Expressions
@@ -864,15 +857,15 @@ Read-only tools оставлены single-call — они вызываются �
 - `ae_modify_mask_path` — изменить path (с опциональным keyframe at time).
 - `ae_set_mask_properties` — mode/inverted/feather/opacity/expansion.
 
+### Shape Layer internals
+- `ae_set_shape_path` — задать vector path (vertices/tangents/closed) на Path-leaf внутри Contents shape-слоя. С опциональным `time` ставит keyframe (path morphing). Для параметрических примитивов (rectangle/ellipse/star/polygon) используется `ae_set_property` на Size/Position/etc.
+
 ### Текст-аниматоры
 - `ae_add_text_animator` — добавляет animator + property + дефолтный Range Selector. Поддерживает `offsetKeyframes` для letter-by-letter reveals.
 
 ### Time Remap
 - `ae_set_time_remapping` — toggle.
 - `ae_animate_time_remap` — keyframes (auto-enable'ит time remap если нужно).
-
-### Animation Transfer
-- `ae_transfer_layer_animation` — единственный путь. One-call source→target. Markers копируются по ссылке (preserves AC и любых других плагинов hidden payload). Опциональный блок `options{wipeExisting, applyParents, applyTrackMatte, applyMarkers, applyExpressions, applyEffects}` для toggle какие компоненты переносить. Bulk-сценарий — массивная форма (`operations`) с несколькими source→target парами за один вызов. Подробности — §13.
 
 ### Asking (диалог с юзером посреди задачи)
 - `ae_ask_user` — задаёт юзеру 1-3 уточняющих вопроса. Один tool с `z.discriminatedUnion('type', […])` принимает массив; каждый вопрос — `single` (выбор 1 из 2-4), `multi` (выбор нескольких из 2-6, чекбоксы) или `rank` (drag-to-reorder 2-6, FLIP-анимация). Поле `recommended: true` подсвечивает звёздочку у опции (single/multi). Поле `description` — нейтральное описание варианта. UI и async-механика — см. §7.7.
@@ -882,87 +875,8 @@ Read-only tools оставлены single-call — они вызываются �
 
 ---
 
-## §13. Animation Transfer (Phase 7.13 — флагман v1.0.1)
 
-### Сценарий
-Юзер сделал клёвую анимацию на одном слое (например, AC IN/FX/OUT с маркерами). Хочет перенести её на другой слой — в той же или соседней композиции, в одиночку или на массив. Без ручного Ctrl+C через keyframes-выделение и отдельных копирований эффектов.
-
-### Один инструмент — `ae_transfer_layer_animation`
-Один вызов bridge'а, source→target. Markers копируются **по ссылке** (`tgtMP.setValueAtTime(t, srcMP.keyValue(i))`), что сохраняет hidden plugin-payload Animation Composer'а (TR In / TR Out — невидимые через scripting `marker.parameters`, но переживают direct-копию). То же касается любых других 3rd-party плагинов с custom-данными в маркерах.
-
-**Bulk-сценарий** (несколько пар по совпадающим именам слоёв) обрабатывается Claude'ом через цикл вызовов: `ae_get_comp_info` для двух comp'ов → matching по именам → N вызовов `ae_transfer_layer_animation`. Это даёт прозрачность в status-row (видно прогресс по парам) и не требует отдельного bulk-tool'а в каталоге.
-
-**Удалено в v28:** ранее существовали `ae_get_layer_animation` + `ae_apply_layer_animation` (через JSON-snapshot) и `ae_clone_animations_by_name` (обёртка над ними). JSON-формат принципиально не передаёт скрытые данные нативных AE-объектов (это ограничение Adobe-сайда), поэтому AC-маркеры через эту пару теряли payload и анимация ломалась. Был риск что Claude выберет JSON-путь по ошибке для in-session задачи. Чтобы исключить — оставлен только надёжный one-call путь.
-
-### Zero-noise snapshot
-Принцип: bridge на ExtendScript-уровне сам пробегает по слою и проверяет каждую возможную секцию. **В выдачу попадают только непустые секции**.
-
-- Нет родителя → ключа `parentChain` нет в snapshot.
-- Нет масок → нет ключа `masks`.
-- Нет track matte → нет ключа `trackMatte`.
-- И так далее.
-
-Не «hasParent: false» / «masks: []». Просто **отсутствие**. Claude получает компактный snapshot, не тратит токены на пустые отрицания.
-
-### Auto-resolve referencedLayerNames
-Bridge при сборке snapshot'а сканирует тексты выражений + LAYER_INDEX-параметры эффектов типа Set Matte. Собирает уникальные имена упомянутых слоёв в массив `referencedLayerNames`.
-
-При apply:
-- Для каждого имени из списка bridge проверяет существование в target comp.
-- Если нет — bridge сам клонирует слой из source comp (создаёт null с тем же именем + рекурсивно применяет его snapshot).
-- Если есть — ничего не делает, expression сам прицепится по имени.
-
-Claude об этом не думает. Указал «перенеси анимацию» — bridge молча подтянул что нужно. В результате `clonedLayers: [...]` сообщает что было создано.
-
-### Parent chain
-`_collectParentChain(layer, maxDepth=10)` собирает рекурсивно вверх. При apply итерация идёт **от ближайшего родителя вверх по цепочке** (`prevChild` стартует с `targetLayer`, в каждой итерации становится найденным/созданным родителем). Недостающие null'ы создаются по пути.
-
-### Track matte
-Snapshot хранит `{mode, sourceLayerName}`. При apply, если этот name есть в target comp, source matte перемещается над target слоем через `moveBefore`.
-
-**Auto-clone source-matte-layer (реализован в v30):** если в target comp слоя с этим именем нет — bridge клонирует matte-слой из source comp (создаётся null с тем же именем + рекурсивно применяется его snapshot через `_buildAnimationSnapshot` + `_applyToLayer`) и активирует `trackMatteType`. Warning остаётся когда исходный matte был visual-layer (footage/precomp), потому что клон становится null без видеоданных — silhouette-маска работает, но содержимое исходника не сохраняется.
-
-### Pre-expression value (фикс v22)
-Для leaf-property с expression `prop.value` возвращает evaluated current-time result, не базовое статичное значение. Для AC и подобных это ломалось — base position должна быть «истинной начальной», а не «где машина в данную секунду».
-
-Решение: `_serializeNode` для property с expression использует `prop.valueAtTime(0, true)` (последний параметр = preExpression, true = до выражения). Это базовое значение, которое выражения видят через `thisProperty.value`.
-
-### Что переносится
-
-**`_applyToLayer` реально применяет к target:**
-- ✅ **Transform** со всеми keyframes и expressions (pre-expression base value).
-- ✅ **Effects** с keyframes и expressions внутри. Layer-index params auto-resolve.
-- ✅ **Markers** — через `transferLayerAnimation` копируются по ссылке (`setValueAtTime(t, srcMP.keyValue(i))`), что сохраняет hidden plugin-payload (Animation Composer TR In/TR Out и любой 3rd-party). Перед `_applyToLayer` снапшот-маркеры удаляются (`delete snap.markers`), чтобы избежать `new MarkerValue`-пути который payload теряет.
-- ✅ **Time Remap** (с auto-enable target — `targetLayer.timeRemapEnabled = true` ДО доступа к property).
-- ✅ **Audio Group** (Audio Levels keyframes — fade in/out, динамическая громкость). Применяется через `_applyGroupNode`, существующие keyframes чистятся `_wipeGroupKeys` перед применением.
-- ✅ **Layer attrs** (in/out/stretch/3D/motionBlur/blendingMode/etc через `_DIRECT_LAYER_ATTRS`, 19 ключей).
-- ✅ **Parent chain** (recreate если отсутствует в target).
-
-**Snapshot собирается, но `_applyToLayer` НЕ применяет (тихий пропуск, известный баг):**
-- ❌ **Masks** — `snapshot.masks` собирается в `_buildAnimationSnapshot`, но в `_applyToLayer` ветки для применения нет. Данные тихо теряются.
-- ❌ **Text source + animators** — `snapshot.text` собирается, не применяется.
-
-**Best-effort с warning:**
-- ⚠️ **Layer styles** — AE scripting не даёт надёжно переносить layer styles (Drop Shadow / Outer Glow и т.д. как стили из PSD). Warning срабатывает только если хотя бы один из 10 style-слотов реально `enabled === true` (без этой проверки группа `ADBE Layer Styles` всегда содержит 10 placeholder'ов даже на пустом слое — был бы false-positive). Blending Options skip'ается по matchName.
-- Поле `warnings` отсутствует в результате когда массив пустой (zero-noise — модель не должна комментировать «непроблему»).
-
-**Не покрывается:**
-- ❌ Shape Layer внутренние Contents (Path, Repeater со своими keyframes) — в backlog.
-- ❌ Coord-remap для разных размеров comp/source.
-
-### Опции apply
-- `wipeExisting` (default true) — очистить **только** целевые Transform-keyframes / effects / markers перед применением. Маски не затираются (см. «не применяются» выше).
-- `applyParents` (default true).
-- `applyTrackMatte` (default true).
-- `applyMarkers` (default true).
-- `applyExpressions` (default true).
-- `applyEffects` (default true).
-
-**Сигнатура tool'а:** `ae_transfer_layer_animation({sourceCompIndex|sourceCompName, sourceLayerIndex|sourceLayerName, targetCompIndex|targetCompName, targetLayerIndex|targetLayerName, options})`. В snapshot также сохраняются `schemaVersion: 1`, `source.sourceWidth/Height/CompId/CompName/FootageName`, `anchorRelative` (заготовка под будущий coord-remap, в apply пока не используется).
-
----
-
-## §14. Permission и undo
+## §13. Permission и undo
 
 - `--permission-mode bypassPermissions` для Claude CLI: Claude действует немедленно, не запрашивает у юзера каждый tool-вызов.
 - Все mutation-tools обёрнуты в `app.beginUndoGroup('AE-AI-Agent: <method>')` / `app.endUndoGroup()` через диспатчер `aeagent_call`. **Один Ctrl+Z откатывает всю tool-операцию** (включая внутренние много-шаговые действия).
@@ -970,7 +884,7 @@ Snapshot хранит `{mode, sourceLayerName}`. При apply, если этот
 
 ---
 
-## §15. Error handling
+## §14. Error handling
 
 ### Bridge-side
 Любой error внутри tool'а:
@@ -999,7 +913,7 @@ Snapshot хранит `{mode, sourceLayerName}`. При apply, если этот
 
 ---
 
-## §16. AE 2026 quirks (эмпирически проверено)
+## §15. AE 2026 quirks (эмпирически проверено)
 
 Эти факты противоречат части документации Adobe и/или другим AE-MCP проектам. Использовать как ground truth для AE 2026 на Windows.
 
@@ -1058,17 +972,7 @@ Non-spatial 2D/3D (Scale) — ease матчит размерность value.
 
 Side-effect шага 2: `setActive()` переключает фокус Adobe-приложения на Composition panel. Acceptable trade-off — юзер уже отправил промпт и ждёт ответа, фокус в чате не критичен.
 
-### 10. AC marker hidden parameters
-Animation Composer хранит TR In / TR Out / тип события **внутри `MarkerValue` объекта в недокументированной структуре**. `marker.parameters` через scripting возвращает null, но при прямом копировании объекта (`tgtMP.setValueAtTime(t, srcMP.keyValue(i))`) данные сохраняются. Распаковка-через-примитивы и пересборка через `new MarkerValue()` ТЕРЯЕТ payload.
-
-В `transferLayerAnimation` маркеры копируются по ссылке внутри одного JSX-вызова. JSON-snapshot путь удалён (см. §13), потому что через JSON эти скрытые данные передать нельзя — это принципиальное ограничение JSON-формата.
-
-### 11. Layer styles — частично read-only через scripting
-`layer.property("ADBE Layer Styles")` существует, но многие sub-properties не дают надёжно записываться. Если у source есть Layer Styles, в snapshot добавляется warning. При apply Claude'у говорится что они могут не приехать.
-
-В типичном кейсе («оба слоя из одного PSD с одинаковыми layer styles») это не проблема — target и так имеет свои стили из импорта PSD, мы их не трогаем (`wipeExisting` чистит keyframes/effects/markers, но не layer styles).
-
-### 12. `prop.value` для leaf-property с expression возвращает evaluated current-time, не базовое значение
+### 10. `prop.value` для leaf-property с expression возвращает evaluated current-time, не базовое значение
 Если на свойство навешан expression, обращение к `prop.value` возвращает **результат вычисления выражения для текущего времени**, не статичное «базовое» значение. Для AC и подобных систем это ломается — нужно базовое (то, что выражения видят через `thisProperty.value`).
 
 Решение: `prop.valueAtTime(0, true)` где **последний аргумент `preExpression: true`** — возвращает значение **до** применения expression. Это и есть «базовое». Используется в `_serializeNode` для всех leaf-properties с expression при сборке snapshot'а.
@@ -1089,7 +993,7 @@ ADBE Text Animator
 
 ---
 
-## §17. Логика выбора tool'а Claude'ом
+## §16. Логика выбора tool'а Claude'ом
 
 Управляется через:
 
@@ -1117,18 +1021,11 @@ Description — основной канал коммуникации. Если C
 
 ---
 
-## §18. Известные ограничения и обходы
+## §17. Известные ограничения и обходы
 
 ### Архитектурные ограничения
 - **Один JSX-вызов = одна status-row активная фраза.** ExtendScript однопоточный, JS-сторона не получает callback'и пока bridge выполняется. Real progress-bar для долгих операций решено не делать (4 канала визуального фидбэка уже покрывают потребность — status label, Lottie, glow, expanded history).
-- **Markers AC payload не переживает JSON roundtrip.** JSON-snapshot путь полностью удалён в v28, остался только in-session `transferLayerAnimation`.
-- **`activeItem` нестабилен при первом обращении после старта AE / re-open плагина** (Vulcan-мост async race). Многоступенчатая цепочка фолбэков в `_resolveCompAndLayer` (см. §16 quirk #9) закрывает основные сценарии — `Viewer.setActive()` → selected в Project panel → единственная main comp → ошибка.
-
-### Не применяется при Animation Transfer (snapshot собирает, apply — нет)
-- Masks (paths/vertices/tangents/properties).
-- Text source + animators.
-
-Закладывается в этап 5 (см. план).
+- **`activeItem` нестабилен при первом обращении после старта AE / re-open плагина** (Vulcan-мост async race). Многоступенчатая цепочка фолбэков в `_resolveCompAndLayer` (см. §15 quirk #9) закрывает основные сценарии — `Viewer.setActive()` → selected в Project panel → единственная main comp → ошибка.
 
 ### Продуктовый backlog
 Список будущих задач (Hotkeys, авто-suggestions, локализация UI, Multi-provider, Mac-версия, ZXP-релиз, GitHub-репо для бэкапа) — в отдельном файле **`BACKLOG.md`** в корне проекта.
@@ -1138,11 +1035,11 @@ Description — основной канал коммуникации. Если C
 
 ---
 
-## §19. Recipes
+## §18. Recipes
 
-### Bump product version (1.0.8 → 1.0.9 и т.д.)
+### Bump product version (1.0.9 → 1.0.10 и т.д.)
 
-**Текущая версия:** `v1.0.8`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.0.9`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:
@@ -1172,11 +1069,11 @@ Description — основной канал коммуникации. Если C
 `chat_store.js` — все CRUD-функции экспонируются через `AEAgentChatStore`. **Внимание к `lastTurn(c)`** — это hot-path, любое изменение влияет на персистенс всех событий.
 
 ### Развернуть pre-expression снова в `prop.value` (если нужно)
-В `_serializeNode` (около `if (hasExpr)` внутри isLeaf-ветки) — заменить `valueAtTime(0, true)` обратно на `prop.value`. Но это сломает Animation Transfer для AC и любых expression-driven анимаций — НЕ делать.
+В `_serializeNode` (около `if (hasExpr)` внутри isLeaf-ветки) — заменить `valueAtTime(0, true)` обратно на `prop.value`. Сломает чтение expression-driven свойств в `ae_get_layer_info` — НЕ делать без надобности.
 
 ---
 
-## §20. Контакты по багам / ошибкам
+## §19. Контакты по багам / ошибкам
 
 При нестандартном поведении:
 1. Открой Диагностику (через `+` в `.composer-bar`) — покажет host info, путь к Claude binary, версию, mcp port, bootstrap-лог.
