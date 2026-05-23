@@ -77,7 +77,11 @@
       dot:         els.dot,
       right:       els.right,
       left:        els.left,
-      plusBtn:     els.plusBtn,
+      attachBtn:   els.attachBtn,
+      slashBtn:    els.slashBtn,
+      fileInput:   els.fileInput,
+      attachments: els.attachments,
+      dropOverlay: els.dropOverlay,
       onClearChat: clearCurrentChat
     });
 
@@ -327,7 +331,10 @@
 
   function send() {
     var text = (els.input.innerText || '').trim();
-    if (!text) return;
+    var pendingAttachments = (typeof Composer.getAttachments === 'function')
+      ? Composer.getAttachments() : [];
+    // Empty send (no text AND no attachments) is a no-op.
+    if (!text && pendingAttachments.length === 0) return;
 
     var chat = Store.getActive();
     if (!chat) {
@@ -335,9 +342,37 @@
     }
 
     clearEmptyState();
-    Store.addMessage(chat.id, { role: 'user', text: text });
-    addUserBubble(text);
-    Composer.clearText();
+    // Per-message id, also used as the folder name on disk:
+    //   <PLUGIN_DATA_DIR>/attachments/<chatId>/<msgId>/<filename>
+    var msgId = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+    // Async dance: copy attachments to disk first, THEN store the message
+    // with their disk paths, THEN spawn the CLI. Keeps a single render path
+    // (always reads from disk) — no transient/persisted swap needed.
+    var persistPromise = pendingAttachments.length > 0 && global.AEAgentAttachments
+      ? global.AEAgentAttachments.persist(chat.id, msgId, pendingAttachments)
+      : Promise.resolve([]);
+
+    persistPromise.then(function (metaArr) {
+      var userMsg = { id: msgId, role: 'user', text: text };
+      if (metaArr && metaArr.length) userMsg.attachments = metaArr;
+      Store.addMessage(chat.id, userMsg);
+      addUserBubble(text, metaArr);
+      Composer.clearText();
+      if (typeof Composer.clearAttachments === 'function') Composer.clearAttachments();
+      _continueSend(chat, text, pendingAttachments);
+    }).catch(function (e) {
+      console.warn('[chat] attachments persist failed:', e && e.message);
+      // Continue anyway — message goes through without persisted thumbnails.
+      Store.addMessage(chat.id, { id: msgId, role: 'user', text: text });
+      addUserBubble(text, []);
+      Composer.clearText();
+      if (typeof Composer.clearAttachments === 'function') Composer.clearAttachments();
+      _continueSend(chat, text, pendingAttachments);
+    });
+  }
+
+  function _continueSend(chat, text, pendingAttachments) {
     processingChatId = chat.id;
     setSending(true);
 
@@ -356,6 +391,7 @@
 
     var opts = {
       userText:      text,
+      attachments:   pendingAttachments,
       mcpConfigPath: mcpConfigPath,
       model:         Composer.getModelId(),
       effort:        Composer.getEffort(),
@@ -577,16 +613,103 @@
   }
 
   // ── Bubbles ────────────────────────────────────────────
-  function addUserBubble(text) {
+  function addUserBubble(text, attachments) {
     var row = document.createElement('div');
     row.className = 'msg-row user';
     var b = document.createElement('div');
     b.className = 'bubble user';
-    b.textContent = text;
+    // Attachments first (top of bubble), then text below.
+    if (attachments && attachments.length) {
+      b.appendChild(renderAttachments(attachments));
+    }
+    if (text) {
+      // Text lives in its own div so we can clamp it to 6 lines + add
+      // a "show more" button without affecting the attachments above.
+      var txt = document.createElement('div');
+      txt.className = 'bubble__text';
+      txt.textContent = text;
+      b.appendChild(txt);
+    }
     row.appendChild(b);
     els.messages.appendChild(row);
+    // Defer height-check to next frame — DOM needs to flush before scrollHeight
+    // is correct.
+    requestAnimationFrame(function () { maybeCollapseBubble(b); });
     scrollToBottom();
     return row;
+  }
+
+  // If the text inside a user bubble exceeds 6 lines, clamp it and append a
+  // hover-visible button. Click toggles between collapsed/expanded state:
+  //   collapsed → "Показать все", positioned over the gradient at bottom-right
+  //   expanded  → "Скрыть все",  positioned below the full text (no overlap)
+  function maybeCollapseBubble(bubble) {
+    var txt = bubble.querySelector('.bubble__text');
+    if (!txt) return;
+    var cs = window.getComputedStyle(txt);
+    var lh = parseFloat(cs.lineHeight);
+    if (!lh || isNaN(lh)) return;
+    var limit = Math.ceil(lh * 6);
+    if (txt.scrollHeight <= limit + 2) return; // fits — no clamp needed
+    bubble.classList.add('collapsed');
+    txt.style.maxHeight = limit + 'px';
+    var more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'bubble__more';
+    more.textContent = 'Показать все';
+    more.addEventListener('click', function () {
+      if (bubble.classList.contains('collapsed')) {
+        bubble.classList.remove('collapsed');
+        bubble.classList.add('expanded');
+        txt.style.maxHeight = '';
+        more.textContent = 'Скрыть все';
+      } else {
+        bubble.classList.remove('expanded');
+        bubble.classList.add('collapsed');
+        txt.style.maxHeight = limit + 'px';
+        more.textContent = 'Показать все';
+      }
+    });
+    bubble.appendChild(more);
+  }
+
+  // Build a DOM node displaying the attachments under a user bubble.
+  // Same chip-style layout for all kinds (thumb / icon + name + meta). Single
+  // click opens the preview (image lightbox, text viewer, PDF in system).
+  function renderAttachments(attachments) {
+    var wrap = document.createElement('div');
+    wrap.className = 'bubble-attachments';
+    attachments.forEach(function (att) {
+      var tile = document.createElement('div');
+      tile.className = 'att-tile ' + att.kind;
+      tile.title = att.name;
+
+      var thumb = document.createElement('div');
+      thumb.className = 'att-tile__thumb';
+      if (att.kind === 'image' && (att.thumb || att.path)) {
+        thumb.style.backgroundImage = 'url(' +
+          (att.thumb || ('file:///' + String(att.path || '').replace(/\\/g, '/'))) +
+        ')';
+      } else {
+        thumb.textContent = att.kind === 'pdf' ? 'PDF' : 'TXT';
+      }
+      tile.appendChild(thumb);
+
+      var nm = document.createElement('span');
+      nm.className = 'att-tile__name';
+      nm.textContent = att.name;
+      tile.appendChild(nm);
+
+      // Just the filename — no meta (size/dimensions) by user request.
+
+      tile.addEventListener('click', function () { openAttachment(att); });
+      wrap.appendChild(tile);
+    });
+    return wrap;
+  }
+
+  function openAttachment(att) {
+    if (global.AEAgentAttachments) global.AEAgentAttachments.openPreview(att);
   }
 
   function addAssistantBubble(text) {
@@ -1146,7 +1269,7 @@
 
     chat.messages.forEach(function (m, idx) {
       if (m.role === 'user') {
-        addUserBubble(m.text || '');
+        addUserBubble(m.text || '', m.attachments || []);
       } else if (m.role === 'asst') {
         var row = addAssistantBubble(m.text || '');
         if (m.error) markBubbleError(row);
@@ -1349,6 +1472,8 @@
     if (sending && processingChatId === id) killCli();
     var wasActive = (Store.getActive() && Store.getActive().id === id);
     Store.deleteChat(id);
+    // Remove the chat's attachment folder on disk along with the store entry.
+    if (global.AEAgentAttachments) global.AEAgentAttachments.cleanupChat(id);
     if (wasActive) {
       Store.createChat();
       rerenderFromStore();
@@ -1364,7 +1489,9 @@
     if (!chat) return;
     if (!window.confirm('Очистить текущий чат? Все сообщения будут удалены.')) return;
     if (sending && processingChatId === chat.id) killCli();
-    Store.clearMessages(chat.id);
+    var clearedId = chat.id;
+    Store.clearMessages(clearedId);
+    if (global.AEAgentAttachments) global.AEAgentAttachments.cleanupChat(clearedId);
     rerenderFromStore();
   }
 

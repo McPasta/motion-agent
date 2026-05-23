@@ -78,8 +78,12 @@
 
   function isBusy() { return !!currentChild; }
 
-  // opts:      { userText, mcpConfigPath? }
+  // opts:      { userText, attachments?, mcpConfigPath?, model?, effort?, sessionId? }
   // callbacks: { onText, onToolUse, onToolResult, onAssistantDone, onResult, onError, onExit }
+  //
+  // attachments — array of {kind, name, type, file} from composer. When present,
+  // we switch from `-p text` mode to `--input-format stream-json` and pipe a
+  // multimodal user message via stdin (content blocks built from the files).
   function runTurn(opts, callbacks) {
     if (currentChild) {
       throw new Error('cli busy: previous turn not finished');
@@ -90,11 +94,12 @@
     var model         = (typeof opts === 'object' && opts) ? opts.model         : null;
     var effort        = (typeof opts === 'object' && opts) ? opts.effort        : null;
     var sessionId     = (typeof opts === 'object' && opts) ? opts.sessionId     : null;
+    var attachments   = (typeof opts === 'object' && opts && opts.attachments) ? opts.attachments : [];
 
     var claudePath = Bootstrap.getResolvedClaudePath();
+    var hasAttach = attachments.length > 0;
 
     var args = [
-      '-p', userText,
       '--output-format', 'stream-json',
       '--include-partial-messages',
       '--verbose',
@@ -102,6 +107,14 @@
       '--disallowed-tools', DISALLOWED_BUILTIN_TOOLS,
       '--permission-mode', 'bypassPermissions'
     ];
+    if (hasAttach) {
+      // Multimodal path — message is piped as a single JSON line via stdin.
+      args.unshift('-p', '');                    // -p with empty arg switches CLI to print mode
+      args.push('--input-format', 'stream-json');
+    } else {
+      // Text-only fast path — message is passed as -p argument.
+      args.unshift('-p', userText);
+    }
     if (model) args.push('--model', model);
     // null/undefined = thinking off OR model has no thinking; skip flag.
     if (effort) args.push('--effort', effort);
@@ -113,12 +126,34 @@
 
     log('spawn', claudePath, args.join(' '));
 
+    // stdin = 'pipe' when we need to feed a multimodal user message, else 'ignore'.
     var child = cp.spawn(claudePath, args, {
       shell: false,
       windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: [hasAttach ? 'pipe' : 'ignore', 'pipe', 'pipe']
     });
     currentChild = child;
+
+    // Build + write the user message (content blocks) when attachments exist.
+    if (hasAttach && global.AEAgentAttachments) {
+      global.AEAgentAttachments.buildContentBlocks(userText, attachments).then(function (content) {
+        var userMsg = {
+          type: 'user',
+          message: { role: 'user', content: content }
+        };
+        try {
+          child.stdin.write(JSON.stringify(userMsg) + '\n');
+          child.stdin.end();
+        } catch (e) {
+          log('stdin write failed:', e.message);
+          if (cb.onError) cb.onError(e);
+        }
+      }).catch(function (e) {
+        log('buildContentBlocks failed:', e && e.message);
+        if (cb.onError) cb.onError(e);
+        try { child.kill(); } catch (eK) {}
+      });
+    }
 
     var buf = '';
     var stderrBuf = '';

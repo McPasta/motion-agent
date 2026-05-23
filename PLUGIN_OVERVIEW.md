@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.0.10)
+# AE-AI-Agent — техническое описание плагина (v1.0.11)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -164,7 +164,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ```
 
 ### Типы сообщений (поле `role`)
-- `user` — текст юзера. `{role:'user', text}`.
+- `user` — текст юзера. `{role:'user', id, text, attachments?}`. `id` — уникальный per-message (используется как папка под `attachments/<chatId>/<msgId>/` на диске). `attachments?` — массив `{name, type, size, kind:'image'|'text'|'pdf', path, thumb?}` если юзер приложил файлы.
 - `asst` — ответ Claude (стримится по дельтам через `appendToLastAssistant`). `{role:'asst', text, error?: true}`. Поле `error: true` ставится когда CLI вернул ошибку (для красного оформления сообщения).
 - `turn` — multi-event tool-row (см. §7). `{role:'turn', events:[...]}`. Persist'ится сразу при старте turn-а (в `send()`), даже до первого `tool_use` — это позволяет восстанавливать live-состояние при переключении в processing-чат и обратно. Пустой turn (pure-text ответ без tool calls) удаляется в `onResult` через `Store.removeLastTurn`.
 - `ask` — pending-вопрос от Claude (`ae_ask_user`). `{role:'ask', askId, questions:[{type, question, options}], answer}`. `answer` остаётся `null` пока юзер не ответил/не закрыл. Сохраняется в чате, который реально обрабатывается CLI (см. §7.7). В history не реплеется — `rerenderFromStore` пропускает.
@@ -172,6 +172,28 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 - `status` — legacy single-event row из ранних версий, поддерживается на read-only в `rerenderFromStore`. Содержит поля `{label, state, errorDetails}`.
 
 **Подписка на изменения** — `chat_store.js` экспортирует `Store.subscribe(callback)` API. Sidebar использует это чтобы перерисовываться когда чаты создаются/удаляются/обновляются.
+
+### Multimodal attachments (картинки / текст / PDF в чате)
+
+Юзер кладёт файлы в композер (кнопка `+` либо drag-and-drop на область композера). Поддерживаемые форматы — `image/*`, `text/*`, `application/json`, `application/pdf`. Drag неподдерживаемых форматов показывает курсор «стоп» (`dropEffect=none`), file picker фильтрует через `accept`.
+
+**Поток данных при отправке:**
+1. `composer.js` собирает `state.attachments` (HTML5 `File` объекты + сгенерированные thumbnails для картинок).
+2. На send `chat.js` сначала вызывает `AEAgentAttachments.persist(chatId, msgId, attachments)` — копирует файлы на диск в `<PLUGIN_DATA_DIR>/attachments/<chatId>/<msgId>/<filename>`. Получает обратно метаданные `{name, type, size, kind, path, thumb}` и кладёт их в `userMsg.attachments` в `chat_store` (localStorage).
+3. Параллельно `cli.js` строит Anthropic content-блоки через `AEAgentAttachments.buildContentBlocks(text, attachments)`:
+   - `image/*` → `{type:'image', source:{type:'base64', media_type, data}}`
+   - `application/pdf` → `{type:'document', source:{type:'base64', media_type:'application/pdf', data}}`
+   - `text/*` + `application/json` → `{type:'text', text:'--- File: <name> ---\n<content>\n--- end of file ---'}`
+4. **Гибридный send-режим**: если есть attachments — CLI спавнится с `--input-format stream-json`, и user-сообщение пишется в stdin в виде одной строки NDJSON `{type:'user', message:{role:'user', content:[...blocks, {type:'text', text:<userText>}]}}`. Если attachments пустой — старый быстрый путь с `-p <text>` сохраняется.
+
+**Рендеринг в истории чата:**
+- Картинки → inline `<img>` тайл с превью.
+- Текст / PDF → chip с иконкой + именем файла.
+- Двойной клик: картинка → in-panel lightbox с full-resolution `file:///<path>`; текст → in-panel modal с моноширинным контентом из `readTextFile`; PDF → `start "" <path>` (открывается в дефолтном системном вьюере).
+
+**Cleanup:** удаление чата (`chat.deleteChat`) или очистка чата (`clearCurrentChat`) → `AEAgentAttachments.cleanupChat(chatId)` сносит соответствующую папку рекурсивно. Per-message cleanup доступен но пока не вызывается — индивидуальные user-сообщения через UI не удаляются.
+
+Модуль: [`attachments_store.js`](com.aeagent.panel/client/js/attachments_store.js).
 
 ### Multi-turn (память Claude между сообщениями в одном чате)
 Каждый чат хранит `sessionId`. Когда юзер пишет следующее сообщение в существующем чате, `cli.js` запускает `claude` с флагом `--resume <sessionId>`. Claude подгружает свой полный контекст разговора (буквально весь backlog turn'ов) и продолжает с того места.
@@ -209,7 +231,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── .topbar
 │   ├── ☰ menu
 │   ├── .logo-lock        логотип + название «AE-AI-Agent»
-│   ├── .ver              бейдж версии «v1.0.10»
+│   ├── .ver              бейдж версии «v1.0.11»
 │   └── newChatBtn        + (правый край)
 ├── .body
 │   ├── #state-probing       boot: probe Claude binary
@@ -1013,9 +1035,9 @@ Description — основной канал коммуникации. Если C
 
 ## §18. Recipes
 
-### Bump product version (1.0.10 → 1.0.11 и т.д.)
+### Bump product version (1.0.11 → 1.0.12 и т.д.)
 
-**Текущая версия:** `v1.0.10`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.0.11`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:

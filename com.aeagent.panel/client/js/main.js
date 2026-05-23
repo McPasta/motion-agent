@@ -39,7 +39,11 @@
     composerStatusDot: document.getElementById('composerStatusDot'),
     composerRight:  document.querySelector('#state-chat .composer-right'),
     composerLeft:   document.querySelector('#state-chat .composer-left'),
-    composerPlusBtn:document.getElementById('composerPlusBtn'),
+    composerAttachBtn:   document.getElementById('composerAttachBtn'),
+    composerSlashBtn:    document.getElementById('composerSlashBtn'),
+    composerFileInput:   document.getElementById('composerFileInput'),
+    composerAttachments: document.getElementById('composerAttachments'),
+    composerDropOverlay: document.getElementById('composerDropOverlay'),
     newChatBtn:     document.getElementById('newChatBtn'),
     newChatTip:     document.getElementById('newChatTip')
   };
@@ -95,7 +99,11 @@
       dot:         els.composerStatusDot,
       right:       els.composerRight,
       left:        els.composerLeft,
-      plusBtn:     els.composerPlusBtn,
+      attachBtn:   els.composerAttachBtn,
+      slashBtn:    els.composerSlashBtn,
+      fileInput:   els.composerFileInput,
+      attachments: els.composerAttachments,
+      dropOverlay: els.composerDropOverlay,
       mcpConfigPath: mcpConfigPath
     });
     chatInited = true;

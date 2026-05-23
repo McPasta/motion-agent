@@ -41,6 +41,10 @@ button { font-family: inherit; }
 .icon-btn:hover { background: var(--surface-3); color: var(--text-primary); }
 .icon-btn.sm   { padding: 4px; }
 
+/* Composer-bar buttons (+ and /) — icons stay white by default;
+   the regular hover (bg/outline) still applies via .icon-btn:hover. */
+.composer-left .icon-btn { color: var(--text-primary); }
+
 /* ───────── BODY ───────── */
 .body {
   display: grid;
@@ -232,11 +236,77 @@ button { font-family: inherit; }
 .msg-row.asst { gap: 10px; align-items: flex-start; }
 .bubble {
   font-size: var(--fs-13); line-height: 1.5;
-  padding: 8px 12px;
+  padding: 8px 10px;
   border-radius: var(--r-lg);
   word-wrap: break-word;
 }
-.bubble.user { background: var(--surface-2); color: var(--text-primary); max-width: 80%; white-space: pre-wrap; }
+.bubble.user {
+  background: transparent;             /* sits on chat bg, no fill */
+  color: var(--text-primary);
+  width: 80%;                          /* fixed — same width regardless of content */
+  white-space: pre-wrap;
+  border: 1px solid var(--border);
+  box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.25);   /* subtle bottom-right lift */
+  position: relative;                  /* anchors .bubble__more / fade overlay */
+}
+
+/* Text container inside bubble — separate so it can be clamped without
+   touching attachments above. */
+.bubble.user .bubble__text { position: relative; }
+
+/* Clamped state: max-height set inline by JS (line-height × 6). Fade-out
+   gradient at the bottom hints at hidden content. */
+.bubble.user.collapsed .bubble__text {
+  overflow: hidden;
+}
+.bubble.user.collapsed .bubble__text::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 32px;
+  background: linear-gradient(to bottom, transparent, var(--bg));
+  pointer-events: none;
+}
+
+/* Toggle button — appears bottom-right of bubble on hover.
+   Collapsed state: "Показать все", overlays the gradient over clipped text.
+   Expanded state:  "Скрыть все",  positioned BELOW the full text (padding-bottom
+                    reserves the space so text never overlaps the button).
+   Rounded rectangle, off-white fill, dark text. Hover: brighter + slight scale-up.
+   `will-change: transform` + `translateZ(0)` keep the text glyph rasterization
+   stable across the scale animation. */
+.bubble__more {
+  position: absolute;
+  right: 10px; bottom: 8px;
+  height: 26px; padding: 0 14px;
+  font-size: 11px; font-family: inherit; font-weight: 500;
+  background: rgba(230, 230, 230, 0.88);
+  color: #1a1a1a;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  line-height: 1;
+  transform: translateZ(0);
+  transform-origin: center;
+  will-change: transform;
+  -webkit-font-smoothing: antialiased;
+  backface-visibility: hidden;
+  transition: opacity var(--dur-base) var(--ease),
+              background var(--dur-base) var(--ease),
+              transform var(--dur-base) var(--ease);
+}
+/* Expanded bubbles get padding-bottom to leave a gap so the absolutely-
+   positioned button sits BELOW the text, not on top of it. */
+.bubble.user.expanded { padding-bottom: 40px; }
+
+.bubble.user.collapsed:hover .bubble__more { opacity: 1; }
+.bubble.user.expanded       .bubble__more { opacity: 1; }
+.bubble__more:hover {
+  background: rgba(255, 255, 255, 1);
+  transform: translateZ(0) scale(1.08);
+}
 .bubble.asst {
   background: transparent; color: var(--text-primary);
   padding-left: 0; padding-right: 0;
@@ -620,6 +690,179 @@ button { font-family: inherit; }
 }
 .composer-left  { display: flex; gap: 4px; align-items: center; flex-shrink: 0; position: relative; }
 .composer-right { display: flex; gap: 6px; align-items: center; margin-left: auto; min-width: 0; flex-shrink: 1; position: relative; }
+
+/* Slash-button glyph is already framed (rect+slash inside SVG), so no extra
+   chrome — matches sibling .icon-btn sizing exactly. */
+.icon-btn.slash-btn svg { stroke: currentColor; }
+
+/* ── Attachments chip-row (top of composer, above textarea) ─────────────── */
+.composer-attachments {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.composer-attachments[hidden] { display: none; }
+.attach-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: var(--surface-3); color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 6px 3px 3px;
+  font-size: var(--fs-11);
+  max-width: 200px;
+  cursor: pointer;
+  transition: border-color var(--dur-base) var(--ease), background var(--dur-base) var(--ease);
+}
+.attach-chip:hover {
+  border-color: var(--accent);
+  background: var(--surface-4);
+}
+.attach-chip__thumb {
+  width: 20px; height: 20px;
+  background: var(--surface-4) center / cover no-repeat;
+  border-radius: 3px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 8px; font-weight: 600; color: var(--text-muted);
+  flex-shrink: 0;
+}
+.attach-chip__name {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  min-width: 0;
+}
+.attach-chip__rm {
+  width: 16px; height: 16px; padding: 0;
+  background: transparent; border: 0; color: var(--text-muted);
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; border-radius: 4px; flex-shrink: 0;
+}
+.attach-chip__rm:hover { background: var(--surface-4); color: var(--text-primary); }
+
+/* ── Drop overlay (shown while dragging files over composer) ─────────────── */
+.composer-drop {
+  position: absolute; inset: 0;
+  background: rgba(var(--accent-rgb, 158, 130, 226), 0.12);
+  border: 2px dashed var(--accent);
+  border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  z-index: 10;
+  pointer-events: none;
+  font-size: var(--fs-12); color: var(--text-primary);
+}
+.composer-drop[hidden] { display: none; }
+.composer-drop.refused {
+  background: rgba(200, 60, 60, 0.10);
+  border-color: #C83C3C;
+  cursor: not-allowed;
+}
+.composer-drop__msg { padding: 6px 12px; background: var(--surface-2); border-radius: 4px; }
+
+/* ── Attachment preview (shared backdrop + variants for image/text) ───── */
+/* Backdrop matches drawer (rgba 0.5 + blur 2px), so feel is consistent. */
+.att-preview-backdrop {
+  position: fixed; inset: 0; z-index: 1000;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  animation: fade-in var(--dur-base) var(--ease);
+  display: flex; align-items: center; justify-content: center;
+}
+.att-preview {
+  position: relative;
+  background: var(--surface-2); color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6);
+  max-width: 90%; max-height: 90vh;
+  display: flex; flex-direction: column;
+  overflow: visible;   /* lets the close-btn stick out at the corner */
+}
+.att-preview--image {
+  padding: 0;
+  border: 0;            /* image variant: no outline around the picture */
+  background: transparent;
+  box-shadow: none;
+}
+.att-preview--image img {
+  display: block;
+  max-width: 100%; max-height: 90vh;
+  border-radius: 8px;   /* keep rounded corners */
+}
+/* Text-file variant: width fixed; height grows with content up to body cap. */
+.att-preview--text {
+  width: min(80vw, 600px);
+  /* height = head + body (auto). Body's max-height caps scroll. */
+}
+.att-preview__head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 40px 8px 12px;  /* room on the right for the close-btn */
+  border-bottom: 1px solid var(--border);
+}
+.att-preview__title {
+  font-weight: 600; flex: 1;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.att-preview__close {
+  /* Center of the 28px circle sits exactly on the top-right corner. */
+  position: absolute; top: -14px; right: -14px;
+  width: 28px; height: 28px; padding: 0;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  color: var(--text-primary); cursor: pointer;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  transition: background var(--dur-base) var(--ease);
+  z-index: 2;
+}
+.att-preview__close:hover { background: transparent; }
+.att-preview__body {
+  margin: 0; padding: 12px;
+  max-height: 70vh;
+  overflow: auto;
+  scroll-behavior: smooth;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: var(--fs-12);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ── Attachments inside chat history (rendered in user bubbles) ─────────── */
+/* Stacked above the message text, compact chip-style (thumb + name + meta).
+   Single click opens preview (image lightbox / text viewer / PDF in system). */
+.bubble-attachments {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  margin: 0 0 6px 0;       /* first-chip border-left aligns with bubble text */
+  padding: 0;
+}
+.bubble-attachments .att-tile {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: var(--surface-3); color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 6px 2px 2px;
+  font-size: 10px;
+  line-height: 1;   /* kill default 1.5 line-height — keeps glyph centered */
+  max-width: 180px;
+  cursor: pointer;
+  transition: border-color var(--dur-base) var(--ease), background var(--dur-base) var(--ease);
+}
+.bubble-attachments .att-tile:hover {
+  border-color: var(--accent);
+  background: var(--surface-4);
+}
+.bubble-attachments .att-tile__thumb {
+  width: 14px; height: 14px;
+  background: var(--surface-4) center / cover no-repeat;
+  border-radius: 2px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 7px; font-weight: 600; color: var(--text-muted);
+  flex-shrink: 0;
+}
+.bubble-attachments .att-tile__name {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bubble-attachments .att-tile__meta {
+  color: var(--text-muted); flex-shrink: 0;
+}
 
 .model-pill {
   display: inline-flex; align-items: center; gap: 8px;

@@ -29,7 +29,7 @@
         </svg>
         <span class="logo-wm">AE-AI-Agent</span>
       </div>
-      <span class="ver tabular">v1.0.10</span>
+      <span class="ver tabular">v1.0.11</span>
       <div style="flex:1"></div>
       <span class="tt-wrap tt-left" hidden id="newChatTip" style="margin-right: 3px;">
         <button id="newChatBtn" class="icon-btn" type="button" aria-label="Новый чат">
@@ -103,6 +103,9 @@
              scrolling messages flow). Empty when no ask is pending. -->
         <div id="askArea" class="ask-area"></div>
         <div class="composer">
+          <!-- Attachments chip-row, lives ABOVE the textarea (separated by a
+               divider line below). Populated by composer.js. -->
+          <div id="composerAttachments" class="composer-attachments" hidden></div>
           <div class="composer-input-row">
             <div class="composer-ta-wrap">
               <div id="composerPlaceholder" class="composer-placeholder" aria-hidden="true">
@@ -120,17 +123,33 @@
               <span class="tt" id="sendBtnTip">Отправить (Enter)</span>
             </span>
           </div>
+          <!-- Drop-overlay (highlights composer while dragging supported files). -->
+          <div id="composerDropOverlay" class="composer-drop" hidden>
+            <div class="composer-drop__msg">Отпустите чтобы прикрепить</div>
+          </div>
           <div class="composer-bar">
             <div class="composer-left">
               <span class="tt-wrap tt-right">
-                <button id="composerPlusBtn" class="icon-btn sm" type="button" aria-label="Дополнительно">
+                <button id="composerAttachBtn" class="icon-btn sm" type="button" aria-label="Прикрепить файл">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <line x1="12" y1="5" x2="12" y2="19"/>
                     <line x1="5" y1="12" x2="19" y2="12"/>
                   </svg>
                 </button>
+                <span class="tt">Прикрепить файл</span>
+              </span>
+              <span class="tt-wrap tt-right">
+                <button id="composerSlashBtn" class="icon-btn sm slash-btn" type="button" aria-label="Дополнительно">
+                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="0.6" y="0.6" width="12.8" height="12.8" rx="2" ry="2"/>
+                    <line x1="9" y1="3.5" x2="5" y2="10.5"/>
+                  </svg>
+                </button>
                 <span class="tt">Дополнительно</span>
               </span>
+              <!-- Hidden file input — opened by attach button. -->
+              <input type="file" id="composerFileInput" hidden multiple
+                     accept="image/*,text/*,application/json,application/pdf">
             </div>
             <div class="composer-right">
               <button id="modelPill" class="model-pill" type="button">
@@ -178,6 +197,7 @@
   <script src="./js/cs.js"></script>
   <script src="./js/bootstrap.js"></script>
   <script src="./js/auth.js"></script>
+  <script src="./js/attachments_store.js"></script>
   <script src="./js/cli.js"></script>
   <script src="./js/tools_catalog.js"></script>
   <script src="./js/ask_bus.js"></script>

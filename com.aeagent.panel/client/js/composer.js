@@ -71,7 +71,10 @@
     // reads/writes through this map. Toggle (thinkingEnabled) stays global.
     modelStates: {},
     status: 'idle', // 'idle' | 'thinking' | 'streaming'
-    onClearChat: null
+    onClearChat: null,
+    // Pending attachments for the next message. Cleared after send. Each entry:
+    //   { id, name, type, size, kind: 'image'|'text'|'pdf', file: File, thumb?: dataURL }
+    attachments: []
   };
 
   // Persisted across panel reloads / AE restarts. Survives chat creation,
@@ -372,7 +375,11 @@
     els.label  = opts.pillLabel;
     els.dot    = opts.dot;
     els.right  = opts.right;
-    els.plusBtn = opts.plusBtn;
+    els.attachBtn   = opts.attachBtn;
+    els.slashBtn    = opts.slashBtn;
+    els.fileInput   = opts.fileInput;
+    els.attachments = opts.attachments;
+    els.dropOverlay = opts.dropOverlay;
     els.left    = opts.left;
     if (typeof opts.onClearChat === 'function') state.onClearChat = opts.onClearChat;
 
@@ -383,26 +390,266 @@
       e.stopPropagation();
       popoverEl ? closePopover() : openPopover();
     });
-    if (els.plusBtn) els.plusBtn.addEventListener('click', function (e) {
+    if (els.slashBtn) els.slashBtn.addEventListener('click', function (e) {
       e.stopPropagation();
-      togglePlusMenu();
+      toggleSlashMenu();
     });
+    if (els.attachBtn) els.attachBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (els.fileInput) els.fileInput.click();
+    });
+    if (els.fileInput) els.fileInput.addEventListener('change', function () {
+      var files = els.fileInput.files;
+      for (var i = 0; i < files.length; i++) attachAddFile(files[i]);
+      // Reset so picking the same file twice triggers change again.
+      els.fileInput.value = '';
+    });
+    setupDragAndDrop();
 
     if (els.input) {
       els.input.addEventListener('input', function () {
         if (els.placeholder) els.placeholder.style.display = inputText().length > 0 ? 'none' : '';
         updateSendBtn();
       });
-      // Strip rich HTML from clipboard — contenteditable accepts everything
-      // by default (fonts, spans, colors). Force plain text on paste.
+      // Paste handler — two things:
+      //   1. If clipboard has files (screenshots via Win+Shift+S, or copied
+      //      files from Explorer), route them through attachAddFile.
+      //   2. Otherwise strip rich HTML from text paste — contenteditable
+      //      accepts everything by default, we force plain text.
       els.input.addEventListener('paste', function (e) {
-        e.preventDefault();
         var cd = e.clipboardData || global.clipboardData;
-        var text = cd ? cd.getData('text/plain') : '';
+        if (!cd) return;
+        var attached = false;
+        if (cd.items) {
+          for (var i = 0; i < cd.items.length; i++) {
+            var it = cd.items[i];
+            if (it && it.kind === 'file') {
+              var file = it.getAsFile();
+              if (file && attachClassify(file)) {
+                attachAddFile(file);
+                attached = true;
+              }
+            }
+          }
+        }
+        if (attached) { e.preventDefault(); return; }
+        // Plain-text fallback.
+        e.preventDefault();
+        var text = cd.getData('text/plain');
         if (text) document.execCommand('insertText', false, text);
       });
     }
     updateSendBtn();
+  }
+
+  // ── Attachments ───────────────────────────────────────────────────────────
+
+  // Classify a File by MIME / extension into one of the kinds Claude understands.
+  // Returns null if the file isn't supported (used by drag-overlay to refuse).
+  function attachClassify(file) {
+    var t = String(file.type || '').toLowerCase();
+    if (t.indexOf('image/') === 0) return 'image';
+    if (t.indexOf('text/') === 0)  return 'text';
+    if (t === 'application/json')  return 'text';
+    if (t === 'application/pdf')   return 'pdf';
+    // Fallback for files where MIME is empty/unknown: check extension.
+    var name = String(file.name || '').toLowerCase();
+    var ext = name.indexOf('.') >= 0 ? name.split('.').pop() : '';
+    if (['md','log','csv','yaml','yml'].indexOf(ext) >= 0) return 'text';
+    if (ext === 'json') return 'text';
+    if (ext === 'pdf')  return 'pdf';
+    return null;
+  }
+
+  function attachAddFile(file) {
+    var kind = attachClassify(file);
+    if (!kind) return; // silently ignore (filter at picker / drag layer)
+    var att = {
+      id:   'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      name: file.name,
+      type: file.type || '',
+      size: file.size,
+      kind: kind,
+      file: file,
+      thumb: null
+    };
+    state.attachments.push(att);
+    renderAttachments();
+    updateSendBtn();
+    // For images: generate a small thumbnail dataURL for chip preview.
+    if (kind === 'image') {
+      attachMakeThumb(att);
+    }
+  }
+
+  function attachMakeThumb(att) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var max = 80; // chip thumb fits in ~60px slot
+        var w = img.width, h = img.height;
+        // Stash natural dimensions on the attachment so persist() can carry
+        // them through to chat history (used for the "name 314×172" chip).
+        att.imgW = w;
+        att.imgH = h;
+        var scale = Math.min(1, max / Math.max(w, h));
+        var cv = document.createElement('canvas');
+        cv.width  = Math.max(1, Math.round(w * scale));
+        cv.height = Math.max(1, Math.round(h * scale));
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        try { att.thumb = cv.toDataURL('image/jpeg', 0.7); } catch (e) {}
+        renderAttachments();
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(att.file);
+  }
+
+  function attachRemove(id) {
+    for (var i = 0; i < state.attachments.length; i++) {
+      if (state.attachments[i].id === id) {
+        state.attachments.splice(i, 1);
+        break;
+      }
+    }
+    renderAttachments();
+    updateSendBtn();
+  }
+
+  function attachClear() {
+    state.attachments = [];
+    renderAttachments();
+    updateSendBtn();
+  }
+
+  function renderAttachments() {
+    if (!els.attachments) return;
+    els.attachments.innerHTML = '';
+    if (state.attachments.length === 0) {
+      els.attachments.hidden = true;
+      return;
+    }
+    els.attachments.hidden = false;
+    state.attachments.forEach(function (att) {
+      var chip = document.createElement('div');
+      chip.className = 'attach-chip kind-' + att.kind;
+      chip.title = 'Открыть превью';
+      var thumb = document.createElement('div');
+      thumb.className = 'attach-chip__thumb';
+      if (att.kind === 'image' && att.thumb) {
+        thumb.style.backgroundImage = 'url(' + att.thumb + ')';
+      } else {
+        thumb.textContent = att.kind === 'pdf' ? 'PDF' : 'TXT';
+      }
+      var name = document.createElement('div');
+      name.className = 'attach-chip__name';
+      name.textContent = att.name;
+      var rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'attach-chip__rm';
+      rm.setAttribute('aria-label', 'Убрать');
+      rm.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+      // Stop propagation so removing doesn't ALSO open the preview.
+      rm.addEventListener('click', function (e) {
+        e.stopPropagation();
+        attachRemove(att.id);
+      });
+      // Clicking the chip itself opens the in-panel preview.
+      chip.addEventListener('click', function () {
+        if (global.AEAgentAttachments) global.AEAgentAttachments.openPreview(att);
+      });
+      chip.appendChild(thumb);
+      chip.appendChild(name);
+      chip.appendChild(rm);
+      els.attachments.appendChild(chip);
+    });
+  }
+
+  function setupDragAndDrop() {
+    if (!els.dropOverlay) return;
+    // Document-level handlers are CRITICAL: without preventDefault on the
+    // window's dragover/drop, CEF's default behavior is to navigate the panel
+    // to the dropped file (which replaces the chat UI with the file contents).
+    // We always preventDefault when files are being dragged, then route to
+    // attachAddFile on drop anywhere in the panel.
+    var dragDepth = 0;
+
+    function showOverlay(supported) {
+      els.dropOverlay.hidden = false;
+      els.dropOverlay.classList.toggle('refused', !supported);
+      var msgEl = els.dropOverlay.querySelector('.composer-drop__msg');
+      if (msgEl) {
+        msgEl.textContent = supported
+          ? 'Отпустите чтобы прикрепить'
+          : 'Формат не поддерживается';
+      }
+    }
+    function hideOverlay() {
+      els.dropOverlay.hidden = true;
+      els.dropOverlay.classList.remove('refused');
+    }
+
+    document.addEventListener('dragenter', function (e) {
+      if (!hasFilesInDrag(e)) return;
+      e.preventDefault();
+      dragDepth++;
+      if (dragDepth === 1) showOverlay(dragHasSupported(e));
+    });
+    document.addEventListener('dragover', function (e) {
+      if (!hasFilesInDrag(e)) return;
+      // preventDefault on every dragover or CEF reverts dropEffect to 'none'.
+      e.preventDefault();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = dragHasSupported(e) ? 'copy' : 'none';
+      }
+    });
+    document.addEventListener('dragleave', function (e) {
+      if (!hasFilesInDrag(e)) return;
+      dragDepth--;
+      if (dragDepth <= 0) {
+        dragDepth = 0;
+        hideOverlay();
+      }
+    });
+    document.addEventListener('drop', function (e) {
+      if (!hasFilesInDrag(e)) return;
+      e.preventDefault();
+      dragDepth = 0;
+      hideOverlay();
+      var files = (e.dataTransfer && e.dataTransfer.files) || [];
+      for (var i = 0; i < files.length; i++) {
+        // Silently skip unsupported — overlay already showed «refused».
+        if (attachClassify(files[i])) attachAddFile(files[i]);
+      }
+    });
+  }
+
+  function hasFilesInDrag(e) {
+    var dt = e.dataTransfer;
+    if (!dt) return false;
+    // types is a DOMStringList in some browsers — both have indexOf-like access.
+    var types = dt.types;
+    if (!types) return false;
+    for (var i = 0; i < types.length; i++) if (types[i] === 'Files') return true;
+    return false;
+  }
+
+  function dragHasSupported(e) {
+    // During dragover/dragenter, dataTransfer.files is empty in Chromium —
+    // we only have .items with MIME types. Check those.
+    var items = e.dataTransfer && e.dataTransfer.items;
+    if (!items || items.length === 0) return true; // assume OK, drop will filter
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.kind !== 'file') continue;
+      var t = String(it.type || '').toLowerCase();
+      if (t.indexOf('image/') === 0) return true;
+      if (t.indexOf('text/') === 0)  return true;
+      if (t === 'application/json')  return true;
+      if (t === 'application/pdf')   return true;
+    }
+    return false;
   }
 
   // innerText (not textContent) — Chromium inserts <br> for Shift+Enter and
@@ -416,7 +663,8 @@
   function updateSendBtn() {
     if (!els.sendBtn) return;
     var hasText = els.input && inputText().trim().length > 0;
-    if (hasText) {
+    var hasAttach = state.attachments.length > 0;
+    if (hasText || hasAttach) {
       els.sendBtn.classList.add('active');
       els.sendBtn.disabled = false;
     } else {
@@ -444,18 +692,18 @@
     }
   }
 
-  // ── "+" menu ───────────────────────────────────────
-  var plusMenuEl = null;
+  // ── "/" menu (chat actions: clear/context/diag) ───────────────────────────
+  var slashMenuEl = null;
 
-  function togglePlusMenu() {
-    plusMenuEl ? closePlusMenu() : openPlusMenu();
+  function toggleSlashMenu() {
+    slashMenuEl ? closeSlashMenu() : openSlashMenu();
   }
 
-  function openPlusMenu() {
-    if (plusMenuEl || !els.left) return;
+  function openSlashMenu() {
+    if (slashMenuEl || !els.left) return;
     var shade = document.createElement('div');
     shade.className = 'pop-shade';
-    shade.addEventListener('click', closePlusMenu);
+    shade.addEventListener('click', closeSlashMenu);
     document.body.appendChild(shade);
 
     var contextLabel = formatContextLabel();
@@ -493,18 +741,18 @@
         '<span>Диагностика</span>' +
       '</button>';
     els.left.appendChild(pop);
-    plusMenuEl = { shade: shade, pop: pop };
+    slashMenuEl = { shade: shade, pop: pop };
 
     pop.querySelector('[data-action="clear"]').addEventListener('click', function () {
-      closePlusMenu();
+      closeSlashMenu();
       if (typeof state.onClearChat === 'function') state.onClearChat();
     });
     pop.querySelector('[data-action="context"]').addEventListener('click', function () {
-      closePlusMenu();
+      closeSlashMenu();
       openContextModal();
     });
     pop.querySelector('[data-action="diag"]').addEventListener('click', function () {
-      closePlusMenu();
+      closeSlashMenu();
       openDiagModal();
     });
   }
@@ -567,11 +815,11 @@
     modal.hidden = false;
   }
 
-  function closePlusMenu() {
-    if (!plusMenuEl) return;
-    try { plusMenuEl.shade.remove(); } catch (e) {}
-    try { plusMenuEl.pop.remove(); }   catch (e) {}
-    plusMenuEl = null;
+  function closeSlashMenu() {
+    if (!slashMenuEl) return;
+    try { slashMenuEl.shade.remove(); } catch (e) {}
+    try { slashMenuEl.pop.remove(); }   catch (e) {}
+    slashMenuEl = null;
   }
 
   // ── Diagnostics modal ─────────────────────────────
@@ -629,6 +877,10 @@
       if (!state.thinkingEnabled) return null;
       if (effortsForModel(state.modelId).length === 0) return null;
       return state.effortLevel;
-    }
+    },
+    // Attachments queued for the next message. Caller reads via getAttachments(),
+    // sends, then calls clearAttachments() to reset the composer UI.
+    getAttachments: function () { return state.attachments.slice(); },
+    clearAttachments: attachClear
   };
 })(window);
