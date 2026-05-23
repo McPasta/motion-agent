@@ -380,48 +380,6 @@ AEAgent.getProjectSummary = function () {
 
 // ── Mutation methods (wrapped in beginUndoGroup by aeagent_call) ──────────────
 
-// Create a solid layer in active comp (or specified comp).
-// args: { name, r, g, b, width?, height?, duration?, compIndex?, compName? }
-// RGB values are 0..1.
-function _createSolidOne(op) {
-  op = op || {};
-  var name = (typeof op.name === 'string' && op.name.length > 0) ? op.name : 'Solid';
-  var r = (typeof op.r === 'number') ? op.r : 1;
-  var g = (typeof op.g === 'number') ? op.g : 1;
-  var b = (typeof op.b === 'number') ? op.b : 1;
-  var ctx = _resolveCompAndLayer({ compIndex: op.compIndex, compName: op.compName });
-  var comp = ctx.comp;
-  var w = (typeof op.width === 'number')  ? op.width  : comp.width;
-  var h = (typeof op.height === 'number') ? op.height : comp.height;
-  var dur = (typeof op.duration === 'number') ? op.duration : comp.duration;
-
-  var solid = comp.layers.addSolid([r, g, b], name, w, h, 1, dur);
-  return {
-    layer: {
-      index: _safeProp(solid, 'index', 0),
-      name:  _safeProp(solid, 'name', name),
-      id:    _safeProp(solid, 'id', null)
-    },
-    comp: { name: comp.name, id: _safeProp(comp, 'id', null) }
-  };
-}
-
-AEAgent.createSolid = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_createSolidOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
 // Whitelist of writable layer-direct attributes. These are JS-level fields
 // of the layer object (layer.outPoint, layer.stretch, layer.name, etc.) —
 // completely separate from the AE property tree (Transform / Effects / …).
@@ -433,7 +391,7 @@ var _DIRECT_LAYER_ATTRS = {
   motionBlur: 1, threeDLayer: 1, adjustmentLayer: 1,
   timeRemapEnabled: 1, audioEnabled: 1,
   environmentLayer: 1, guideLayer: 1, collapseTransformation: 1,
-  blendingMode: 1
+  blendingMode: 1, trackMatteType: 1
 };
 
 // Set a property value on a layer.
@@ -461,12 +419,24 @@ function _setPropertyOne(op) {
   if (op.propertyPath.indexOf('.') === -1 && _DIRECT_LAYER_ATTRS.hasOwnProperty(op.propertyPath)) {
     var oldDirect;
     try { oldDirect = ctx.layer[op.propertyPath]; } catch (eOd) { oldDirect = null; }
-    ctx.layer[op.propertyPath] = op.value;
+
+    // Auto-resolve string → enum for attrs that take AE enum values.
+    var finalValue = op.value;
+    var displayValue = null;
+    if (op.propertyPath === 'blendingMode' && typeof finalValue === 'string') {
+      finalValue = _resolveBlendMode(finalValue);
+      displayValue = String(op.value).toLowerCase();
+    } else if (op.propertyPath === 'trackMatteType' && typeof finalValue === 'string') {
+      finalValue = _resolveTrackMatte(finalValue);
+      displayValue = String(op.value).toLowerCase();
+    }
+
+    ctx.layer[op.propertyPath] = finalValue;
     return {
       layer: { index: ctx.layer.index, name: ctx.layer.name },
       property: op.propertyPath,
       oldValue: oldDirect,
-      newValue: ctx.layer[op.propertyPath],
+      newValue: (displayValue !== null) ? displayValue : ctx.layer[op.propertyPath],
       changedProperties: [op.propertyPath],
       direct: true
     };
@@ -744,78 +714,6 @@ AEAgent.createShape = function (args) {
   return _okStr(_stringify({ results: results, count: results.length }));
 };
 
-// op: { name?, size?[w,h], position?[x,y], startTime?, duration?, compIndex?, compName? }
-function _createNullOne(op) {
-  op = op || {};
-  var ctx = _resolveCompAndLayer({ compIndex: op.compIndex, compName: op.compName });
-  var comp = ctx.comp;
-  var dur = (typeof op.duration === 'number' && op.duration > 0) ? op.duration : comp.duration;
-
-  var layer = comp.layers.addNull(dur);
-  if (typeof op.name === 'string' && op.name.length) layer.name = op.name;
-  if (_isArray(op.size) && op.size.length === 2) {
-    try { layer.source.width  = op.size[0]; } catch (e1) {}
-    try { layer.source.height = op.size[1]; } catch (e2) {}
-  }
-  _applyPosition(layer, op, comp);
-  _applyTiming(layer, op);
-
-  return {
-    layer: _layerSummary(layer, { layerType: 'null' }),
-    comp:  { name: comp.name, id: _safeProp(comp, 'id', null) }
-  };
-}
-
-AEAgent.createNull = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_createNullOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { name?, size?[w,h], startTime?, duration?, compIndex?, compName? }
-function _createAdjustmentOne(op) {
-  op = op || {};
-  var ctx = _resolveCompAndLayer({ compIndex: op.compIndex, compName: op.compName });
-  var comp = ctx.comp;
-  var name = (typeof op.name === 'string' && op.name.length) ? op.name : 'Adjustment Layer';
-  var size = (_isArray(op.size) && op.size.length === 2) ? op.size : [comp.width, comp.height];
-  var dur  = (typeof op.duration === 'number' && op.duration > 0) ? op.duration : comp.duration;
-
-  var layer = comp.layers.addSolid([0, 0, 0], name, size[0], size[1], 1, dur);
-  layer.adjustmentLayer = true;
-  _applyTiming(layer, op);
-
-  return {
-    layer: _layerSummary(layer, { layerType: 'adjustment' }),
-    comp:  { name: comp.name, id: _safeProp(comp, 'id', null) }
-  };
-}
-
-AEAgent.createAdjustment = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_createAdjustmentOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
 
 // op: { name?, oneNode?, zoom?, position?[x,y,z], pointOfInterest?[x,y,z],
 //       startTime?, duration?, compIndex?, compName? }
@@ -977,357 +875,6 @@ function _resolveTrackMatte(name) {
   throw new Error('Unknown trackMatte mode: ' + name);
 }
 
-// args: { layerIndex?|layerName?, compIndex?|compName?, newName? }
-function _duplicateLayerOne(op) {
-  op = op || {};
-  var ctx = _requireLayer(op);
-  var dup = ctx.layer.duplicate();
-  if (typeof op.newName === 'string' && op.newName.length) dup.name = op.newName;
-  return {
-    source: { index: ctx.layer.index, name: ctx.layer.name },
-    duplicate: _layerSummary(dup)
-  };
-}
-
-AEAgent.duplicateLayer = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_duplicateLayerOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName? }
-function _deleteLayerOne(op) {
-  op = op || {};
-  var ctx = _requireLayer(op);
-  var info = { wasIndex: ctx.layer.index, wasName: ctx.layer.name };
-  ctx.layer.remove();
-  return { removed: info };
-}
-
-AEAgent.deleteLayer = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_deleteLayerOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName?,
-//       position: 'beginning'|'end'|'before'|'after',
-//       refLayerIndex?|refLayerName? (required for before/after) }
-function _reorderLayerOne(op) {
-  op = op || {};
-  var ctx = _requireLayer(op);
-  var pos = String(op.position || '').toLowerCase();
-  if (pos === 'beginning')       ctx.layer.moveToBeginning();
-  else if (pos === 'end')        ctx.layer.moveToEnd();
-  else if (pos === 'before' || pos === 'after') {
-    var refLayer = null;
-    if (typeof op.refLayerIndex === 'number') refLayer = ctx.comp.layer(op.refLayerIndex);
-    else if (typeof op.refLayerName === 'string') {
-      for (var i = 1; i <= ctx.comp.numLayers; i++) {
-        if (ctx.comp.layer(i).name === op.refLayerName) { refLayer = ctx.comp.layer(i); break; }
-      }
-    }
-    if (!refLayer) throw new Error('reorderLayer: refLayerIndex/refLayerName required for before/after');
-    if (pos === 'before') ctx.layer.moveBefore(refLayer);
-    else                  ctx.layer.moveAfter(refLayer);
-  } else {
-    throw new Error('reorderLayer: position must be beginning|end|before|after');
-  }
-  return { layer: { index: ctx.layer.index, name: ctx.layer.name } };
-}
-
-AEAgent.reorderLayer = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_reorderLayerOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName?, blendMode: string }
-function _setLayerBlendModeOne(op) {
-  op = op || {};
-  var ctx = _requireLayer(op);
-  ctx.layer.blendingMode = _resolveBlendMode(op.blendMode);
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    blendMode: String(op.blendMode).toLowerCase()
-  };
-}
-
-AEAgent.setLayerBlendMode = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_setLayerBlendModeOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName?,
-//       parentLayerIndex?|parentLayerName?, unparent?: bool }
-function _setLayerParentOne(op) {
-  op = op || {};
-  var ctx = _requireLayer(op);
-  if (op.unparent === true) {
-    ctx.layer.parent = null;
-    return {
-      layer: { index: ctx.layer.index, name: ctx.layer.name },
-      parent: null
-    };
-  }
-  var parent = null;
-  if (typeof op.parentLayerIndex === 'number') parent = ctx.comp.layer(op.parentLayerIndex);
-  else if (typeof op.parentLayerName === 'string') {
-    for (var j = 1; j <= ctx.comp.numLayers; j++) {
-      if (ctx.comp.layer(j).name === op.parentLayerName) { parent = ctx.comp.layer(j); break; }
-    }
-  }
-  if (!parent) throw new Error('setLayerParent: parentLayerIndex or parentLayerName required (or pass unparent=true).');
-  if (parent === ctx.layer) throw new Error('setLayerParent: cannot parent a layer to itself.');
-  ctx.layer.parent = parent;
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    parent: { index: parent.index, name: parent.name }
-  };
-}
-
-AEAgent.setLayerParent = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_setLayerParentOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName?,
-//       enabled?, solo?, shy?, locked? } — only the keys passed are applied.
-function _setLayerVisibilityOne(op) {
-  op = op || {};
-  var ctx = _requireLayer(op);
-  var changed = {};
-  if (typeof op.enabled === 'boolean') { ctx.layer.enabled = op.enabled; changed.enabled = op.enabled; }
-  if (typeof op.solo    === 'boolean') { ctx.layer.solo    = op.solo;    changed.solo    = op.solo; }
-  if (typeof op.shy     === 'boolean') { ctx.layer.shy     = op.shy;     changed.shy     = op.shy; }
-  if (typeof op.locked  === 'boolean') { ctx.layer.locked  = op.locked;  changed.locked  = op.locked; }
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    changed: changed
-  };
-}
-
-AEAgent.setLayerVisibility = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_setLayerVisibilityOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName?,
-//       mode: 'none'|'alpha'|'alphaInverted'|'luma'|'lumaInverted' }
-// Note: target layer's matte source is the layer ABOVE it in the stack.
-function _setTrackMatteOne(op) {
-  op = op || {};
-  var ctx = _requireLayer(op);
-  ctx.layer.trackMatteType = _resolveTrackMatte(op.mode);
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    trackMatteMode: String(op.mode || 'none').toLowerCase()
-  };
-}
-
-AEAgent.setTrackMatte = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_setTrackMatteOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName?, enabled: bool }
-function _setMotionBlurOne(op) {
-  op = op || {};
-  if (typeof op.enabled !== 'boolean') throw new Error('setMotionBlur: enabled (bool) required');
-  var ctx = _requireLayer(op);
-  ctx.layer.motionBlur = op.enabled;
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    motionBlur: ctx.layer.motionBlur
-  };
-}
-
-AEAgent.setMotionBlur = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_setMotionBlurOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName?, enabled: bool }
-// Only AVLayer / TextLayer / ShapeLayer support 3D — throws otherwise.
-function _setThreeDLayerOne(op) {
-  op = op || {};
-  if (typeof op.enabled !== 'boolean') throw new Error('setThreeDLayer: enabled (bool) required');
-  var ctx = _requireLayer(op);
-  try {
-    ctx.layer.threeDLayer = op.enabled;
-  } catch (e) {
-    throw new Error('Layer does not support 3D toggle: ' + (e.message || e));
-  }
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    threeDLayer: ctx.layer.threeDLayer
-  };
-}
-
-AEAgent.setThreeDLayer = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_setThreeDLayerOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { compIndex?|compName?, scope?: 'layer'|'selected'|'all',
-//       layerIndex?|layerName? (when scope='layer'), axis?: 'x'|'y'|'both' (default 'both') }
-// For 3D layers preserves Z component.
-function _centerLayersOne(op) {
-  op = op || {};
-  var ctx = _resolveCompAndLayer({ compIndex: op.compIndex, compName: op.compName });
-  var comp = ctx.comp;
-  var axis = String(op.axis || 'both').toLowerCase();
-  if (axis !== 'x' && axis !== 'y' && axis !== 'both') {
-    throw new Error('centerLayers: axis must be x|y|both');
-  }
-  var scope = String(op.scope || (
-    (typeof op.layerIndex === 'number' || typeof op.layerName === 'string') ? 'layer' : 'all'
-  )).toLowerCase();
-
-  var targets = [];
-  if (scope === 'layer') {
-    targets.push(_requireLayer(op).layer);
-  } else if (scope === 'selected') {
-    var sel = comp.selectedLayers;
-    for (var s = 0; s < sel.length; s++) targets.push(sel[s]);
-    if (targets.length === 0) throw new Error('centerLayers: no layers selected (use scope=all).');
-  } else {
-    for (var a = 1; a <= comp.numLayers; a++) targets.push(comp.layer(a));
-  }
-
-  var cx = comp.width / 2, cy = comp.height / 2;
-  var moved = [];
-  for (var i = 0; i < targets.length; i++) {
-    var L = targets[i];
-    var posProp = L.property('ADBE Transform Group').property('ADBE Position');
-    if (!posProp || posProp.canSetValue === false) continue;
-    var cur = posProp.value;
-    var is3D = (cur && cur.length >= 3);
-    var nx = (axis === 'y') ? cur[0] : cx;
-    var ny = (axis === 'x') ? cur[1] : cy;
-    var nv = is3D ? [nx, ny, cur[2]] : [nx, ny];
-    posProp.setValue(nv);
-    moved.push({ index: L.index, name: L.name });
-  }
-  return {
-    comp: { name: comp.name },
-    scope: scope, axis: axis,
-    movedCount: moved.length,
-    moved: moved
-  };
-}
-
-AEAgent.centerLayers = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_centerLayersOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
 
 // ── 7.3 Keyframes ─────────────────────────────────────────────────────────────
 
@@ -1411,29 +958,92 @@ function _applyEaseToKey(prop, keyIndex, type, customIn, customOut) {
 }
 
 // op: { layerIndex?|layerName?, compIndex?|compName?,
-//       propertyPath, time, value }
+//       propertyPath, time?, value?, keyIndex?,
+//       interpolation?: { type, easeIn?, easeOut? },
+//       applyToAll?: bool }
+//
+// Three routing modes per op (mutually exclusive):
+//   A) Set value: requires `value` + `time`. If `interpolation` is also passed,
+//      applies ease to the new key in the same call.
+//   B) Configure ease only: requires `interpolation` + (`time` or `keyIndex`),
+//      no `value`. Modifies an existing keyframe.
+//   C) Apply to all keys: requires `applyToAll: true` + `interpolation`.
+//      Loops every keyframe on the property (F9-on-all).
 function _setKeyframeOne(op) {
   op = op || {};
   if (typeof op.propertyPath !== 'string' || !op.propertyPath.length) {
     throw new Error('setKeyframe: propertyPath required');
   }
-  if (typeof op.time !== 'number') throw new Error('setKeyframe: time (number, seconds) required');
-  if (op.value === undefined) throw new Error('setKeyframe: value required');
   var ctx = _requireLayer(op);
   var prop = _walkPropertyPath(ctx.layer, op.propertyPath);
-  _capabilityCheck(prop, 'value');
-  _capabilityCheck(prop, 'time');
-  prop.setValueAtTime(op.time, op.value);
-  var keyIndex;
-  try { keyIndex = prop.nearestKeyIndex(op.time); } catch (e) { keyIndex = null; }
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    property: op.propertyPath,
-    time: op.time,
-    value: op.value,
-    keyIndex: keyIndex,
-    numKeys: prop.numKeys
-  };
+
+  var hasValue = (op.value !== undefined);
+  var interp   = op.interpolation || null;
+  var hasTime  = (typeof op.time === 'number');
+  var hasKi    = (typeof op.keyIndex === 'number');
+
+  // Mode C — applyToAll: apply ease to every key on the property.
+  if (op.applyToAll) {
+    if (!interp) throw new Error('setKeyframe: applyToAll requires interpolation.');
+    if (prop.numKeys === 0) throw new Error('Property has no keyframes to ease.');
+    var typeAll = String(interp.type || 'easyEase');
+    for (var i = 1; i <= prop.numKeys; i++) {
+      _applyEaseToKey(prop, i, typeAll, interp.easeIn, interp.easeOut);
+    }
+    return {
+      layer: { index: ctx.layer.index, name: ctx.layer.name },
+      property: op.propertyPath,
+      mode: 'applyToAll',
+      appliedToKeys: prop.numKeys,
+      type: typeAll
+    };
+  }
+
+  // Mode A — set value (optionally with interpolation on the new key).
+  if (hasValue) {
+    if (!hasTime) throw new Error('setKeyframe: time required when setting value.');
+    _capabilityCheck(prop, 'value');
+    _capabilityCheck(prop, 'time');
+    prop.setValueAtTime(op.time, op.value);
+    var newKi;
+    try { newKi = prop.nearestKeyIndex(op.time); } catch (eN) { newKi = null; }
+    var resA = {
+      layer: { index: ctx.layer.index, name: ctx.layer.name },
+      property: op.propertyPath,
+      mode: 'setValue',
+      time: op.time,
+      value: op.value,
+      keyIndex: newKi,
+      numKeys: prop.numKeys
+    };
+    if (interp && newKi !== null) {
+      _applyEaseToKey(prop, newKi, interp.type || 'easyEase', interp.easeIn, interp.easeOut);
+      resA.interpolationType = String(interp.type || 'easyEase');
+    }
+    return resA;
+  }
+
+  // Mode B — interpolation-only on existing keyframe.
+  if (interp) {
+    if (prop.numKeys === 0) throw new Error('Property has no keyframes to modify.');
+    var ki = null;
+    if (hasTime) ki = prop.nearestKeyIndex(op.time);
+    else if (hasKi) ki = op.keyIndex;
+    else throw new Error('setKeyframe: interpolation-only mode requires time or keyIndex.');
+    if (ki < 1 || ki > prop.numKeys) {
+      throw new Error('setKeyframe: keyIndex ' + ki + ' out of range (1..' + prop.numKeys + ').');
+    }
+    _applyEaseToKey(prop, ki, interp.type || 'easyEase', interp.easeIn, interp.easeOut);
+    return {
+      layer: { index: ctx.layer.index, name: ctx.layer.name },
+      property: op.propertyPath,
+      mode: 'interpolationOnly',
+      keyIndex: ki,
+      type: String(interp.type || 'easyEase')
+    };
+  }
+
+  throw new Error('setKeyframe: pass either (value + time), or (interpolation + time/keyIndex), or (applyToAll + interpolation).');
 }
 
 AEAgent.setKeyframe = function (args) {
@@ -1443,91 +1053,6 @@ AEAgent.setKeyframe = function (args) {
   var results = [];
   for (var i = 0; i < ops.length; i++) {
     try { results.push(_setKeyframeOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName?,
-//       propertyPath, type: 'easyEase'|'easyEaseIn'|'easyEaseOut'|'linear'|'hold',
-//       time? OR keyIndex? — at least one (time wins via nearestKeyIndex). }
-function _setKeyframeInterpolationOne(op) {
-  op = op || {};
-  if (typeof op.propertyPath !== 'string' || !op.propertyPath.length) {
-    throw new Error('setKeyframeInterpolation: propertyPath required');
-  }
-  var ctx = _requireLayer(op);
-  var prop = _walkPropertyPath(ctx.layer, op.propertyPath);
-  if (prop.numKeys === 0) throw new Error('Property has no keyframes to modify.');
-  var keyIndex = null;
-  if (typeof op.time === 'number') keyIndex = prop.nearestKeyIndex(op.time);
-  else if (typeof op.keyIndex === 'number') keyIndex = op.keyIndex;
-  else throw new Error('setKeyframeInterpolation: pass time or keyIndex.');
-  if (keyIndex < 1 || keyIndex > prop.numKeys) {
-    throw new Error('setKeyframeInterpolation: keyIndex ' + keyIndex + ' out of range (1..' + prop.numKeys + ').');
-  }
-  _applyEaseToKey(prop, keyIndex, op.type || 'easyEase', op.easeIn, op.easeOut);
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    property: op.propertyPath,
-    keyIndex: keyIndex,
-    type: String(op.type || 'easyEase'),
-    easeIn:  _coerceEaseSpec(op.easeIn),
-    easeOut: _coerceEaseSpec(op.easeOut)
-  };
-}
-
-AEAgent.setKeyframeInterpolation = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_setKeyframeInterpolationOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName?,
-//       propertyPath, type?: 'easyEase'|'easyEaseIn'|'easyEaseOut' (default 'easyEase') }
-function _applyEasyEaseOne(op) {
-  op = op || {};
-  if (typeof op.propertyPath !== 'string' || !op.propertyPath.length) {
-    throw new Error('applyEasyEase: propertyPath required');
-  }
-  var ctx = _requireLayer(op);
-  var prop = _walkPropertyPath(ctx.layer, op.propertyPath);
-  if (prop.numKeys === 0) throw new Error('Property has no keyframes to ease.');
-  var type = String(op.type || 'easyEase');
-  for (var i = 1; i <= prop.numKeys; i++) {
-    _applyEaseToKey(prop, i, type, op.easeIn, op.easeOut);
-  }
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    property: op.propertyPath,
-    appliedToKeys: prop.numKeys,
-    type: type,
-    easeIn:  _coerceEaseSpec(op.easeIn),
-    easeOut: _coerceEaseSpec(op.easeOut)
-  };
-}
-
-AEAgent.applyEasyEase = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_applyEasyEaseOne(ops[i])); }
     catch (e) {
       return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
                              (e && e.message || String(e)) +
@@ -1618,47 +1143,6 @@ function _findEffectOnLayer(layer, ref) {
   return null;
 }
 
-// Built-in effect templates: motion-design-friendly presets that combine one
-// or more matchName effects with sensible defaults. Curated list — Claude can
-// always fall back to ae_apply_effect + ae_set_effect_property for anything not
-// covered.
-var EFFECT_TEMPLATES = {
-  'gaussian-blur': [
-    { matchName: 'ADBE Gaussian Blur 2', settings: { 'Blurriness': 20 } }
-  ],
-  'directional-blur': [
-    { matchName: 'ADBE Motion Blur', settings: { 'Direction': 0, 'Blur Length': 25 } }
-  ],
-  'drop-shadow': [
-    { matchName: 'ADBE Drop Shadow',
-      settings: { 'Distance': 20, 'Softness': 10, 'Opacity': 192 } }
-  ],
-  'glow': [
-    { matchName: 'ADBE Glo2',
-      settings: { 'Glow Threshold': 80, 'Glow Radius': 25, 'Glow Intensity': 1.5 } }
-  ],
-  'brightness-contrast': [
-    { matchName: 'ADBE Brightness & Contrast 2', settings: {} }
-  ],
-  'curves': [
-    { matchName: 'ADBE CurvesCustom', settings: {} }
-  ],
-  'color-balance': [
-    { matchName: 'ADBE Color Balance 2', settings: {} }
-  ],
-  'text-pop': [
-    { matchName: 'ADBE Drop Shadow',
-      settings: { 'Distance': 6, 'Softness': 5, 'Opacity': 220 } },
-    { matchName: 'ADBE Glo2',
-      settings: { 'Glow Threshold': 60, 'Glow Radius': 12, 'Glow Intensity': 1.2 } }
-  ],
-  'cinematic-look': [
-    { matchName: 'ADBE CurvesCustom', settings: {} },
-    { matchName: 'ADBE Tint',
-      settings: { 'Map White To': [0.95, 0.88, 0.78], 'Amount to Tint': 0.3 } }
-  ]
-};
-
 // Recursive snapshot of an Effect or its sub-property tree.
 function _serializeEffectProperty(prop, includeValues, depth, maxDepth) {
   var out = {
@@ -1738,109 +1222,6 @@ AEAgent.applyEffect = function (args) {
   return _okStr(_stringify({ results: results, count: results.length }));
 };
 
-// op: { layerIndex?|layerName?, compIndex?|compName?, template, customSettings? }
-// customSettings is merged into the LAST effect of the template.
-function _applyEffectTemplateOne(op) {
-  op = op || {};
-  var key = String(op.template || '').toLowerCase();
-  if (!EFFECT_TEMPLATES.hasOwnProperty(key)) {
-    var keys = [];
-    for (var k in EFFECT_TEMPLATES) if (EFFECT_TEMPLATES.hasOwnProperty(k)) keys.push(k);
-    throw new Error('Unknown template "' + op.template + '". Available: ' + keys.join(', '));
-  }
-  var ctx = _requireLayer(op);
-  var spec = EFFECT_TEMPLATES[key];
-  var results = [];
-  for (var i = 0; i < spec.length; i++) {
-    var step = spec[i];
-    var added = _addEffectByAnyIdentifier(ctx.layer, { matchName: step.matchName });
-    if (!added) {
-      results.push({ matchName: step.matchName, error: 'effect not available in this AE installation' });
-      continue;
-    }
-    var s = step.settings || {};
-    if (i === spec.length - 1 && op.customSettings) {
-      // shallow-merge so caller's overrides win
-      var merged = {};
-      for (var a in s) if (s.hasOwnProperty(a)) merged[a] = s[a];
-      for (var b in op.customSettings) if (op.customSettings.hasOwnProperty(b)) merged[b] = op.customSettings[b];
-      s = merged;
-    }
-    var applied = _applyEffectSettings(added.effect, s);
-    results.push({
-      matchName: step.matchName, name: added.effect.name,
-      index: added.effect.propertyIndex, settingsApplied: applied
-    });
-  }
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    template: key,
-    effects: results
-  };
-}
-
-AEAgent.applyEffectTemplate = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_applyEffectTemplateOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// op: { layerIndex?|layerName?, compIndex?|compName?,
-//       effectIndex?|effectName?|effectMatchName? OR removeAll: true }
-function _removeEffectOne(op) {
-  op = op || {};
-  var ctx = _requireLayer(op);
-  if (op.removeAll === true) {
-    var effects = _effectsRoot(ctx.layer);
-    var removed = [];
-    while (effects.numProperties > 0) {
-      var e = effects.property(1);
-      removed.push({ name: e.name, matchName: e.matchName });
-      e.remove();
-    }
-    return {
-      layer: { index: ctx.layer.index, name: ctx.layer.name },
-      removedAll: true, count: removed.length, removed: removed
-    };
-  }
-  var effect = _findEffectOnLayer(ctx.layer, op);
-  if (!effect) {
-    throw new Error('Effect not found by index/name/matchName.');
-  }
-  var info = { name: effect.name, matchName: effect.matchName, wasIndex: effect.propertyIndex };
-  effect.remove();
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    removed: info
-  };
-}
-
-AEAgent.removeEffect = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_removeEffectOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
 // op: { layerIndex?|layerName?, compIndex?|compName?,
 //       effectIndex?|effectName?|effectMatchName?,
 //       propertyName, value, mode?: 'replace'|'atTime'|'auto' }
@@ -1908,25 +1289,6 @@ AEAgent.setEffectProperty = function (args) {
   return _okStr(_stringify({ results: results, count: results.length }));
 };
 
-// args: { layerIndex?|layerName?, compIndex?|compName?,
-//         includeValues?: bool (default true), maxDepth?: int (default 2) }
-AEAgent.listLayerEffects = function (args) {
-  args = args || {};
-  var ctx = _requireLayer(args);
-  var effects = _effectsRoot(ctx.layer);
-  var includeValues = (args.includeValues !== false);
-  var maxDepth = (typeof args.maxDepth === 'number') ? args.maxDepth : 2;
-  var list = [];
-  for (var i = 1; i <= effects.numProperties; i++) {
-    list.push(_serializeEffectProperty(effects.property(i), includeValues, 0, maxDepth));
-  }
-  return _okStr(_stringify({
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    effectCount: effects.numProperties,
-    effects: list
-  }));
-};
-
 // args: { query?: string (substring match against name/matchName/category),
 //         maxResults?: int (default 500) }
 AEAgent.listAvailableEffects = function (args) {
@@ -1959,147 +1321,6 @@ AEAgent.listAvailableEffects = function (args) {
 
 // ── 7.6 Compositions ──────────────────────────────────────────────────────────
 
-// op: { name, width, height, frameRate?, duration?, pixelAspect?, bgColor?[r,g,b 0..1], openInPanel?: bool }
-function _createCompositionOne(op) {
-  op = op || {};
-  if (typeof op.name !== 'string' || !op.name.length) {
-    throw new Error('createComposition: name required');
-  }
-  if (typeof op.width !== 'number' || op.width <= 0) {
-    throw new Error('createComposition: width (positive number) required');
-  }
-  if (typeof op.height !== 'number' || op.height <= 0) {
-    throw new Error('createComposition: height (positive number) required');
-  }
-  var fps   = (typeof op.frameRate   === 'number') ? op.frameRate   : 30;
-  var dur   = (typeof op.duration    === 'number') ? op.duration    : 10;
-  var par   = (typeof op.pixelAspect === 'number') ? op.pixelAspect : 1;
-
-  var comp = app.project.items.addComp(op.name, op.width, op.height, par, dur, fps);
-  if (_isArray(op.bgColor) && op.bgColor.length === 3) {
-    try { comp.bgColor = op.bgColor; } catch (eBg) {}
-  }
-  if (op.openInPanel === true) {
-    try { comp.openInViewer(); } catch (eOp) {}
-  }
-  return {
-    comp: {
-      id: _safeProp(comp, 'id', null),
-      name: comp.name, width: comp.width, height: comp.height,
-      pixelAspect: comp.pixelAspect, duration: comp.duration, frameRate: comp.frameRate
-    }
-  };
-}
-
-AEAgent.createComposition = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_createCompositionOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// args: { compIndex?|compName? (defaults to active comp),
-//         name?, width?, height?, frameRate?, duration?, pixelAspect?, bgColor?,
-//         workAreaStart?, workAreaDuration? }
-// Only the keys passed are applied.
-function _setCompositionPropertiesOne(op) {
-  op = op || {};
-  var ctx = _resolveCompAndLayer({ compIndex: op.compIndex, compName: op.compName });
-  var comp = ctx.comp;
-  var changed = {};
-  if (typeof op.name        === 'string' && op.name.length) { comp.name = op.name; changed.name = comp.name; }
-  if (typeof op.width       === 'number' && op.width  > 0)  { comp.width  = op.width;  changed.width  = comp.width; }
-  if (typeof op.height      === 'number' && op.height > 0)  { comp.height = op.height; changed.height = comp.height; }
-  if (typeof op.frameRate   === 'number' && op.frameRate > 0)   { comp.frameRate = op.frameRate; changed.frameRate = comp.frameRate; }
-  if (typeof op.duration    === 'number' && op.duration > 0)    { comp.duration = op.duration; changed.duration = comp.duration; }
-  if (typeof op.pixelAspect === 'number' && op.pixelAspect > 0) { comp.pixelAspect = op.pixelAspect; changed.pixelAspect = comp.pixelAspect; }
-  if (_isArray(op.bgColor) && op.bgColor.length === 3) { comp.bgColor = op.bgColor; changed.bgColor = op.bgColor; }
-  if (typeof op.workAreaStart    === 'number') { comp.workAreaStart    = op.workAreaStart;    changed.workAreaStart    = comp.workAreaStart; }
-  if (typeof op.workAreaDuration === 'number' && op.workAreaDuration > 0) { comp.workAreaDuration = op.workAreaDuration; changed.workAreaDuration = comp.workAreaDuration; }
-  return {
-    comp: { id: _safeProp(comp, 'id', null), name: comp.name },
-    changed: changed
-  };
-}
-
-AEAgent.setCompositionProperties = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_setCompositionPropertiesOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
-// ── 7.7 Markers ───────────────────────────────────────────────────────────────
-
-function _buildMarkerValue(spec) {
-  var mv = new MarkerValue(typeof spec.comment === 'string' ? spec.comment : '');
-  if (typeof spec.duration   === 'number') mv.duration = spec.duration;
-  if (typeof spec.chapter    === 'string') mv.chapter  = spec.chapter;
-  if (typeof spec.url        === 'string') mv.url      = spec.url;
-  if (typeof spec.frameTarget === 'string') mv.frameTarget = spec.frameTarget;
-  if (typeof spec.cuePointName === 'string') mv.cuePointName = spec.cuePointName;
-  if (typeof spec.label === 'number' && spec.label >= 0 && spec.label <= 16) mv.label = spec.label;
-  return mv;
-}
-
-function _markerProperty(args, ctx) {
-  // If layer is specified → layer marker. Else comp marker.
-  if (ctx.layer) return ctx.layer.property('ADBE Marker');
-  return ctx.comp.markerProperty;
-}
-
-// op: { compIndex?|compName?, layerIndex?|layerName? (omit = comp marker),
-//       time, comment?, duration?, chapter?, url?, label?, frameTarget?, cuePointName? }
-function _addMarkerOne(op) {
-  op = op || {};
-  if (typeof op.time !== 'number') throw new Error('addMarker: time (seconds) required');
-  var ctx = _resolveCompAndLayer(op);
-  var prop = _markerProperty(op, ctx);
-  if (!prop) throw new Error('Marker property not available for this target.');
-  prop.setValueAtTime(op.time, _buildMarkerValue(op));
-  return {
-    target: ctx.layer ? { layer: { index: ctx.layer.index, name: ctx.layer.name } }
-                      : { comp:  { id: _safeProp(ctx.comp, 'id', null), name: ctx.comp.name } },
-    marker: {
-      time: op.time, comment: op.comment || '', duration: op.duration || 0,
-      chapter: op.chapter || '', url: op.url || '', label: typeof op.label === 'number' ? op.label : null
-    }
-  };
-}
-
-AEAgent.addMarker = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_addMarkerOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
 
 // ── 7.8 Masks ─────────────────────────────────────────────────────────────────
 
@@ -2542,42 +1763,12 @@ AEAgent.addTextAnimator = function (args) {
 
 // ── 7.10 Time Remap ───────────────────────────────────────────────────────────
 
-// op: { layerIndex?|layerName?, compIndex?|compName?, enabled: bool }
-function _setTimeRemappingOne(op) {
-  op = op || {};
-  if (typeof op.enabled !== 'boolean') throw new Error('setTimeRemapping: enabled (bool) required');
-  var ctx = _requireLayer(op);
-  var layer = ctx.layer;
-  if (!(layer instanceof AVLayer)) {
-    throw new Error('setTimeRemapping: target must be an AV layer (footage / pre-comp).');
-  }
-  layer.timeRemapEnabled = op.enabled;
-  return {
-    layer: { index: layer.index, name: layer.name },
-    timeRemapEnabled: layer.timeRemapEnabled
-  };
-}
-
-AEAgent.setTimeRemapping = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_setTimeRemappingOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
-
 // op: { layerIndex?|layerName?, compIndex?|compName?,
-//       keyframes: [{time, value}, …],
+//       keyframes: [{time, value, interpolation?}, …],
 //       replaceExisting?: bool (default false) }
 // Auto-enables timeRemapEnabled if not yet enabled — saves a tool call.
+// Per-keyframe `interpolation` applies ease right after setValueAtTime — saves
+// a second turn for smooth slow-motion/freeze-ramp animations.
 function _animateTimeRemapOne(op) {
   op = op || {};
   if (!_isArray(op.keyframes) || op.keyframes.length === 0) {
@@ -2603,7 +1794,18 @@ function _animateTimeRemapOne(op) {
       continue;
     }
     prop.setValueAtTime(k.time, k.value);
-    added.push({ time: k.time, value: k.value });
+    var entry = { time: k.time, value: k.value };
+    if (k.interpolation) {
+      var ki;
+      try { ki = prop.nearestKeyIndex(k.time); } catch (eN) { ki = null; }
+      if (ki !== null && ki >= 1 && ki <= prop.numKeys) {
+        _applyEaseToKey(prop, ki,
+          k.interpolation.type || 'easyEase',
+          k.interpolation.easeIn, k.interpolation.easeOut);
+        entry.interpolationType = String(k.interpolation.type || 'easyEase');
+      }
+    }
+    added.push(entry);
   }
   return {
     layer: { index: layer.index, name: layer.name },
@@ -2857,33 +2059,6 @@ AEAgent.getSelection = function () {
   }));
 };
 
-// Returns lightweight list of every CompItem in the project. Use
-// ae_get_comp_info for per-comp detail.
-AEAgent.listCompositions = function () {
-  var p = app.project;
-  var comps = [];
-  for (var i = 1; i <= p.numItems; i++) {
-    try {
-      var it = p.item(i);
-      if (it && it instanceof CompItem) {
-        comps.push({
-          itemIndex: i,
-          id:        _safeProp(it, 'id', null),
-          name:      _safeProp(it, 'name', '?'),
-          numLayers: _safeProp(it, 'numLayers', 0)
-        });
-      }
-    } catch (eC) {}
-  }
-  var active = app.project.activeItem;
-  return _okStr(_stringify({
-    activeId:   (active && active instanceof CompItem) ? _safeProp(active, 'id', null) : null,
-    activeName: (active && active instanceof CompItem) ? _safeProp(active, 'name', null) : null,
-    count:      comps.length,
-    compositions: comps
-  }));
-};
-
 // Helper: human-friendly kind string for a project item (folder/footage/comp).
 function _projectItemKindStr(item) {
   if (!item) return 'unknown';
@@ -2986,61 +2161,6 @@ AEAgent.getCompInfo = function (args) {
 };
 
 // Remove markers from a layer.
-// op: { layerIndex|layerName, compIndex?|compName?, mode: 'all'|'byTime'|'byIndex',
-//       time?, keyIndex?, tolerance? }
-function _removeMarkersOne(op) {
-  op = op || {};
-  var ctx = _requireLayer(op);
-  var mp = null;
-  try { mp = ctx.layer.property('ADBE Marker'); } catch (e) {}
-  if (!mp) throw new Error('removeMarkers: layer has no marker property');
-
-  var mode = op.mode || 'all';
-  var removed = 0;
-
-  if (mode === 'all') {
-    while (mp.numKeys > 0) {
-      try { mp.removeKey(1); removed++; } catch (e) { break; }
-    }
-  } else if (mode === 'byIndex') {
-    var ki = op.keyIndex;
-    if (typeof ki !== 'number' || ki < 1) throw new Error('removeMarkers: keyIndex required for mode "byIndex"');
-    try { mp.removeKey(ki); removed = 1; } catch (eIk) { throw new Error('removeMarkers: invalid keyIndex'); }
-  } else if (mode === 'byTime') {
-    if (typeof op.time !== 'number') throw new Error('removeMarkers: time required for mode "byTime"');
-    var tol = (typeof op.tolerance === 'number') ? op.tolerance : 0.05;
-    for (var i = mp.numKeys; i >= 1; i--) {
-      try {
-        var t = mp.keyTime(i);
-        if (Math.abs(t - op.time) <= tol) { mp.removeKey(i); removed++; }
-      } catch (eIt) {}
-    }
-  } else {
-    throw new Error('removeMarkers: mode must be "all", "byTime", or "byIndex"');
-  }
-
-  return {
-    layer: { index: ctx.layer.index, name: ctx.layer.name },
-    mode: mode,
-    removed: removed
-  };
-}
-
-AEAgent.removeMarkers = function (args) {
-  args = args || {};
-  var ops = args.operations;
-  if (!_isArray(ops) || ops.length === 0) return _errStr('operations: non-empty array required');
-  var results = [];
-  for (var i = 0; i < ops.length; i++) {
-    try { results.push(_removeMarkersOne(ops[i])); }
-    catch (e) {
-      return _errStrRollback('Batch failed at op ' + (i + 1) + '/' + ops.length + ': ' +
-                             (e && e.message || String(e)) +
-                             '. Nothing applied; fix and retry the whole batch.');
-    }
-  }
-  return _okStr(_stringify({ results: results, count: results.length }));
-};
 
 // Recursive walker that returns the full structural tree of a property —
 // matchName, name, kind (group/property), numKeys, optionally value. Used as
@@ -3143,4 +2263,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v34'; }
+function aeagent_loaded() { return 'aeagent_bridge_v35'; }

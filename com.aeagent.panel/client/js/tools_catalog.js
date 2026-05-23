@@ -63,7 +63,8 @@
       jsxMethod: 'getProjectSummary',
       title: 'AE: project summary',
       description: 'Returns a list of all project items (compositions, footage, ' +
-                   'folders) with their parameters. Read-only.',
+                   'folders) with their parameters — use this to discover what comps ' +
+                   'and footage exist in the project. Read-only.',
       inputSchema: function () { return {}; },
       labels: {
         active: function () { return 'Изучаю проект…'; },
@@ -116,22 +117,6 @@
       }
     },
     {
-      name: 'ae_list_compositions',
-      mutation: false,
-      category: 'GetInfo',
-      jsxMethod: 'listCompositions',
-      title: 'AE: list compositions',
-      description: 'Read-only. Lists every composition in the project — ' +
-                   '{itemIndex, id, name, numLayers}. Use this to discover ' +
-                   'what comps exist before zooming into one with ae_get_comp_info. ' +
-                   'Cheap call — does NOT include layers, fps, duration, etc.',
-      inputSchema: function () { return {}; },
-      labels: {
-        active: function () { return 'Список композиций…'; },
-        done:   function () { return 'Получен список композиций'; }
-      }
-    },
-    {
       name: 'ae_get_comp_info',
       mutation: false,
       category: 'GetInfo',
@@ -146,7 +131,7 @@
                    'NOTE on compIndex: it is the project-item-index — the position of the ' +
                    'item in the Project panel (compositions, footage, folders are all ' +
                    'numbered together). It is NOT "the Nth composition". If unsure of ' +
-                   'the right index, call ae_list_compositions first. ' +
+                   'the right index, call ae_get_project_summary first to see all items. ' +
                    'If the response has `resolved: false`, the requested item was not a ' +
                    'composition — pick an itemIndex from `available_compositions` and call again.',
       inputSchema: function (z) { return {
@@ -203,40 +188,6 @@
     },
 
     // ── Phase 5 — base writes ───────────────────────────────────────────────
-    {
-      name: 'ae_create_solid',
-      mutation: true,
-      category: 'Create',
-      jsxMethod: 'createSolid',
-      title: 'AE: create solid',
-      description: 'Creates one or more solid color layers. Pass an array of solids to create in `operations` — ' +
-                   'use multiple elements to batch independent creations in a single call. ' +
-                   'RGB values are 0..1 (NOT 0..255). Width/height/duration default to the target comp\'s values. ' +
-                   'The whole batch is atomic — if any element fails, nothing is applied.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          name:      z.string().describe('Layer name. Example: "BG Red"'),
-          r:         z.number().min(0).max(1).describe('Red channel 0..1'),
-          g:         z.number().min(0).max(1).describe('Green channel 0..1'),
-          b:         z.number().min(0).max(1).describe('Blue channel 0..1'),
-          width:     z.number().int().positive().optional().describe('Pixels. Defaults to comp width.'),
-          height:    z.number().int().positive().optional().describe('Pixels. Defaults to comp height.'),
-          duration:  z.number().positive().optional().describe('Seconds. Defaults to comp duration.'),
-          compName:  z.string().optional().describe('Target comp name. If omitted, uses active comp.'),
-          compIndex: z.number().int().positive().optional().describe('Target comp index (1-based).')
-        })).min(1).describe('Array of solids to create. One element = one solid. Batch independent solids in one call.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создаю солиды (' + n + ')…' : 'Создаю солид…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создано солидов: ' + n : 'Создан солид';
-        }
-      }
-    },
     {
       name: 'ae_set_property',
       mutation: true,
@@ -416,66 +367,6 @@
       }
     },
     {
-      name: 'ae_create_null',
-      mutation: true,
-      category: 'Create',
-      jsxMethod: 'createNull',
-      title: 'AE: create null',
-      description: 'Creates one or more null layers — invisible 100x100 layers typically used as ' +
-                   'parents or rig controls. Batch independent nulls via `operations`. ' +
-                   'Set parent on other layers via ae_set_layer_parent. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          name:      z.string().optional(),
-          position:  z.array(z.number()).length(2).optional(),
-          startTime: z.number().optional(),
-          duration:  z.number().positive().optional(),
-          compName:  z.string().optional(),
-          compIndex: z.number().int().positive().optional()
-        })).min(1).describe('Array of nulls to create.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создаю null\'ы (' + n + ')…' : 'Создаю null…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создано null\'ов: ' + n : 'Создан null';
-        }
-      }
-    },
-    {
-      name: 'ae_create_adjustment',
-      mutation: true,
-      category: 'Create',
-      jsxMethod: 'createAdjustment',
-      title: 'AE: create adjustment layer',
-      description: 'Creates one or more adjustment layers (transparent layers that apply effects to ' +
-                   'all layers below them). Batch independent adjustments via `operations`. ' +
-                   'Default size = comp size, default duration = comp duration. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          name:      z.string().optional().describe('Default "Adjustment Layer".'),
-          size:      z.array(z.number().positive()).length(2).optional().describe('[w,h]. Default = comp size.'),
-          startTime: z.number().optional(),
-          duration:  z.number().positive().optional(),
-          compName:  z.string().optional(),
-          compIndex: z.number().int().positive().optional()
-        })).min(1).describe('Array of adjustment layers to create.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создаю adjustment\'ы (' + n + ')…' : 'Создаю adjustment…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создано adjustment\'ов: ' + n : 'Создан adjustment';
-        }
-      }
-    },
-    {
       name: 'ae_create_camera',
       mutation: true,
       category: '3D',
@@ -544,303 +435,6 @@
       }
     },
 
-    // ── 7.2 Layer management ─────────────────────────────────────────────────
-    {
-      name: 'ae_duplicate_layer',
-      mutation: true,
-      category: 'Base',
-      jsxMethod: 'duplicateLayer',
-      title: 'AE: duplicate layer',
-      description: 'Duplicates one or more layers. Batch via `operations`. The new layer appears ' +
-                   'directly above the source. Optional newName overrides the auto-generated "<name> 2" name. ' +
-                   'Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional(),
-          newName:    z.string().optional().describe('Optional new name for the duplicate.')
-        })).min(1).describe('Array of duplications.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Дублирую слои (' + n + ')…' : 'Дублирую слой…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Дублировано слоёв: ' + n : 'Дублирован слой';
-        }
-      }
-    },
-    {
-      name: 'ae_delete_layer',
-      mutation: true,
-      category: 'Base',
-      jsxMethod: 'deleteLayer',
-      title: 'AE: delete layer',
-      description: 'Removes one or more layers. Batch via `operations`. Reversible via Ctrl+Z. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
-        })).min(1).describe('Array of deletions.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Удаляю слои (' + n + ')…' : 'Удаляю слой…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Удалено слоёв: ' + n : 'Удалён слой';
-        }
-      }
-    },
-    {
-      name: 'ae_reorder_layer',
-      mutation: true,
-      category: 'Base',
-      jsxMethod: 'reorderLayer',
-      title: 'AE: reorder layer',
-      description: 'Reorders one or more layers in the comp\'s layer stack. Batch via `operations`. ' +
-                   'position: "beginning" (top), "end" (bottom), "before" (above ref), "after" (below ref). ' +
-                   'For "before"/"after" you MUST pass refLayerIndex or refLayerName. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          layerIndex:    z.number().int().positive().optional(),
-          layerName:     z.string().optional(),
-          compName:      z.string().optional(),
-          compIndex:     z.number().int().positive().optional(),
-          position:      z.enum(['beginning', 'end', 'before', 'after']),
-          refLayerIndex: z.number().int().positive().optional(),
-          refLayerName:  z.string().optional()
-        })).min(1).describe('Array of reorderings.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Переставляю слои (' + n + ')…' : 'Переставляю слой…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Переставлено слоёв: ' + n : 'Переставлен слой';
-        }
-      }
-    },
-    {
-      name: 'ae_set_layer_blend_mode',
-      mutation: true,
-      category: 'Base',
-      jsxMethod: 'setLayerBlendMode',
-      title: 'AE: set blend mode',
-      description: 'Sets blend modes on layers. Batch via `operations`. Common values: ' +
-                   'normal, multiply, screen, overlay, add, subtract, difference, ' +
-                   'darken, lighten, colorBurn, colorDodge, softLight, hardLight, ' +
-                   'hue, saturation, color, luminosity. Case-insensitive. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          blendMode:  z.string().describe('e.g. "multiply", "screen", "overlay".'),
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
-        })).min(1).describe('Array of blend-mode changes.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Меняю blend mode (' + n + ')…' : 'Меняю blend mode…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Изменено blend mode: ' + n : 'Изменён blend mode';
-        }
-      }
-    },
-    {
-      name: 'ae_set_layer_parent',
-      mutation: true,
-      category: 'Base',
-      jsxMethod: 'setLayerParent',
-      title: 'AE: set layer parent',
-      description: 'Parents layers to other layers (use parentLayerIndex or parentLayerName). ' +
-                   'Pass unparent=true to remove parenting. A layer cannot be its own parent. ' +
-                   'Batch via `operations`. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          layerIndex:       z.number().int().positive().optional(),
-          layerName:        z.string().optional(),
-          compName:         z.string().optional(),
-          compIndex:        z.number().int().positive().optional(),
-          parentLayerIndex: z.number().int().positive().optional(),
-          parentLayerName:  z.string().optional(),
-          unparent:         z.boolean().optional().describe('Pass true to clear the parent.')
-        })).min(1).describe('Array of parent assignments.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Задаю родителя (' + n + ')…' : 'Задаю родителя…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Задано родителей: ' + n : 'Задан родитель';
-        }
-      }
-    },
-    {
-      name: 'ae_set_layer_visibility',
-      mutation: true,
-      category: 'Base',
-      jsxMethod: 'setLayerVisibility',
-      title: 'AE: layer visibility / solo / shy / lock',
-      description: 'Toggles layer visibility flags. Batch via `operations`. Pass only the keys you want ' +
-                   'to change — others are left untouched. enabled=eye icon, solo=Solo, shy=Shy, locked=Lock. ' +
-                   'Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional(),
-          enabled:    z.boolean().optional(),
-          solo:       z.boolean().optional(),
-          shy:        z.boolean().optional(),
-          locked:     z.boolean().optional()
-        })).min(1).describe('Array of visibility changes.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Меняю видимость (' + n + ')…' : 'Меняю видимость…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Изменено видимости: ' + n : 'Изменена видимость';
-        }
-      }
-    },
-    {
-      name: 'ae_set_track_matte',
-      mutation: true,
-      category: 'Base',
-      jsxMethod: 'setTrackMatte',
-      title: 'AE: set track matte',
-      description: 'Sets track matte mode on layers. Batch via `operations`. The matte SOURCE is ' +
-                   'the layer directly above each target in the stack. mode: none (off), alpha, ' +
-                   'alphaInverted, luma, lumaInverted. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          mode:       z.enum(['none', 'alpha', 'alphaInverted', 'luma', 'lumaInverted']),
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
-        })).min(1).describe('Array of track-matte assignments.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Применяю track matte (' + n + ')…' : 'Применяю track matte…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Применено track matte: ' + n : 'Применён track matte';
-        }
-      }
-    },
-    {
-      name: 'ae_set_motion_blur',
-      mutation: true,
-      category: 'Base',
-      jsxMethod: 'setMotionBlur',
-      title: 'AE: toggle motion blur',
-      description: 'Toggles motion blur on layers. Batch via `operations`. Note: comp-level motion ' +
-                   'blur must also be enabled for this to render visibly. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          enabled:    z.boolean(),
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
-        })).min(1).describe('Array of motion-blur toggles.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Переключаю motion blur (' + n + ')…' : 'Переключаю motion blur…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Переключено motion blur: ' + n : 'Переключён motion blur';
-        }
-      }
-    },
-    {
-      name: 'ae_set_3d_layer',
-      mutation: true,
-      category: '3D',
-      jsxMethod: 'setThreeDLayer',
-      title: 'AE: toggle 3D layer',
-      description: 'Toggles the 3D switch on layers. Batch via `operations`. Only AV / Text / Shape ' +
-                   'layers support this. Cameras and lights are inherently 3D. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          enabled:    z.boolean(),
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
-        })).min(1).describe('Array of 3D toggles.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Переключаю 3D (' + n + ')…' : 'Переключаю 3D-слой…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Переключено 3D-слоёв: ' + n : 'Переключён 3D-слой';
-        }
-      }
-    },
-    {
-      name: 'ae_center_layers',
-      mutation: true,
-      category: 'Base',
-      jsxMethod: 'centerLayers',
-      title: 'AE: center layers',
-      description: 'Centers layers to comp center. Batch via `operations`. Each operation: ' +
-                   'scope = "layer" (single — use layerIndex/layerName), "selected" (currently selected), ' +
-                   '"all" (every layer in comp). axis: "x", "y", "both" (default). Preserves Z for 3D layers. ' +
-                   'Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          scope:      z.enum(['layer', 'selected', 'all']).optional().describe('Default "layer" if layerIndex/Name passed, else "all".'),
-          axis:       z.enum(['x', 'y', 'both']).optional().describe('Default "both".'),
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
-        })).min(1).describe('Array of centerings.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Центрирую (' + n + ')…' : 'Центрирую слои…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Центрировано: ' + n : 'Центрированы слои';
-        }
-      }
-    },
-
     // ── 7.3 Keyframes ────────────────────────────────────────────────────────
     {
       name: 'ae_set_keyframe',
@@ -848,115 +442,62 @@
       category: 'Animation',
       jsxMethod: 'setKeyframe',
       title: 'AE: set keyframe',
-      description: 'Sets one or more keyframes on properties. Batch via `operations` — this is the ' +
-                   'primary way to lay down N keyframes for an animation in a single call. ' +
-                   'propertyPath uses the same dotted form as ae_set_property. ' +
-                   'time is in seconds. value matches the property type (number/[x,y]/[x,y,z]/[r,g,b]). ' +
-                   'If a keyframe already exists at that time, it is updated; otherwise a new one is created. ' +
-                   'Whole batch is atomic — one failed keyframe rolls back the entire batch.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          propertyPath: z.string().describe('Dotted path. Example: "Transform.Position"'),
-          time:         z.number().describe('Time in seconds.'),
-          value:        z.any().describe('New keyframe value. Must match property type.'),
-          layerIndex:   z.number().int().positive().optional(),
-          layerName:    z.string().optional(),
-          compName:     z.string().optional(),
-          compIndex:    z.number().int().positive().optional()
-        })).min(1).describe('Array of keyframes to set.')
-      }; },
+      description: 'Creates/updates keyframes and/or configures their interpolation (ease). ' +
+                   'Batch via `operations`. Three modes per op:\n' +
+                   '1) Set value: pass `value` + `time`. Optionally include `interpolation` to ease ' +
+                   'the new keyframe in the same call (saves a second turn for the common animation flow).\n' +
+                   '2) Configure ease on existing keyframe: pass `interpolation` + `time` or `keyIndex` (no `value`).\n' +
+                   '3) Apply ease to ALL keyframes on a property: pass `applyToAll: true` + `interpolation`.\n' +
+                   'propertyPath uses the same dotted form as ae_set_property. time is in seconds. ' +
+                   'value matches the property type (number/[x,y]/[x,y,z]/[r,g,b]). ' +
+                   'interpolation.type: "easyEase" (F9), "easyEaseIn", "easyEaseOut", "linear", "hold". ' +
+                   'For fine-tuning bezier, optionally pass interpolation.easeIn/easeOut {speed, influence} ' +
+                   '(influence 0.1..100, F9 default = 33.333). Whole batch is atomic.',
+      inputSchema: function (z) {
+        var easeSpec = z.object({
+          speed:     z.number(),
+          influence: z.number().min(0.1).max(100)
+        });
+        var interpolationSpec = z.object({
+          type:    z.enum(['easyEase', 'easyEaseIn', 'easyEaseOut', 'linear', 'hold']),
+          easeIn:  easeSpec.optional(),
+          easeOut: easeSpec.optional()
+        });
+        return {
+          operations: z.array(z.object({
+            propertyPath:  z.string().describe('Dotted path. Example: "Transform.Position"'),
+            time:          z.number().optional().describe('Time in seconds. Required when setting value, or to locate keyframe.'),
+            value:         z.any().optional().describe('New keyframe value (matches property type). Omit when only configuring ease.'),
+            keyIndex:      z.number().int().positive().optional().describe('1-based keyframe index — alternative to time when configuring ease only.'),
+            interpolation: interpolationSpec.optional().describe('Optional ease curve. Applied after setValueAtTime, or alone on existing keyframe.'),
+            applyToAll:    z.boolean().optional().describe('With interpolation: applies ease to every keyframe on the property (F9-on-all).'),
+            layerIndex:    z.number().int().positive().optional(),
+            layerName:     z.string().optional(),
+            compName:      z.string().optional(),
+            compIndex:     z.number().int().positive().optional()
+          })).min(1).describe('Array of keyframe operations.')
+        };
+      },
       labels: {
         active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Ставлю keyframes (' + n + ')…' : 'Ставлю keyframe…';
+          var ops = (a && a.operations) || [];
+          var n = ops.length;
+          var anyValue = false;
+          for (var i = 0; i < ops.length; i++) {
+            if (ops[i].value !== undefined) { anyValue = true; break; }
+          }
+          if (anyValue) return n > 1 ? 'Ставлю keyframes (' + n + ')…' : 'Ставлю keyframe…';
+          return n > 1 ? 'Настраиваю keyframes (' + n + ')…' : 'Настраиваю keyframe…';
         },
         done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Поставлено keyframes: ' + n : 'Поставлен keyframe';
-        }
-      }
-    },
-    {
-      name: 'ae_set_keyframe_interpolation',
-      mutation: true,
-      category: 'Animation',
-      jsxMethod: 'setKeyframeInterpolation',
-      title: 'AE: set keyframe interpolation',
-      description: 'Sets the interpolation type and (optionally) ease curve on existing keyframes. ' +
-                   'Batch via `operations`. Locate each keyframe by `time` (nearestKeyIndex) or ' +
-                   '`keyIndex` (1-based). type covers both ease presets and non-ease types: ' +
-                   '"easyEase" (F9 — both sides), "easyEaseIn", "easyEaseOut", ' +
-                   '"linear" (no curve), "hold" (no interpolation, instant snap). ' +
-                   'For fine-tuning bezier curves, optionally pass easeIn/easeOut {speed, influence}. ' +
-                   'influence 0.1..100 (F9 default = 33.333). Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          propertyPath: z.string().describe('Dotted path. Example: "Transform.Position"'),
-          type:         z.enum(['easyEase', 'easyEaseIn', 'easyEaseOut', 'linear', 'hold']),
-          time:         z.number().optional().describe('Time in seconds — finds nearest key.'),
-          keyIndex:     z.number().int().positive().optional().describe('1-based keyframe index.'),
-          easeIn:       z.object({
-            speed:     z.number().describe('Velocity at the keyframe; 0 = standard.'),
-            influence: z.number().min(0.1).max(100).describe('Curve shape, 0.1..100. F9 default = 33.333.')
-          }).optional().describe('Override the in-side ease curve.'),
-          easeOut:      z.object({
-            speed:     z.number(),
-            influence: z.number().min(0.1).max(100)
-          }).optional().describe('Override the out-side ease curve.'),
-          layerIndex:   z.number().int().positive().optional(),
-          layerName:    z.string().optional(),
-          compName:     z.string().optional(),
-          compIndex:    z.number().int().positive().optional()
-        })).min(1).describe('Array of easing operations.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Настраиваю интерполяцию (' + n + ')…' : 'Настраиваю интерполяцию…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Настроена интерполяция: ' + n : 'Настроена интерполяция';
-        }
-      }
-    },
-    {
-      name: 'ae_apply_easy_ease',
-      mutation: true,
-      category: 'Animation',
-      jsxMethod: 'applyEasyEase',
-      title: 'AE: apply easy ease to all keyframes',
-      description: 'Shortcut to apply easy-ease to ALL existing keyframes on a property at once ' +
-                   '(the F9 equivalent for the whole timeline). Batch via `operations`. ' +
-                   'type: "easyEase" (default — both sides), "easyEaseIn", "easyEaseOut". ' +
-                   'Optionally pass easeIn/easeOut {speed, influence} to override F9 defaults. ' +
-                   'Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          propertyPath: z.string().describe('Dotted path. Example: "Transform.Position"'),
-          type:         z.enum(['easyEase', 'easyEaseIn', 'easyEaseOut']).optional().describe('Default "easyEase".'),
-          easeIn:       z.object({
-            speed:     z.number(),
-            influence: z.number().min(0.1).max(100)
-          }).optional().describe('Override in-side ease for all keyframes.'),
-          easeOut:      z.object({
-            speed:     z.number(),
-            influence: z.number().min(0.1).max(100)
-          }).optional().describe('Override out-side ease for all keyframes.'),
-          layerIndex:   z.number().int().positive().optional(),
-          layerName:    z.string().optional(),
-          compName:     z.string().optional(),
-          compIndex:    z.number().int().positive().optional()
-        })).min(1).describe('Array of easy-ease applications.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Применяю easy ease (' + n + ')…' : 'Применяю easy ease…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Применено easy ease: ' + n : 'Применён easy ease';
+          var ops = (a && a.operations) || [];
+          var n = ops.length;
+          var anyValue = false;
+          for (var i = 0; i < ops.length; i++) {
+            if (ops[i].value !== undefined) { anyValue = true; break; }
+          }
+          if (anyValue) return n > 1 ? 'Поставлено keyframes: ' + n : 'Поставлен keyframe';
+          return n > 1 ? 'Настроено keyframes: ' + n : 'Настроен keyframe';
         }
       }
     },
@@ -974,8 +515,8 @@
                    '(display name) OR generic `identifier` (tried as both). ' +
                    'Optional `settings` — a {propertyName: value} dict applied right after creation. ' +
                    'Use ae_list_available_effects if unsure of the matchName. ' +
-                   'USE THIS (not ae_apply_effect_template) whenever the user specifies ANY custom value. ' +
-                   'Whole batch is atomic.',
+                   'For "add this effect with defaults" cases, just pass the matchName with the values you want — ' +
+                   'no separate template tool exists. Whole batch is atomic.',
       inputSchema: function (z) { return {
         operations: z.array(z.object({
           matchName:  z.string().optional().describe('Stable internal name. Preferred. e.g. "ADBE Gaussian Blur 2".'),
@@ -1000,77 +541,6 @@
           if (ops.length > 1) return 'Применено эффектов: ' + ops.length;
           var n = effectFriendlyName(ops[0] || {});
           return 'Применён эффект' + (n ? ' «' + n + '»' : '');
-        }
-      }
-    },
-    {
-      name: 'ae_apply_effect_template',
-      mutation: true,
-      category: 'Effects',
-      jsxMethod: 'applyEffectTemplate',
-      title: 'AE: apply effect template',
-      description: 'Applies curated effect presets WITH GENERIC DEFAULTS. Batch via `operations`. ' +
-                   'Use this only when the user just names the effect ("добавь drop shadow", "сделай glow") ' +
-                   'WITHOUT specifying any custom value. If the user gives a specific value, use ae_apply_effect ' +
-                   'with `settings` instead. ' +
-                   'Available templates: gaussian-blur, directional-blur, drop-shadow, glow, ' +
-                   'brightness-contrast, curves, color-balance, text-pop, cinematic-look. ' +
-                   'Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          template:       z.enum([
-            'gaussian-blur', 'directional-blur', 'drop-shadow', 'glow',
-            'brightness-contrast', 'curves', 'color-balance',
-            'text-pop', 'cinematic-look'
-          ]),
-          customSettings: z.record(z.any()).optional().describe('Override settings for the LAST effect of the template.'),
-          layerIndex:     z.number().int().positive().optional(),
-          layerName:      z.string().optional(),
-          compName:       z.string().optional(),
-          compIndex:      z.number().int().positive().optional()
-        })).min(1).describe('Array of template applications.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Применяю пресеты (' + n + ')…' : 'Применяю пресет…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Применено пресетов: ' + n : 'Применён пресет';
-        }
-      }
-    },
-    {
-      name: 'ae_remove_effect',
-      mutation: true,
-      category: 'Effects',
-      jsxMethod: 'removeEffect',
-      title: 'AE: remove effect',
-      description: 'Removes effects from layers. Batch via `operations`. Each operation removes one ' +
-                   'effect (by index/name/matchName) or ALL effects when removeAll=true. ' +
-                   'Pass exactly one of effectIndex/effectName/effectMatchName, OR removeAll: true. ' +
-                   'Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          effectIndex:     z.number().int().positive().optional(),
-          effectName:      z.string().optional(),
-          effectMatchName: z.string().optional(),
-          removeAll:       z.boolean().optional().describe('Remove every effect on the layer.'),
-          layerIndex:      z.number().int().positive().optional(),
-          layerName:       z.string().optional(),
-          compName:        z.string().optional(),
-          compIndex:       z.number().int().positive().optional()
-        })).min(1).describe('Array of effect removals.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Убираю эффекты (' + n + ')…' : 'Убираю эффект…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Убрано эффектов: ' + n : 'Убран эффект';
         }
       }
     },
@@ -1112,29 +582,6 @@
       }
     },
     {
-      name: 'ae_list_layer_effects',
-      mutation: false,
-      category: 'Effects & GetInfo',
-      jsxMethod: 'listLayerEffects',
-      title: 'AE: list layer effects',
-      description: 'Read-only: returns the recursive tree of effects on a layer with ' +
-                   'each property\'s name, matchName, value, numKeys, and expression (if any). ' +
-                   'Use this to see what effects are already applied before tweaking. ' +
-                   'includeValues defaults to true; maxDepth defaults to 2 (effect → its props).',
-      inputSchema: function (z) { return {
-        includeValues: z.boolean().optional().describe('Include current property values. Default true.'),
-        maxDepth:      z.number().int().min(1).max(5).optional().describe('Recursion depth. Default 2.'),
-        layerIndex:    z.number().int().positive().optional(),
-        layerName:     z.string().optional(),
-        compName:      z.string().optional(),
-        compIndex:     z.number().int().positive().optional()
-      }; },
-      labels: {
-        active: function () { return 'Читаю эффекты слоя…'; },
-        done:   function () { return 'Прочитаны эффекты слоя'; }
-      }
-    },
-    {
       name: 'ae_list_available_effects',
       mutation: false,
       category: 'Effects & GetInfo',
@@ -1154,116 +601,6 @@
       }
     },
 
-    // ── 7.6 Compositions ─────────────────────────────────────────────────────
-    {
-      name: 'ae_create_composition',
-      mutation: true,
-      category: 'Composition & Create',
-      jsxMethod: 'createComposition',
-      title: 'AE: create composition',
-      description: 'Creates one or more new compositions in the project. Batch independent comps ' +
-                   'via `operations`. Required: name, width, height (px). Optional: frameRate ' +
-                   '(default 30), duration (default 10s), pixelAspect (default 1), bgColor [r,g,b 0..1], ' +
-                   'openInPanel (open the new comp in the Composition panel after creation). ' +
-                   'Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          name:        z.string().describe('Comp name. Example: "Main"'),
-          width:       z.number().int().positive().describe('Pixels.'),
-          height:      z.number().int().positive().describe('Pixels.'),
-          frameRate:   z.number().positive().optional().describe('FPS. Default 30.'),
-          duration:    z.number().positive().optional().describe('Seconds. Default 10.'),
-          pixelAspect: z.number().positive().optional().describe('Default 1 (square).'),
-          bgColor:     z.array(z.number().min(0).max(1)).length(3).optional().describe('[r,g,b] 0..1.'),
-          openInPanel: z.boolean().optional().describe('Open in Composition viewer after creation.')
-        })).min(1).describe('Array of compositions to create.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создаю композиции (' + n + ')…' : 'Создаю композицию…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создано композиций: ' + n : 'Создана композиция';
-        }
-      }
-    },
-    {
-      name: 'ae_set_composition_properties',
-      mutation: true,
-      category: 'Composition',
-      jsxMethod: 'setCompositionProperties',
-      title: 'AE: set composition properties',
-      description: 'Updates one or more comps\' properties. Batch via `operations`. ' +
-                   'Each operation: name, dimensions, fps, duration, pixelAspect, bgColor, work area. ' +
-                   'Pass only the keys you want changed. Defaults to active comp if compIndex/compName omitted. ' +
-                   'Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          compIndex:        z.number().int().positive().optional(),
-          compName:         z.string().optional(),
-          name:             z.string().optional(),
-          width:            z.number().int().positive().optional(),
-          height:           z.number().int().positive().optional(),
-          frameRate:        z.number().positive().optional(),
-          duration:         z.number().positive().optional(),
-          pixelAspect:      z.number().positive().optional(),
-          bgColor:          z.array(z.number().min(0).max(1)).length(3).optional(),
-          workAreaStart:    z.number().min(0).optional().describe('Work area start in seconds.'),
-          workAreaDuration: z.number().positive().optional().describe('Work area duration in seconds.')
-        })).min(1).describe('Array of composition updates.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Настраиваю композиции (' + n + ')…' : 'Настраиваю композицию…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Настроено композиций: ' + n : 'Настроена композиция';
-        }
-      }
-    },
-
-    // ── 7.7 Markers ──────────────────────────────────────────────────────────
-    {
-      name: 'ae_add_marker',
-      mutation: true,
-      category: 'Markers',
-      jsxMethod: 'addMarker',
-      title: 'AE: add marker',
-      description: 'Adds one or more markers to layer timelines OR to comp timelines. ' +
-                   'Batch via `operations` — use this for chapter tables, music beat markers, ' +
-                   'scene boundaries. Per operation: if layerIndex/layerName is passed → layer marker; ' +
-                   'else → comp marker. Required: time (in seconds). ' +
-                   'Optional: comment, duration (span marker), chapter, url, label (0..16 colour). ' +
-                   'Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          time:       z.number().describe('Time in seconds.'),
-          comment:    z.string().optional(),
-          duration:   z.number().min(0).optional().describe('Span duration. 0 = point marker (default).'),
-          chapter:    z.string().optional(),
-          url:        z.string().optional(),
-          label:      z.number().int().min(0).max(16).optional().describe('Label colour, 0..16.'),
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
-        })).min(1).describe('Array of markers to add.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Добавляю маркеры (' + n + ')…' : 'Добавляю маркер…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Добавлено маркеров: ' + n : 'Добавлен маркер';
-        }
-      }
-    },
 
     // ── 7.8 Masks ────────────────────────────────────────────────────────────
     {
@@ -1492,70 +829,8 @@
       }
     },
 
-    {
-      name: 'ae_remove_markers',
-      mutation: true,
-      category: 'Markers',
-      jsxMethod: 'removeMarkers',
-      title: 'AE: remove markers',
-      description: 'Removes markers from layers. Batch via `operations`. Each operation\'s mode: ' +
-                   '"all" (clear every marker — default), "byTime" (markers near `time` ± `tolerance` ' +
-                   'seconds, default 0.05s), "byIndex" (single marker by 1-based `keyIndex`). ' +
-                   'Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          mode:       z.enum(['all','byTime','byIndex']).optional().describe('Default "all".'),
-          time:       z.number().optional().describe('Required for mode "byTime".'),
-          tolerance:  z.number().min(0).optional().describe('Seconds, default 0.05.'),
-          keyIndex:   z.number().int().positive().optional().describe('Required for mode "byIndex".'),
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
-        })).min(1).describe('Array of marker removals.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Удаляю маркеры (' + n + ')…' : 'Удаляю маркеры…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Удалено наборов маркеров: ' + n : 'Удалены маркеры';
-        }
-      }
-    },
 
     // ── 7.10 Time Remap ──────────────────────────────────────────────────────
-    {
-      name: 'ae_set_time_remapping',
-      mutation: true,
-      category: 'Timeremap',
-      jsxMethod: 'setTimeRemapping',
-      title: 'AE: toggle time remap',
-      description: 'Toggles `timeRemapEnabled` on AV layers. Batch via `operations`. Must be enabled ' +
-                   'BEFORE you can animate Time Remap. ae_animate_time_remap auto-enables it for you, ' +
-                   'so use this only to disable. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          enabled:    z.boolean(),
-          layerIndex: z.number().int().positive().optional(),
-          layerName:  z.string().optional(),
-          compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
-        })).min(1).describe('Array of time-remap toggles.')
-      }; },
-      labels: {
-        active: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Переключаю time remap (' + n + ')…' : 'Переключаю time remap…';
-        },
-        done: function (a) {
-          var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Переключено time remap: ' + n : 'Переключён time remap';
-        }
-      }
-    },
     {
       name: 'ae_animate_time_remap',
       mutation: true,
@@ -1565,24 +840,37 @@
       description: 'Sets keyframes on Time Remap properties — slow-motion, speed-up, freeze-frame, ' +
                    'scrubbing. Batch via `operations` (each operation animates one layer\'s Time Remap). ' +
                    'Auto-enables timeRemapEnabled if not yet on. ' +
-                   'Each operation\'s keyframes: array of {time, value}: time = comp time (s), ' +
-                   'value = source time mapping. ' +
+                   'Each operation\'s keyframes: array of {time, value, interpolation?}: ' +
+                   'time = comp time (s), value = source time mapping, ' +
+                   'optional interpolation = ease curve applied to that keyframe (saves a second turn for smooth ramps). ' +
                    'Examples: [{time:0,value:0},{time:2,value:1}] = 50% speed. ' +
                    '[{time:0,value:0},{time:1,value:0}] = freeze first second. ' +
                    'replaceExisting=true wipes prior keyframes first. Whole batch is atomic.',
-      inputSchema: function (z) { return {
-        operations: z.array(z.object({
-          keyframes: z.array(z.object({
-            time:  z.number().describe('Comp time (s) where the keyframe is placed.'),
-            value: z.number().describe('Source time (s) playing at that comp time.')
-          })).min(1),
-          replaceExisting: z.boolean().optional().describe('Clear prior Time Remap keys first.'),
-          layerIndex:      z.number().int().positive().optional(),
-          layerName:       z.string().optional(),
-          compName:        z.string().optional(),
-          compIndex:       z.number().int().positive().optional()
-        })).min(1).describe('Array of time-remap animations.')
-      }; },
+      inputSchema: function (z) {
+        var easeSpec = z.object({
+          speed:     z.number(),
+          influence: z.number().min(0.1).max(100)
+        });
+        var interpolationSpec = z.object({
+          type:    z.enum(['easyEase', 'easyEaseIn', 'easyEaseOut', 'linear', 'hold']),
+          easeIn:  easeSpec.optional(),
+          easeOut: easeSpec.optional()
+        });
+        return {
+          operations: z.array(z.object({
+            keyframes: z.array(z.object({
+              time:          z.number().describe('Comp time (s) where the keyframe is placed.'),
+              value:         z.number().describe('Source time (s) playing at that comp time.'),
+              interpolation: interpolationSpec.optional().describe('Optional ease curve on this keyframe.')
+            })).min(1),
+            replaceExisting: z.boolean().optional().describe('Clear prior Time Remap keys first.'),
+            layerIndex:      z.number().int().positive().optional(),
+            layerName:       z.string().optional(),
+            compName:        z.string().optional(),
+            compIndex:       z.number().int().positive().optional()
+          })).min(1).describe('Array of time-remap animations.')
+        };
+      },
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;

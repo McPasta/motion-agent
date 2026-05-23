@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.0.9)
+# AE-AI-Agent — техническое описание плагина (v1.0.10)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -209,7 +209,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── .topbar
 │   ├── ☰ menu
 │   ├── .logo-lock        логотип + название «AE-AI-Agent»
-│   ├── .ver              бейдж версии «v1.0.9»
+│   ├── .ver              бейдж версии «v1.0.10»
 │   └── newChatBtn        + (правый край)
 ├── .body
 │   ├── #state-probing       boot: probe Claude binary
@@ -795,62 +795,39 @@ Read-only tools оставлены single-call — они вызываются �
 
 ## §12. Полный каталог tools
 
+Текущий каталог — **24 инструмента**. Удалены все тривиальные wrapper'ы, которые агент может покрыть скриптом через `ae_eval_jsx` (creates солидов/null/adjustment/композиций, duplicate/delete/reorder/parent/center layers, remove_effect, add_marker/remove_markers, set_composition_properties), и все дубликаты, которые `ae_set_property` маршрутизирует напрямую через whitelist (`enabled`/`solo`/`shy`/`locked`, `motionBlur`, `threeDLayer`, `timeRemapEnabled`, `blendingMode`, `trackMatteType` — последние два с auto-resolve `string → enum`). Также убран `ae_apply_effect_template` (пресеты не нужны — агент использует `ae_apply_effect` с явными settings), `ae_list_compositions` (поглощено `ae_get_project_summary`), `ae_list_layer_effects` (поглощено `ae_get_layer_info` с `include:{effects:true}`).
+
 ### Read-only исследование
-- `ae_get_project_summary` — список всех project items с метаданными.
+- `ae_get_project_summary` — список всех project items с метаданными. Также используется для discovery композиций.
 - `ae_get_comp_info` — детальная инфа об одной композиции (без аргументов = active comp). Слои с пометкой `isPrecomp`/`sourceCompName`.
-- `ae_list_compositions` — лёгкий список всех CompItem'ов.
-- `ae_get_layer_info` — инфа о слое с opt-in флагами `include: {transform, effects, masks, text, timeRemap, audio, keyframes, expressions}`. Без флагов — лёгкий base.
+- `ae_get_layer_info` — инфа о слое с opt-in флагами `include: {transform, effects, masks, text, timeRemap, audio, keyframes, expressions}`. Без флагов — лёгкий base. Эффекты со свойствами достаются через `include:{effects:true}`.
 - `ae_get_selection` — что выделено в timeline. Зовётся когда юзер пишет «эти слои», «выделенный».
-- `ae_dump_property_tree` — рекурсивный дамп property-tree для discovery (когда не уверен в путях). Read-only «рентген».
-- `ae_list_layer_effects` — текущие эффекты на слое.
+- `ae_dump_property_tree` — рекурсивный дамп property-tree для discovery (когда не уверен в путях). Read-only «рентген», возвращает matchName + capability-флаги.
 - `ae_list_available_effects` — каталог установленных в AE эффектов (built-ins + 3rd-party).
 - `ae_get_mask_info` — snapshot маски или их список.
 
-### Создание слоёв
-- `ae_create_solid` — solid с RGB 0..1.
-- `ae_create_text` — text layer (PostScript font names; alignment).
-- `ae_create_shape` — rectangle / ellipse / polygon / star.
-- `ae_create_null`.
-- `ae_create_adjustment`.
-- `ae_create_camera` — one/two-node, zoom в pixels.
-- `ae_create_light` — parallel/spot/point/ambient.
+### Создание слоёв (только сложные, которые без tool'а агент сделает с ошибкой)
+- `ae_create_text` — text layer (TextDocument round-trip; PostScript font names; alignment-enum). Без tool'а агент промахнётся с первого раза.
+- `ae_create_shape` — rectangle / ellipse / polygon / star (matchName-плумбинг, type-quirk для звезды).
+- `ae_create_camera` — one/two-node, zoom в pixels, pointOfInterest через Anchor (AE quirk).
+- `ae_create_light` — parallel/spot/point/ambient. Использует direct attribute `light.lightType` (а не matchName, который у LightType не существует).
 
-### Управление слоями
-- `ae_duplicate_layer`.
-- `ae_delete_layer`.
-- `ae_reorder_layer` — beginning/end/before/after.
-- `ae_set_layer_blend_mode`.
-- `ae_set_layer_parent` — `unparent: true` для разлинковки.
-- `ae_set_layer_visibility` — eye/solo/shy/lock.
-- `ae_set_track_matte` — none/alpha/alphaInverted/luma/lumaInverted.
-- `ae_set_motion_blur`.
-- `ae_set_3d_layer`.
-- `ae_center_layers` — scope: layer/selected/all, axis x/y/both.
+### Свойства слоя
+- `ae_set_property` — универсальный сеттер. Принимает (A) dotted-path по property tree (`Transform.Position`, `Effects.Drop Shadow.Distance`, `Text.Animators.Animator 1.Selectors.1.Offset`) ИЛИ (B) single-segment layer-direct-attribute. Whitelist B-режима: `inPoint`/`outPoint`/`startTime`/`stretch`, `name`/`label`, `enabled`/`solo`/`shy`/`locked`, `motionBlur`/`threeDLayer`/`adjustmentLayer`, `timeRemapEnabled`/`audioEnabled`, `environmentLayer`/`guideLayer`/`collapseTransformation`, `blendingMode` (string → BlendingMode enum), `trackMatteType` (string → TrackMatteType enum).
 
-### Свойства
-- `ae_set_property` — универсальный сеттер. Принимает (A) dotted-path по property tree (`Transform.Position`, `Effects.Drop Shadow.Distance`, `Text.Animators.Animator 1.Selectors.1.Offset`) ИЛИ (B) single-segment layer-direct-attribute (`outPoint`, `stretch`, `enabled`, `name`, и т.д.).
-
-### Keyframes
-- `ae_set_keyframe` — на конкретное время.
-- `ae_set_keyframe_interpolation` — устанавливает тип интерполяции на один key (по time или keyIndex). Типы: easyEase / easyEaseIn / easyEaseOut / linear / hold. Опционально — custom `easeIn` / `easeOut` со speed+influence для тонкой настройки bezier-кривой.
-- `ae_apply_easy_ease` — на ВСЕ keyframes property (F9-эквивалент по всему таймлайну). Параметр `type` (easyEase/easyEaseIn/easyEaseOut) + опциональные override-параметры `easeIn` / `easeOut` с `{speed, influence}` для кастомизации поверх F9-дефолтов.
+### Keyframes + интерполяция (объединённый tool)
+- `ae_set_keyframe` — один инструмент покрывает три сценария:
+  - **set value:** `propertyPath + time + value` (+ optional `interpolation`) — ставит ключ и опционально сразу ease в том же turn'е.
+  - **interpolation-only:** `propertyPath + (time или keyIndex) + interpolation` — настраивает ease на существующем ключе.
+  - **applyToAll:** `propertyPath + applyToAll:true + interpolation` — F9 по всем ключам свойства.
+  - `interpolation.type`: easyEase / easyEaseIn / easyEaseOut / linear / hold. Опционально `easeIn`/`easeOut` `{speed, influence}` для тонкой настройки bezier.
 
 ### Expressions
 - `ae_set_expression` — единственный путь. Принимает любой ExtendScript-expression: `wiggle(2, 50)`, `loopOut("cycle")`, `loopIn("pingpong", 2)`, `thisComp.layer("Ctrl").effect("Slider")("Slider")` и т.д. Пустая строка `""` = убрать. Expression Controls (Slider/Point/Angle/Checkbox/Color/Layer/Point3D) добавляются через обычный `ae_apply_effect` с matchName `ADBE Slider Control`/`ADBE Point Control`/etc — отдельного shortcut нет.
 
 ### Эффекты
-- `ae_apply_effect` — любой effect по matchName / name / identifier. Optional `settings` dict для применения сразу. **Этот** инструмент для случаев когда юзер указал кастомные значения.
-- `ae_apply_effect_template` — pre-baked комбо-пресеты с дефолтами. **Этот** для случаев когда юзер просто называет эффект без значений (gaussian-blur, directional-blur, drop-shadow, glow, brightness-contrast, curves, color-balance, text-pop, cinematic-look — 9 шт).
-- `ae_remove_effect` — by index / name / matchName / `removeAll: true`.
-- `ae_set_effect_property` — сеттер на конкретное property внутри эффекта (`Compositing Options.Effect Opacity` тоже работает).
-
-### Композиции
-- `ae_create_composition`.
-- `ae_set_composition_properties` — настроить существующую (name/dims/fps/duration/work area/bg/pixelAspect).
-
-### Маркеры
-- `ae_add_marker` — на слой или comp в зависимости от наличия layerIndex. Массивный input (`operations`), как и все остальные mutation-tools — батч маркеров за один вызов.
-- `ae_remove_markers` — mode: all / byTime / byIndex.
+- `ae_apply_effect` — любой effect по matchName / name / identifier. Optional `settings` dict для применения значений сразу при создании (используется и для случая «добавь drop shadow с дефолтами» — просто передать matchName + явные значения).
+- `ae_set_effect_property` — сеттер на конкретное property внутри эффекта (`Compositing Options.Effect Opacity` тоже работает). Имеет защиту от типичной ошибки агента: ловит когда вместо effect-path передан layer-path и подсказывает правильное направление.
 
 ### Маски
 - `ae_create_mask` — vertices + tangents + initial properties в одном вызове.
@@ -864,14 +841,13 @@ Read-only tools оставлены single-call — они вызываются �
 - `ae_add_text_animator` — добавляет animator + property + дефолтный Range Selector. Поддерживает `offsetKeyframes` для letter-by-letter reveals.
 
 ### Time Remap
-- `ae_set_time_remapping` — toggle.
-- `ae_animate_time_remap` — keyframes (auto-enable'ит time remap если нужно).
+- `ae_animate_time_remap` — ставит keyframes на Time Remap (auto-enable'ит time remap если нужно). На каждый keyframe можно опционально передать `interpolation` — ease применится в том же turn'е (раньше требовался второй вызов через `ae_set_keyframe_interpolation`).
 
 ### Asking (диалог с юзером посреди задачи)
 - `ae_ask_user` — задаёт юзеру 1-3 уточняющих вопроса. Один tool с `z.discriminatedUnion('type', […])` принимает массив; каждый вопрос — `single` (выбор 1 из 2-4), `multi` (выбор нескольких из 2-6, чекбоксы) или `rank` (drag-to-reorder 2-6, FLIP-анимация). Поле `recommended: true` подсвечивает звёздочку у опции (single/multi). Поле `description` — нейтральное описание варианта. UI и async-механика — см. §7.7.
 
 ### Escape hatch
-- `ae_eval_jsx` — произвольный ExtendScript. **Единственный mutation-tool без `operations`-массива** — code-блок и так может содержать произвольную логику, батч не нужен. Имеет `mutation: true` в catalog'е, обёрнут в beginUndoGroup.
+- `ae_eval_jsx` — произвольный ExtendScript. **Единственный mutation-tool без `operations`-массива** — code-блок и так может содержать произвольную логику, батч не нужен. Имеет `mutation: true` в catalog'е, обёрнут в beginUndoGroup. Также покрывает удалённые wrapper-tools: создание solid/null/adjustment/composition, duplicate/delete/reorder/parent/center layers, remove_effect, add_marker/remove_markers, set_composition_properties — это всё одна-три строчки JSX.
 
 ---
 
@@ -1012,7 +988,7 @@ ADBE Text Animator
 Каждое описание — компактный «учебник по применению»:
 - Когда использовать (пример сценария).
 - Какие args (типы, единицы — degrees / pixels / 0..1 / etc).
-- Edge cases и запретные случаи (например `ae_apply_effect` vs `ae_apply_effect_template` — последний только для дефолтных, первый когда юзер указал значения).
+- Edge cases и запретные случаи (например в `ae_set_keyframe` — какие комбинации полей соответствуют какому из трёх режимов: set value / interpolation-only / applyToAll).
 
 Description — основной канал коммуникации. Если Claude часто выбирает не тот tool — в первую очередь проверять текст описания.
 
@@ -1037,9 +1013,9 @@ Description — основной канал коммуникации. Если C
 
 ## §18. Recipes
 
-### Bump product version (1.0.9 → 1.0.10 и т.д.)
+### Bump product version (1.0.10 → 1.0.11 и т.д.)
 
-**Текущая версия:** `v1.0.9`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.0.10`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:
