@@ -883,6 +883,41 @@
       }
     },
 
+    // ── Vision (зрение AI — рендер кадров комп'ы как картинки для Claude) ──
+    // Видим Claude'у только когда юзер включил глаз-toggle в композере (иначе
+    // отфильтрован при registerTools в mcp_server.js). Качество рендера —
+    // server-side из настроек юзера, в schema его нет, Claude его не контролирует.
+    {
+      name: 'ae_render_comp_frames',
+      mutation: false,
+      category: 'Vision',
+      jsxMethod: 'renderCompFrames',
+      waitingState: 'vision',
+      title: 'AE: render comp frames (vision)',
+      description:
+        'Получает рендер N кадров композиции как картинки, которые ты ВИДИШЬ как image-блоки. ' +
+        'Используй когда нужно реально увидеть результат\n\n',
+      inputSchema: function (z) { return {
+        times:     z.array(z.number().min(0)).min(1).max(4)
+                    .describe('Array of timestamps in seconds. Use 1 element for spot checks, multiple for motion evaluation.'),
+        compIndex: z.number().int().positive().optional()
+                    .describe('Project-item-index of the comp. Default: active comp.'),
+        compName:  z.string().optional()
+                    .describe('Comp name. Alternative to compIndex.')
+      }; },
+      labels: {
+        active: function (a) {
+          var n = (a && a.times && a.times.length) || 0;
+          return n > 1 ? 'Смотрю кадры (' + n + ')…' : 'Смотрю кадр…';
+        },
+        done: function (a) {
+          var n = (a && a.times && a.times.length) || 0;
+          if (n > 1) return 'Посмотрел кадров: ' + n;
+          return 'Посмотрел кадр';
+        }
+      }
+    },
+
     // ── Asking (диалог с юзером посреди задачи) ─────────────────────────────
     // Один tool с массивом вопросов. Каждый вопрос — discriminated union по
     // полю `type` (single/multi/rank). No jsxMethod — handler routes via AEAgentAskBus.

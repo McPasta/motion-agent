@@ -2201,6 +2201,143 @@ function _dumpPropTree(prop, depth, maxDepth, includeValues) {
   return node;
 }
 
+// Vision — render comp frames via comp.saveFrameToPng. Key insight: this API
+// has been ASYNC since AE CS6 (verified across aenhancers + AE Scripting Guide).
+// It returns a File-like handle with a `_isReady` flag. The file is initially
+// 0 bytes and gets filled on a background thread. Calling code MUST wait for
+// `_isReady === true` before reading bytes — otherwise you get a 0-byte file.
+// Earlier attempts at this (openInViewer + retry) didn't work because they
+// were treating the symptom (empty file) not the cause (read-before-write).
+// This implementation does NOT touch the Render Queue and does NOT change the
+// user's active comp — no flicker, no queue clutter.
+
+// scaleFactor (0..1, panel-supplied from settings.quality/100) maps to AE's
+// integer resolutionFactor [N,N]. AE only takes integers — 25% → [4,4], 50% →
+// [2,2], 100% → [1,1]. Values that don't map cleanly are rounded to nearest.
+function _qualityToDivisor(scaleFactor) {
+  if (typeof scaleFactor !== 'number' || scaleFactor <= 0 || scaleFactor > 1) return 1;
+  var d = Math.round(1 / scaleFactor);
+  if (d < 1) d = 1;
+  if (d > 8) d = 8;
+  return d;
+}
+
+// Block ExtendScript until AE has actually written the PNG to disk.
+// Strategy: prefer `pngHandle._isReady` (set by AE when its background write
+// finishes); fall back to polling file.length > 0 if the handle doesn't
+// expose _isReady (older AE behavior or different return type).
+// Returns true on success, false on timeout.
+function _waitForPngReady(pngHandle, file, timeoutMs) {
+  if (typeof timeoutMs !== 'number') timeoutMs = 30000;
+  var hasReadyFlag = pngHandle &&
+                     (typeof pngHandle._isReady !== 'undefined');
+  var deadline = timeoutMs;
+  if (hasReadyFlag) {
+    while (!pngHandle._isReady && deadline > 0) {
+      $.sleep(50);
+      deadline -= 50;
+    }
+    if (!pngHandle._isReady) return false;
+  }
+  // Belt-and-suspenders: poll the actual file too. _isReady can lie, OR may
+  // not exist at all on some AE builds — file.length > 0 is the ground truth.
+  // Re-construct File so `.length` re-reads from disk rather than returning
+  // a cached value from when the File obj was created.
+  var stableDeadline = hasReadyFlag ? 2000 : timeoutMs;  // already waited if flag-based
+  while (stableDeadline > 0) {
+    var fresh = new File(file.fsName);
+    if (fresh.exists && fresh.length > 0) return true;
+    $.sleep(50);
+    stableDeadline -= 50;
+  }
+  return false;
+}
+
+// args: { compIndex?, compName?, times: number[], scaleFactor?, outputDir }
+// Single unified entry point — caller passes an array of timestamps. For one
+// frame, the array has one element; for motion eval, several. Frames are
+// snapped to the comp's frame grid + de-duped (close timestamps that snap to
+// the same grid point are collapsed to a single render).
+AEAgent.renderCompFrames = function (args) {
+  args = args || {};
+  if (typeof args.outputDir !== 'string' || !args.outputDir.length) {
+    return _errStr('renderCompFrames: outputDir required (panel must provide).');
+  }
+  var rawTimes = args.times;
+  if (Object.prototype.toString.call(rawTimes) !== '[object Array]' || rawTimes.length === 0) {
+    return _errStr('renderCompFrames: times must be a non-empty array of seconds.');
+  }
+  var ctx;
+  try { ctx = _resolveCompAndLayer(args); }
+  catch (e) { return _errStr(e.message || String(e)); }
+  var comp = ctx.comp;
+
+  // Validate, snap to frame grid, dedup.
+  var seenFrames = {};
+  var times = [];
+  for (var i = 0; i < rawTimes.length; i++) {
+    var t = rawTimes[i];
+    if (typeof t !== 'number' || !isFinite(t)) {
+      return _errStr('renderCompFrames: times[' + i + '] is not a finite number.');
+    }
+    if (t < 0 || t > comp.duration) {
+      return _errStr('renderCompFrames: times[' + i + ']=' + t +
+                     's is out of comp range (0..' + comp.duration + 's).');
+    }
+    var snapped = Math.round(t / comp.frameDuration) * comp.frameDuration;
+    var key = Math.round(snapped / comp.frameDuration);
+    if (!seenFrames[key]) {
+      seenFrames[key] = true;
+      times.push(snapped);
+    }
+  }
+
+  var divisor = _qualityToDivisor(args.scaleFactor);
+  var outDir = String(args.outputDir).replace(/\\/g, '/');
+  var savedFactor = comp.resolutionFactor;
+  var tsBase = new Date().getTime();
+
+  var paths = [];
+  var failure = null;
+  try {
+    comp.resolutionFactor = [divisor, divisor];
+    for (var k = 0; k < times.length; k++) {
+      var fpath = outDir + '/aeagent_vision_' + tsBase + '_' + k + '.png';
+      var rf = new File(fpath);
+      var pngHandle;
+      try { pngHandle = comp.saveFrameToPng(times[k], rf); }
+      catch (eS) {
+        failure = 'Frame ' + (k + 1) + '/' + times.length + ' — saveFrameToPng threw: ' +
+                  (eS.message || String(eS));
+        break;
+      }
+      var ready = _waitForPngReady(pngHandle, rf, 30000);
+      if (!ready) {
+        failure = 'Frame ' + (k + 1) + '/' + times.length + ' — timed out at t=' + times[k] + 's.';
+        break;
+      }
+      paths.push(fpath);
+    }
+  } catch (eE) {
+    failure = 'Unexpected: ' + (eE.message || String(eE));
+  }
+  try { comp.resolutionFactor = savedFactor; } catch (eRR) {}
+
+  if (failure) {
+    for (var rc = 0; rc < paths.length; rc++) {
+      try { (new File(paths[rc])).remove(); } catch (eRm) {}
+    }
+    return _errStr(failure);
+  }
+  return _okStr(_stringify({
+    paths: paths,
+    times: times,
+    compName: comp.name,
+    width:  Math.floor(comp.width  / divisor),
+    height: Math.floor(comp.height / divisor)
+  }));
+};
+
 // args: { layerIndex?|layerName?, compIndex?|compName?,
 //         propertyPath?: string (optional — start from this sub-path; default
 //                       starts from the layer root), maxDepth?: int (default 4),
@@ -2263,4 +2400,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v35'; }
+function aeagent_loaded() { return 'aeagent_bridge_v36'; }

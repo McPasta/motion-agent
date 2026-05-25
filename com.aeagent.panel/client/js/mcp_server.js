@@ -19,6 +19,17 @@
   var mcpConfigPath = null;
   var httpServer = null;
 
+  // Names whose registration depends on settings.vision.enabled.
+  var VISION_TOOLS = { ae_render_comp_frames: 1 };
+
+  function getVisionSettings() {
+    var s = (global.AEAgentSettings && global.AEAgentSettings.get('vision', null)) || {};
+    return {
+      enabled: s.enabled === true,
+      quality: (typeof s.quality === 'number' && s.quality > 0 && s.quality <= 100) ? s.quality : 50
+    };
+  }
+
   function log() {
     if (!Config.DEBUG) return;
     var args = ['[mcp]'].concat(Array.prototype.slice.call(arguments));
@@ -54,6 +65,53 @@
     };
   }
 
+  // Vision handler: renders frames via the JSX bridge, reads back the PNG(s),
+  // base64-encodes for the MCP image content block, deletes the temp files.
+  // Quality is server-side (read from user settings), never exposed to Claude.
+  // No frame budget — model is trusted to call this sparingly per its description.
+  function makeVisionHandler() {
+    return async function (args) {
+      var s = getVisionSettings();
+      if (!s.enabled) {
+        // Defensive — disabled vision tools are filtered at registration; this
+        // only fires if settings flip between registration and call.
+        return { content: [{ type: 'text', text: '[error] vision disabled by user' }] };
+      }
+      var jsxArgs = {};
+      if (args) {
+        if (Object.prototype.toString.call(args.times) === '[object Array]') jsxArgs.times = args.times;
+        if (typeof args.compIndex === 'number') jsxArgs.compIndex = args.compIndex;
+        if (typeof args.compName  === 'string') jsxArgs.compName  = args.compName;
+      }
+      jsxArgs.scaleFactor = s.quality / 100;
+
+      var visionDir = path.join(Config.PLUGIN_DATA_DIR, 'vision-tmp');
+      try { fs.mkdirSync(visionDir, { recursive: true }); } catch (eMk) {}
+      jsxArgs.outputDir = visionDir;
+
+      var data;
+      try { data = await Cs.call('renderCompFrames', jsxArgs, false); }
+      catch (e) { return { content: [{ type: 'text', text: 'Render failed: ' + (e && e.message || String(e)) }] }; }
+
+      var paths = (data && data.paths) || [];
+      var blocks = [];
+      for (var i = 0; i < paths.length; i++) {
+        try {
+          var buf = fs.readFileSync(paths[i]);
+          blocks.push({ type: 'image', data: buf.toString('base64'), mimeType: 'image/png' });
+        } catch (eR) {
+          blocks.push({ type: 'text', text: '[error] failed to read frame ' + (i + 1) + ': ' + eR.message });
+        }
+        try { fs.unlinkSync(paths[i]); } catch (eU) {}
+      }
+      var info = 'Rendered ' + paths.length + ' frame(s) from comp "' + (data.compName || '?') + '" ' +
+                 'at ' + (data.width || '?') + '×' + (data.height || '?') + 'px, ' +
+                 't=[' + (data.times || []).join(', ') + ']s.';
+      blocks.push({ type: 'text', text: info });
+      return { content: blocks };
+    };
+  }
+
   // Asking tool routes through AEAgentAskBus instead of the JSX bridge: the
   // handler emits one event for the whole batch of questions, then awaits the
   // user's combined answer.
@@ -78,23 +136,36 @@
     if (!catalog || !catalog.length) {
       throw new Error('AEAgentTools missing — load tools_catalog.js before mcp_server.js');
     }
+    var visionOn = getVisionSettings().enabled;
+    var registered = 0;
     for (var i = 0; i < catalog.length; i++) {
       var t = catalog[i];
       if (typeof t.mutation !== 'boolean') {
         // Loud failure — every tool MUST declare mutation explicitly.
         throw new Error('Tool ' + t.name + ' is missing mutation:bool field in tools_catalog.js');
       }
+      // Vision tools are hidden from Claude entirely when the user has the
+      // eye-toggle off — saves prompt tokens on the schema and prevents Claude
+      // from trying to call them in a disabled state.
+      if (VISION_TOOLS[t.name] && !visionOn) continue;
+
       var schema = (typeof t.inputSchema === 'function') ? t.inputSchema(z) : (t.inputSchema || {});
-      var handler = (t.category === 'asking')
-        ? makeAskHandler()
-        : makeHandler(t.jsxMethod, t.mutation);
+      var handler;
+      if (t.category === 'asking') {
+        handler = makeAskHandler();
+      } else if (VISION_TOOLS[t.name]) {
+        handler = makeVisionHandler();
+      } else {
+        handler = makeHandler(t.jsxMethod, t.mutation);
+      }
       server.registerTool(
         t.name,
         { title: t.title, description: t.description, inputSchema: schema },
         handler
       );
+      registered++;
     }
-    log('registered tools:', catalog.length);
+    log('registered tools:', registered, '(of', catalog.length, '; vision=' + (visionOn ? 'on' : 'off') + ')');
   }
 
   // Парсим body POST-запроса — handleRequest принимает pre-parsed body вторым опц. аргументом.

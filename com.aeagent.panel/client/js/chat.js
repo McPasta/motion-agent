@@ -79,6 +79,8 @@
       left:        els.left,
       attachBtn:   els.attachBtn,
       slashBtn:    els.slashBtn,
+      visionBtn:   els.visionBtn,
+      visionTip:   els.visionTip,
       fileInput:   els.fileInput,
       attachments: els.attachments,
       dropOverlay: els.dropOverlay,

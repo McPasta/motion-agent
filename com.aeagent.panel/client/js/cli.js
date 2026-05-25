@@ -41,7 +41,8 @@
       '2. Для лучшего выбора tool  — читай  их описания (поле description) и сопоставляй с поставленной задачей.\n' +
       '3. Если задача требует нескольких одинаковых операций подряд — собирай их в ОДИН вызов с массивом из N элементов.\n' +
       '4. Если при выполнении задачи встречается ситуация требующая выбора (и у тебя нету однозначного решения) — используй инструмент ae_ask_user.\n' +
-      '5. Для операций на которые нету специализированного tool\'а — используй `ae_eval_jsx`.\n\n',
+      '5. Для операций на которые нету специализированного tool\'а — используй `ae_eval_jsx`.\n' +
+      '{{vision_rule}}\n',
 
     common_rules:
       'Дополнительные правила:\n' +
@@ -56,15 +57,33 @@
     user_language: 'Russian'
   };
 
+  // Rendered fresh each turn so vision toggle changes take effect immediately
+  // on the next user message — no panel restart needed. Returns rule #6 of
+  // the tool-selection rules list when vision is enabled, empty string otherwise.
+  function buildVisionRule() {
+    var s = (global.AEAgentSettings && global.AEAgentSettings.get('vision', null)) || null;
+    if (!s || s.enabled !== true) return '';
+    return '6. По ходу выполнения запроса, в ключевых местах которые требуют ' +
+      'визуальной точности, используй инструмент `ae_render_comp_frames`, что бы ' +
+      'увидить то что ты сделал и на сколько это соответствует запросу пользователя. ' +
+      'ВАЖНО использовать это только тогда когда тебе реально надо увидеть результат ' +
+      'или ты не уверен что сделал правильно.\n';
+  }
+
   function renderSystemPrompt() {
     var text = [
       SYSTEM_PROMPT_BLOCKS.identification,
       SYSTEM_PROMPT_BLOCKS.tool_selection,
       SYSTEM_PROMPT_BLOCKS.common_rules
     ].join('\n\n');
-    for (var key in SYSTEM_PROMPT_VARS) {
-      if (Object.prototype.hasOwnProperty.call(SYSTEM_PROMPT_VARS, key)) {
-        text = text.replace(new RegExp('\\{\\{' + key + '\\}\\}', 'g'), SYSTEM_PROMPT_VARS[key]);
+    var vars = {};
+    for (var k in SYSTEM_PROMPT_VARS) {
+      if (Object.prototype.hasOwnProperty.call(SYSTEM_PROMPT_VARS, k)) vars[k] = SYSTEM_PROMPT_VARS[k];
+    }
+    vars.vision_rule = buildVisionRule();
+    for (var key in vars) {
+      if (Object.prototype.hasOwnProperty.call(vars, key)) {
+        text = text.replace(new RegExp('\\{\\{' + key + '\\}\\}', 'g'), vars[key]);
       }
     }
     return text;

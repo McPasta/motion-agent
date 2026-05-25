@@ -11,10 +11,10 @@
   var isOpen = false;
   var chatMenuEl = null;
   var state = {
-    provider: 'anthropic',
     email: '',
     onNewChat: null,
     onLogout: null,
+    onLogin: null,
     onSelectChat: null,
     onDeleteChat: null,
     onRenameChat: null
@@ -39,31 +39,21 @@
   var ICON_MENU    = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="2.5" r="2.5"/><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="21.5" r="2.5"/></svg>';
   var ICON_PENCIL  = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M22.987,5.451c-.028-.177-.312-1.767-1.464-2.928-1.157-1.132-2.753-1.412-2.931-1.44-.237-.039-.479,.011-.682,.137-.118,.073-2.954,1.849-8.712,7.566C3.135,14.807,1.545,17.213,1.48,17.312c-.091,.14-.146,.301-.159,.467l-.319,4.071c-.022,.292,.083,.578,.29,.785,.188,.188,.443,.293,.708,.293,.025,0,.051,0,.077-.003l4.101-.316c.165-.013,.324-.066,.463-.155,.1-.064,2.523-1.643,8.585-7.662,5.759-5.718,7.548-8.535,7.622-8.652,.128-.205,.178-.45,.14-.689Zm-9.17,7.922c-4.93,4.895-7.394,6.78-8.064,7.263l-2.665,.206,.206-2.632c.492-.672,2.393-3.119,7.312-8.004,1.523-1.512,2.836-2.741,3.942-3.729,.01,.002,.02,.004,.031,.006,.012,.002,1.237,.214,2.021,.98,.772,.755,.989,1.93,.995,1.959,0,.004,.002,.007,.002,.011-.999,1.103-2.245,2.416-3.78,3.94Zm5.309-5.684c-.239-.534-.597-1.138-1.127-1.656-.524-.513-1.134-.861-1.674-1.093,1.139-.95,1.908-1.516,2.309-1.797,.419,.124,1.049,.377,1.481,.8,.453,.456,.695,1.081,.81,1.469-.285,.4-.851,1.159-1.798,2.278Z"/></svg>';
   var ICON_LOGOUT  = svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>', 14);
+  // Same glyph as ICON_LOGOUT mirrored: arrow points INTO the box (login).
+  var ICON_LOGIN   = svg('<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/>', 14);
   var ICON_X       = svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>');
 
-  var PROVIDERS = [
-    { id: 'anthropic', label: 'Anthropic', enabled: true },
-    { id: 'gemini',    label: 'Gemini',    enabled: false },
-    { id: 'openai',    label: 'OpenAI',    enabled: false },
-    { id: 'ollama',    label: 'Ollama',    enabled: false }
-  ];
-
-  function renderProviderTabs() {
-    return '<div class="tabs" role="tablist">' +
-      PROVIDERS.map(function (p) {
-        var cls = 'tab';
-        if (p.id === state.provider) cls += ' active';
-        if (!p.enabled)              cls += ' disabled';
-        var btn = '<button class="' + cls + '" data-provider="' + p.id + '">' +
-                  p.label +
-                  '</button>';
-        return p.enabled ? btn : tt(btn, 'Появится в v1.x', 'bottom');
-      }).join('') +
-      '</div>';
-  }
-
+  // Logged-in: avatar + email + "Выйти". Logged-out: single CTA-button "Войти
+  // через Claude". onLogin / onLogout callbacks are wired through Sidebar.init.
   function renderAccountCard() {
-    var email = state.email || 'не подключено';
+    if (!state.email) {
+      return '<div class="account-card account-card--out">' +
+        '<button class="account-login" data-action="login">' +
+          ICON_LOGIN + '<span>Войти через Claude</span>' +
+        '</button>' +
+      '</div>';
+    }
+    var email = state.email;
     var initial = (email[0] || 'A').toUpperCase();
     return '<div class="account-card">' +
       '<div class="account-row">' +
@@ -133,11 +123,9 @@
       '</div>' +
       '<div class="drawer-body">' +
         '<section class="sb-section">' +
-          '<div class="sb-label">API провайдер</div>' +
-          renderProviderTabs() +
           renderAccountCard() +
         '</section>' +
-        '<section class="sb-section">' +
+        '<div class="chats-block">' +
           '<div class="sb-section-head">' +
             '<div class="sb-label">Чаты</div>' +
             tt(
@@ -151,29 +139,21 @@
               'left'
             ) +
           '</div>' +
-          renderChats() +
-        '</section>' +
-        '<section class="sb-section">' +
-          '<div class="sb-label">Сохранённые скрипты</div>' +
-          '<div class="empty-pill">Появится в v1.x</div>' +
-        '</section>' +
+          '<div class="chat-scroll">' +
+            renderChats() +
+          '</div>' +
+        '</div>' +
       '</div>';
     bindEvents();
   }
 
   function bindEvents() {
-    els.drawer.querySelectorAll('[data-provider]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        if (btn.classList.contains('disabled')) return;
-        state.provider = btn.dataset.provider;
-        render();
-      });
-    });
     els.drawer.querySelectorAll('[data-action]').forEach(function (btn) {
       btn.addEventListener('click', function (ev) {
         var act = btn.dataset.action;
         if (act === 'close')      close();
         if (act === 'logout')     { close(); if (state.onLogout)  state.onLogout(); }
+        if (act === 'login')      { close(); if (state.onLogin)   state.onLogin();  }
         if (act === 'new-chat')   { close(); if (state.onNewChat) state.onNewChat(); }
         if (act === 'select') {
           var row = btn.closest('.chat-row');
@@ -195,19 +175,11 @@
 
   function openChatMenu(chatId, btnEl) {
     if (chatMenuEl) closeChatMenu();
-    var rect = btnEl.getBoundingClientRect();
     var rowEl = btnEl.closest('.chat-row');
     if (rowEl) rowEl.classList.add('menu-open');
 
-    var shade = document.createElement('div');
-    shade.className = 'pop-shade';
-    shade.addEventListener('click', closeChatMenu);
-    document.body.appendChild(shade);
-
     var pop = document.createElement('div');
     pop.className = 'chat-menu-popover';
-    pop.style.top   = (rect.bottom + 4) + 'px';
-    pop.style.right = (window.innerWidth - rect.right) + 'px';
     pop.innerHTML =
       '<button class="pop-row" data-action="rename">' +
         '<span class="pop-row-ic">' + ICON_PENCIL + '</span>' +
@@ -219,7 +191,51 @@
         '<span>Удалить</span>' +
       '</button>';
     document.body.appendChild(pop);
-    chatMenuEl = { shade: shade, pop: pop, rowEl: rowEl };
+
+    // Anchor follows the trigger button as the drawer scrolls. Picks a side
+    // (below vs above) based on space available — flips up if there isn't
+    // enough room below (last few rows in a long list).
+    function reposition() {
+      var rect = btnEl.getBoundingClientRect();
+      var popH = pop.offsetHeight;            // popup is in the DOM, height is real
+      var drawerRect = els.drawer.getBoundingClientRect();
+      var spaceBelow = drawerRect.bottom - rect.bottom;
+      var spaceAbove = rect.top - drawerRect.top;
+      var flipUp = (spaceBelow < popH + 8) && (spaceAbove > spaceBelow);
+      if (flipUp) {
+        pop.style.top = (rect.top - popH - 4) + 'px';
+        pop.classList.add('flipped');
+      } else {
+        pop.style.top = (rect.bottom + 4) + 'px';
+        pop.classList.remove('flipped');
+      }
+      pop.style.right = (window.innerWidth - rect.right) + 'px';
+    }
+    reposition();
+
+    // Outside-click closes. We use mousedown (not click) so the dismissal
+    // happens before any focus changes — matches OS popup behavior.
+    function onDocMouseDown(ev) {
+      if (pop.contains(ev.target)) return;
+      closeChatMenu();
+    }
+    // Capture-phase scroll listener — catches scroll events on ANY ancestor
+    // (drawer-body, chat-list-wrap, etc) since scroll events don't bubble.
+    function onAnyScroll() { reposition(); }
+    window.addEventListener('scroll', onAnyScroll, { passive: true, capture: true });
+    // Capture phase on mousedown so we get it before the popup's own clicks.
+    setTimeout(function () {
+      document.addEventListener('mousedown', onDocMouseDown, true);
+    }, 0);
+
+    chatMenuEl = {
+      pop: pop,
+      rowEl: rowEl,
+      cleanup: function () {
+        try { window.removeEventListener('scroll', onAnyScroll, { capture: true }); } catch (e) {}
+        try { document.removeEventListener('mousedown', onDocMouseDown, true); } catch (e) {}
+      }
+    };
 
     pop.querySelector('[data-action="rename"]').addEventListener('click', function () {
       closeChatMenu();
@@ -236,8 +252,8 @@
     if (chatMenuEl.rowEl) {
       try { chatMenuEl.rowEl.classList.remove('menu-open'); } catch (e) {}
     }
-    try { chatMenuEl.shade.remove(); } catch (e) {}
-    try { chatMenuEl.pop.remove(); }   catch (e) {}
+    try { chatMenuEl.cleanup(); } catch (e) {}
+    try { chatMenuEl.pop.remove(); } catch (e) {}
     chatMenuEl = null;
   }
 
@@ -303,6 +319,7 @@
       if (opts.email)         state.email        = opts.email;
       if (opts.onNewChat)     state.onNewChat    = opts.onNewChat;
       if (opts.onLogout)      state.onLogout     = opts.onLogout;
+      if (opts.onLogin)       state.onLogin      = opts.onLogin;
       if (opts.onSelectChat)  state.onSelectChat = opts.onSelectChat;
       if (opts.onDeleteChat)  state.onDeleteChat = opts.onDeleteChat;
       if (opts.onRenameChat)  state.onRenameChat = opts.onRenameChat;

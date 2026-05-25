@@ -74,7 +74,11 @@
     onClearChat: null,
     // Pending attachments for the next message. Cleared after send. Each entry:
     //   { id, name, type, size, kind: 'image'|'text'|'pdf', file: File, thumb?: dataURL }
-    attachments: []
+    attachments: [],
+    // Vision (Stage 8). Defaults: off, 50% render quality. No per-turn budget
+    // — model is trusted to call sparingly per its tool description. Persisted
+    // via AEAgentSettings under key 'vision'.
+    vision: { enabled: false, quality: 50 }
   };
 
   // Persisted across panel reloads / AE restarts. Survives chat creation,
@@ -131,7 +135,22 @@
       }
     }
 
+    // Vision settings (Stage 8). Default off + 50% quality.
+    var savedVision = global.AEAgentSettings.get('vision', null);
+    if (savedVision && typeof savedVision === 'object') {
+      state.vision.enabled = savedVision.enabled === true;
+      if (typeof savedVision.quality === 'number' &&
+          savedVision.quality >= 1 && savedVision.quality <= 100) state.vision.quality = Math.round(savedVision.quality);
+    }
+
     applyModelStateToActive();
+  }
+
+  function persistVision() {
+    global.AEAgentSettings.set('vision', {
+      enabled: state.vision.enabled,
+      quality: state.vision.quality
+    });
   }
 
   function updatePillLabel() {
@@ -377,6 +396,8 @@
     els.right  = opts.right;
     els.attachBtn   = opts.attachBtn;
     els.slashBtn    = opts.slashBtn;
+    els.visionBtn   = opts.visionBtn;
+    els.visionTip   = opts.visionTip;
     els.fileInput   = opts.fileInput;
     els.attachments = opts.attachments;
     els.dropOverlay = opts.dropOverlay;
@@ -394,6 +415,20 @@
       e.stopPropagation();
       toggleSlashMenu();
     });
+    if (els.visionBtn) {
+      els.visionBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        state.vision.enabled = !state.vision.enabled;
+        applyVisionBtnState();
+        persistVision();
+      });
+      els.visionBtn.addEventListener('contextmenu', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleVisionPopup();
+      });
+    }
+    applyVisionBtnState();
     if (els.attachBtn) els.attachBtn.addEventListener('click', function (e) {
       e.stopPropagation();
       if (els.fileInput) els.fileInput.click();
@@ -854,6 +889,89 @@
     var modal    = document.getElementById('modal');
     if (backdrop) backdrop.hidden = true;
     if (modal) { modal.hidden = true; modal.innerHTML = ''; }
+  }
+
+  // ── Vision (eye-toggle) ───────────────────────────────────────────────────
+
+  function applyVisionBtnState() {
+    if (!els.visionBtn) return;
+    els.visionBtn.classList.toggle('on', state.vision.enabled);
+  }
+
+  var visionPopEl = null;
+  function toggleVisionPopup() {
+    visionPopEl ? closeVisionPopup() : openVisionPopup();
+  }
+  function closeVisionPopup() {
+    if (!visionPopEl) return;
+    try { visionPopEl.shade.remove(); } catch (e) {}
+    try { visionPopEl.pop.remove();   } catch (e) {}
+    visionPopEl = null;
+  }
+  function openVisionPopup() {
+    if (visionPopEl || !els.left) return;
+    var shade = document.createElement('div');
+    shade.className = 'pop-shade';
+    shade.addEventListener('click', closeVisionPopup);
+    document.body.appendChild(shade);
+
+    var pop = document.createElement('div');
+    pop.className = 'vision-popover plus-popover';
+
+    // — Quality section —
+    var qLabel = document.createElement('div');
+    qLabel.className = 'pop-label';
+    qLabel.textContent = 'Качество рендера';
+    pop.appendChild(qLabel);
+
+    var qRow = document.createElement('div');
+    qRow.className = 'vision-quality-row';
+    var PRESETS = [25, 50, 100];   // 75% maps to same divisor as 100% on AE's integer factor — omit
+    var qBtns = {};
+    PRESETS.forEach(function (val) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'vision-q-btn';
+      b.textContent = val + '%';
+      b.addEventListener('click', function () {
+        state.vision.quality = val;
+        syncQuality();
+        applyVisionBtnState();
+        persistVision();
+      });
+      qBtns[val] = b;
+      qRow.appendChild(b);
+    });
+    // Custom numeric input — any int 1..100.
+    var qCustom = document.createElement('input');
+    qCustom.type = 'number';
+    qCustom.min = '1'; qCustom.max = '100';
+    qCustom.className = 'vision-q-custom';
+    qCustom.placeholder = '%';
+    qCustom.addEventListener('input', function () {
+      var v = parseInt(qCustom.value, 10);
+      if (!isFinite(v) || v < 1) return;
+      if (v > 100) { v = 100; qCustom.value = '100'; }
+      state.vision.quality = v;
+      syncQuality();
+      applyVisionBtnState();
+      persistVision();
+    });
+    qRow.appendChild(qCustom);
+    pop.appendChild(qRow);
+
+    function syncQuality() {
+      PRESETS.forEach(function (val) {
+        qBtns[val].classList.toggle('active', val === state.vision.quality);
+      });
+      // Custom field shows the value only when it's NOT one of the presets,
+      // so users see at a glance whether they're on a preset or custom.
+      qCustom.value = (PRESETS.indexOf(state.vision.quality) >= 0) ? '' : String(state.vision.quality);
+    }
+    syncQuality();
+
+    els.left.appendChild(pop);
+    visionPopEl = { shade: shade, pop: pop };
   }
 
   function clearText() {

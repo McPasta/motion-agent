@@ -695,6 +695,75 @@ button { font-family: inherit; }
    chrome — matches sibling .icon-btn sizing exactly. */
 .icon-btn.slash-btn svg { stroke: currentColor; }
 
+/* ── Vision (eye-toggle) ────────────────────────────────────────────────── */
+/* Vertical separator between [+][/] and the eye button — visually splits
+   attachments/chat-actions on the left from vision controls on the right. */
+.composer-sep {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 4px;
+  align-self: center;
+}
+.icon-btn.vision-btn { color: var(--text-2); position: relative; }
+.icon-btn.vision-btn .vision-icon { stroke: currentColor; transition: color 0.12s; }
+.icon-btn.vision-btn:hover { color: var(--text-primary); }
+/* Active state: accent color + glow. */
+.icon-btn.vision-btn.on { color: var(--accent); }
+.icon-btn.vision-btn.on .vision-icon { filter: drop-shadow(0 0 3px var(--accent)); }
+/* Off-state: a subtle diagonal strike-through to communicate "disabled".
+   Drawn via a CSS gradient so we don't need an extra SVG layer. */
+.icon-btn.vision-btn:not(.on)::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  background: linear-gradient(
+    to bottom right,
+    transparent 0%, transparent calc(50% - 1px),
+    currentColor calc(50% - 1px), currentColor calc(50% + 1px),
+    transparent calc(50% + 1px), transparent 100%
+  );
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* Vision popup — reuses .plus-popover anchoring/positioning, adds quality+budget rows. */
+.vision-popover { min-width: 180px; padding: 6px; }
+.vision-popover .pop-label { padding-left: 2px; }
+.vision-quality-row {
+  display: flex; align-items: center; gap: 3px;
+  margin-top: 2px;
+}
+.vision-q-btn {
+  flex: 1 0 auto;
+  padding: 4px 6px;
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-3); color: var(--text-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+.vision-q-btn:hover { color: var(--text-primary); border-color: var(--accent); }
+.vision-q-btn.active {
+  background: var(--accent); color: #111;
+  border-color: var(--accent);
+}
+.vision-q-custom {
+  width: 44px;
+  padding: 3px 4px;
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  background: var(--surface-3); color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.vision-q-custom::-webkit-inner-spin-button,
+.vision-q-custom::-webkit-outer-spin-button {
+  -webkit-appearance: none; margin: 0;
+}
 /* ── Attachments chip-row (top of composer, above textarea) ─────────────── */
 .composer-attachments {
   display: flex; flex-wrap: wrap; gap: 4px;
@@ -882,6 +951,11 @@ button { font-family: inherit; }
   width: 6px; height: 6px; border-radius: 999px;
   background: var(--text-muted);
   transition: background var(--dur-base) var(--ease);
+  /* Optical alignment: glyphs sit slightly below the line-box center because of
+     font ascent/descent — nudge the dot down ~1px so its visual center lines
+     up with the text x-height center, not the math center of the line box. */
+  position: relative;
+  top: 1px;
 }
 /* Pill dot — colour comes from selected effort level (data-level attr).
    When thinking is off OR no level (data-level="off"), stays muted grey.
@@ -928,11 +1002,74 @@ button { font-family: inherit; }
   border-bottom: 1px solid var(--border);
 }
 .drawer-head .sb-label { padding: 0; }
+/* Grid layout splits the drawer into THREE rows: account (auto), section-head
+   (auto), chat-scroll (1fr). Only the last row scrolls — account-card + «Чаты»
+   header stay pinned at the top while chats scroll under them.
+   minmax(0, 1fr) instead of plain 1fr is critical — without it, grid auto-min
+   = min-content of the chat list (sum of all rows), and the row would expand
+   to fit all rows, defeating overflow:auto on the child. */
+/* drawer-body holds independent blocks. Two rows: account section (auto),
+   chats block (1fr — takes remaining space). padding-bottom: 90px = the
+   buffer below the chats block, reserved for future blocks. */
 .drawer-body {
   flex: 1;
-  overflow: hidden auto;
-  padding: 12px 12px 16px;
-  display: flex; flex-direction: column; gap: 16px;
+  overflow: hidden;
+  padding: 12px 12px 90px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 16px;
+  min-height: 0;
+}
+
+/* The chats block — a self-contained rectangle with hard bounds. Below it:
+   drawer-body's 90px padding-bottom = the empty buffer zone. The divider line
+   marking the block's bottom is drawn on drawer-sidebar (full width), not as
+   a border on this block (which would be inset by drawer-body's padding). */
+.chats-block {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 8px;
+  min-height: 0;
+  position: relative;
+}
+
+/* Full-width divider line attached to drawer-sidebar so it spans the
+   sidebar's full width, not just drawer-body's padded content area. Sits
+   ~5px below the chats-block's bottom edge (block ends at 90px from sidebar
+   bottom; line at 85px) — gives the line a touch of breathing room below
+   the fading list. */
+.drawer-sidebar::before {
+  content: '';
+  position: absolute;
+  left: 0; right: 0;
+  bottom: 85px;
+  height: 1px;
+  background: var(--border);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Click-blocker over the fade zone — invisible ::after that catches pointer
+   events so chats visually-faded by the mask aren't clickable/hoverable. */
+.chats-block::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0;
+  bottom: 0;
+  height: 28px;
+}
+
+/* The actual scrolling region — chats only. CSS mask fades the bottom 28px
+   into transparency. Mask is on the scroll container itself (not a child),
+   so the fade stays at fixed y positions in the viewport, doesn't ride with
+   content. Chats touching the bottom edge become progressively transparent
+   and disappear into the divider line below. */
+.chat-scroll {
+  overflow-y: auto;
+  -webkit-mask-image: linear-gradient(to bottom,
+    black 0, black calc(100% - 28px), transparent 100%);
+          mask-image: linear-gradient(to bottom,
+    black 0, black calc(100% - 28px), transparent 100%);
 }
 
 .sb-section { display: flex; flex-direction: column; gap: 8px; }
@@ -965,47 +1102,6 @@ button { font-family: inherit; }
 }
 .sb-section-body { display: flex; flex-direction: column; gap: 6px; }
 
-/* Provider tabs */
-.tabs {
-  display: flex; gap: 2px; padding: 3px 3px 5px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  overflow-x: auto; overflow-y: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--surface-4) transparent;
-}
-/* Visible thin horizontal scrollbar (4px) with rounded thumb */
-.tabs::-webkit-scrollbar {
-  height: 4px;
-}
-.tabs::-webkit-scrollbar-track {
-  background: transparent;
-}
-.tabs::-webkit-scrollbar-thumb {
-  background: var(--surface-4);
-  border-radius: 999px;
-}
-.tabs::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
-}
-.tab {
-  flex: 1 0 auto; min-width: max-content;
-  padding: 5px 10px;
-  border-radius: var(--r-sm);
-  font-size: var(--fs-11);
-  color: var(--text-secondary);
-  background: transparent; border: 0; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  transition: background var(--dur-base) var(--ease), color var(--dur-base) var(--ease);
-  white-space: nowrap;
-}
-.tab:hover:not(.disabled):not(.active) { background: var(--surface-2); color: var(--text-primary); }
-.tab.active {
-  background: var(--surface-3); color: var(--text-primary);
-  box-shadow: inset 0 -2px 0 var(--accent);
-}
-.tab.disabled { opacity: 0.6; cursor: not-allowed; }
 .ver-pill {
   font-size: 9px; padding: 1px 5px; border-radius: 999px;
   background: var(--surface-3); color: var(--text-muted);
@@ -1047,6 +1143,29 @@ button { font-family: inherit; }
 }
 .account-logout:hover { background: var(--error-soft); color: var(--error); }
 
+/* Logged-out variant — a single CTA button takes the whole card.
+   Visually de-emphasized vs the topbar Войти-кнопка (state-loggedout uses big
+   primary buttons); here it's drawer-context, so muted card-styled. */
+.account-card--out {
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.account-login {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text-primary);
+  font-size: var(--fs-12); font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-base) var(--ease), border-color var(--dur-base) var(--ease);
+}
+.account-login:hover { background: var(--surface-3); border-color: var(--accent); }
+.account-login svg { color: var(--accent); }
+
 /* Sidebar action rows */
 .sb-row {
   display: flex; align-items: center; gap: 10px;
@@ -1086,11 +1205,22 @@ button { font-family: inherit; }
   padding: 7px 10px;
   font-family: inherit;
   color: var(--text-primary);
+  /* Row uses align-items: stretch, so this <button> takes full row height.
+     Without an inner align, the title block stays top-aligned with extra
+     bottom space — visible when other row siblings (menu icon) make the row
+     taller. align-items: center on the button vertically centers its title. */
+  display: inline-flex;
+  align-items: center;
 }
 .chat-row-title {
   font-size: var(--fs-13);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   display: block;
+  /* As a flex child of .chat-row-main (inline-flex), the default min-width is
+     auto = content size. Long titles would push the row wider than its flex
+     allotment and bypass ellipsis. min-width: 0 lets it shrink + truncate. */
+  min-width: 0;
+  flex: 1;
 }
 .chat-row-del {
   flex: none;
@@ -1475,6 +1605,20 @@ button { font-family: inherit; }
   bottom: auto; left: calc(100% + 6px); right: auto;
   top: calc(100% + 6px);
   transform: none;
+}
+/* Diagonal: appears above-and-to-the-right of the element */
+.tt-wrap.tt-top-right .tt {
+  bottom: calc(100% + 6px); left: calc(100% + 6px); right: auto;
+  top: auto;
+  transform: none;
+}
+/* Multi-line tooltip variant — keeps each <br>-separated line on its own row
+   but stays nowrap WITHIN a line, so a phrase like "ПКМ — настройки" doesn't
+   get wrapped into 2 lines by a narrow container. */
+.tt.tt-multiline {
+  white-space: nowrap;
+  text-align: center;
+  line-height: 1.3;
 }
 
 /* ───────── DIAG (hidden in DOM, content used by modal only) ───────── */

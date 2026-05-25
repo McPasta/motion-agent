@@ -41,6 +41,8 @@
     composerLeft:   document.querySelector('#state-chat .composer-left'),
     composerAttachBtn:   document.getElementById('composerAttachBtn'),
     composerSlashBtn:    document.getElementById('composerSlashBtn'),
+    composerVisionBtn:   document.getElementById('composerVisionBtn'),
+    composerVisionTip:   document.getElementById('visionBtnTip'),
     composerFileInput:   document.getElementById('composerFileInput'),
     composerAttachments: document.getElementById('composerAttachments'),
     composerDropOverlay: document.getElementById('composerDropOverlay'),
@@ -101,6 +103,8 @@
       left:        els.composerLeft,
       attachBtn:   els.composerAttachBtn,
       slashBtn:    els.composerSlashBtn,
+      visionBtn:   els.composerVisionBtn,
+      visionTip:   els.composerVisionTip,
       fileInput:   els.composerFileInput,
       attachments: els.composerAttachments,
       dropOverlay: els.composerDropOverlay,
@@ -206,6 +210,7 @@
   Sidebar.init({
     onNewChat:     newChat,
     onLogout:      confirmAndLogout,
+    onLogin:       startLogin,
     onSelectChat:  selectChat,
     onDeleteChat:  deleteChat,
     onRenameChat:  renameChat

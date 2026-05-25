@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.0.11)
+# AE-AI-Agent — техническое описание плагина (v1.1.0)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -71,7 +71,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
             ├── chat_store.js    ← персистенс чатов в localStorage (`ae_chats_v1`), Store.subscribe + cleanupActiveOnBoot API
             ├── ask_bus.js       ← async pending-bus для ae_ask_user (Promise + listeners; см. §7.7)
             ├── ask_block.js     ← рендерер ask-блока (single/multi/rank + табы, FLIP drag-anim)
-            ├── sidebar.js       ← drawer с провайдерами, аккаунтом, чатами, скриптами
+            ├── sidebar.js       ← drawer: блок аккаунта + блок чатов (со своим scroll'ом и fade'ом)
             ├── composer.js      ← contenteditable input + send, model picker, effort slider, thinking toggle
             ├── waiting_player.js← Lottie-плеер для статус-индикатора (state machine, см. §7.5)
             ├── markdown.js      ← marked + DOMPurify обёртка для рендера ответов агента (см. §7.6)
@@ -231,7 +231,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── .topbar
 │   ├── ☰ menu
 │   ├── .logo-lock        логотип + название «AE-AI-Agent»
-│   ├── .ver              бейдж версии «v1.0.11»
+│   ├── .ver              бейдж версии «v1.1.0»
 │   └── newChatBtn        + (правый край)
 ├── .body
 │   ├── #state-probing       boot: probe Claude binary
@@ -270,19 +270,30 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 - `+` справа — создаёт новый чат (тот же `Store.createChat()`).
 
 ### Sidebar (drawer)
-Открывается оверлеем. Структура (по секциям в `sidebar.js`):
+Открывается оверлеем. Архитектура — drawer как контейнер, внутри независимые блоки. Структура (по секциям в `sidebar.js`):
 - **Drawer-head** — лейбл «Меню» + кнопка-крестик закрытия.
-- **Секция «API провайдер»** — содержит обе подсекции в одном `.sb-section`:
-  - **Provider tabs** — Anthropic (active), Gemini / OpenAI / Ollama (disabled с тултипом «Появится в v1.x»).
-  - **Account-card** — аватарка с инициалом + подпись «Вошли как» + email юзера + кнопка «Выйти».
-- **Секция «Чаты»** — заголовок + `+` справа.
-  - Список чатов — каждая строка: title, кнопка-меню (3 точки) справа. Видна только при ховере на ряд (или когда у этого ряда открыт popover).
-  - Клик по строке → активирует этот чат.
-  - Клик по меню → popover с двумя пунктами:
-    - **Переименовать** — название чата превращается в input прямо на месте. Enter или клик мимо сохраняют, Esc — отмена. Пустая строка не сохраняется.
-    - **Удалить** (красный текст и иконка) — confirm + удаление.
-  - Только чаты с `messages.length > 0` показываются.
-- **Секция «Сохранённые скрипты»** — placeholder с подписью «Появится в v1.x», реализация в плане текущего раунда обновлений.
+- **Блок «Аккаунт»** (`.sb-section` с `account-card`) — отдельный блок сверху, фиксирован. Содержит:
+  - При залогиненном юзере: аватарка с инициалом + «Вошли как» + email + кнопка «Выйти».
+  - При вылогиненном юзере: одна CTA-кнопка «Войти через Claude» (`account-card--out` вариант). Клик закрывает drawer и запускает `state.onLogin` → `startLogin` из `main.js`.
+- **Блок «Чаты»** (`.chats-block`) — отдельный блок с жёсткой rectangular зоной. Внутри:
+  - **Заголовок** — `Чаты` + `+` для нового чата (фиксирован сверху блока).
+  - **Скроллируемый список** (`.chat-scroll`) — `overflow-y: auto`, скроллится только этот элемент (не весь drawer).
+    - Каждый ряд: title, кнопка-меню (3 точки) — видна только при ховере на ряд или когда у ряда открыт popover.
+    - Клик по ряду → активирует чат.
+    - Клик по меню → popover с **Переименовать** (inline-input на месте title'а) / **Удалить** (red danger, confirm).
+    - Popover **flip'ается вверх** если в drawer'е снизу не хватает места под popup'ом; **репозиционируется** при скролле через capture-phase scroll listener на `window`.
+    - Только чаты с `messages.length > 0` показываются.
+
+Layout drawer-body — CSS grid (`grid-template-rows: auto minmax(0, 1fr)`) — account-блок auto, chats-блок 1fr. minmax(0, 1fr) критичен, иначе chats-блок раздуется под высоту всего списка и список не получит overflow.
+
+**Жёсткая граница chats-блока — 90px от низа сайдбара.** Реализовано через `padding-bottom: 90px` на drawer-body. Под блоком — пустое пространство для будущих блоков (saved scripts, etc.).
+
+**Визуальное завершение списка:**
+- **Mask-image fade** на `.chat-scroll` — последние ~28px чатов плавно становятся прозрачными (CSS `mask-image: linear-gradient(black ..., transparent 100%)`). Маска на scroll-контейнере, поэтому fade всегда в одном месте независимо от scroll-позиции.
+- **Click-blocker** (`.chats-block::after`) — невидимый прямоугольник 28px на нижней границе chats-блока. Перехватывает pointer-events, чтобы полупрозрачные чаты в fade-зоне не были кликабельными/hoverable.
+- **Полная-ширины линия-разделитель** (`drawer-sidebar::before`) — `bottom: 85px` от низа сайдбара. Привязана к sidebar'у (не chats-блоку), поэтому растягивается на всю ширину независимо от padding'а drawer-body.
+
+Прежние **провайдер-табы** (Anthropic/Gemini/OpenAI/Ollama) и секция **Сохранённые скрипты** удалены — после Stage 7 решили что multi-provider в этой ветке плагина не реализуется, а saved scripts отложены до отдельного этапа.
 
 Sidebar подписывается на изменения chat-стора через `Store.subscribe(callback)` API (chat_store.js).
 
@@ -446,7 +457,7 @@ head.addEventListener('click', function () {
 - `working` — выполняется обычный инструмент.
 - `recovering` — последний инструмент вернул ошибку, агент анализирует.
 - `asking` — Claude вызвал `ae_ask_user` и ждёт ответа от юзера (см. §7.7).
-- `vision` — _подключится в этапе 8_ (`ae_render_comp_frame`).
+- `vision` — `ae_render_comp_frames` рендерит кадр(ы) комп'ы.
 
 ### Кто и когда переключает (`chat.js`)
 Триггеры — конкретные события стрима Claude:
@@ -592,11 +603,10 @@ Claude CLI имеет hardcoded ~60 секунд timeout на любой MCP too
 
 Блоки сейчас три:
 1. **`identification`** — идентификация, целевой пользователь, формат ответа.
-2. **`tool_selection`** — РАБОТА С AE + ВЫБОР ИНСТРУМЕНТА (4 пункта): сначала просмотри весь список `ae_*` tools и выбери самый подходящий bounded; читай descriptions сопоставляя с задачей; при неоднозначности выбора — зови `ae_ask_user`; `ae_eval_jsx` как последний ресорт.
+2. **`tool_selection`** — РАБОТА С AE + ВЫБОР ИНСТРУМЕНТА (5 пунктов): сначала просмотри весь список `ae_*` tools и выбери самый подходящий bounded; читай descriptions сопоставляя с задачей; батчи в один вызов с массивом; при неоднозначности — `ae_ask_user`; `ae_eval_jsx` как последний ресорт. Когда vision включён, **6-м пунктом** вставляется правило про `ae_render_comp_frames` (через template-переменную `{{vision_rule}}` в конце блока).
 3. **`common_rules`** — НЕ читать `.aep` напрямую; НЕ использовать `JSON.stringify/parse` в `ae_eval_jsx`; все изменения в undo-group; RGB 0..1.
 
 Будущие этапы добавляют новые блоки в этот же объект:
-- Этап 8 (Vision) → блок `vision_block` с описанием бюджета кадров (вставляется только когда vision включён).
 - Этап 12a (Режимы) → блок `mode_block` с правилами Plan/Normal/Q&A.
 
 **Template-переменные.** Поддерживается подстановка `{{var}}` по любому ключу из `SYSTEM_PROMPT_VARS`. Сейчас зарегистрирована только `user_language: 'Russian'` — но в текущем русском тексте промпта **не используется** (русское склонение «по-русски» не подменяется через простой `replace`). Переменная активируется в этапе 1c когда промпт переведут на английский (`User speaks {{user_language}}. Always respond in {{user_language}}.`).
@@ -817,7 +827,7 @@ Read-only tools оставлены single-call — они вызываются �
 
 ## §12. Полный каталог tools
 
-Текущий каталог — **24 инструмента**. Удалены все тривиальные wrapper'ы, которые агент может покрыть скриптом через `ae_eval_jsx` (creates солидов/null/adjustment/композиций, duplicate/delete/reorder/parent/center layers, remove_effect, add_marker/remove_markers, set_composition_properties), и все дубликаты, которые `ae_set_property` маршрутизирует напрямую через whitelist (`enabled`/`solo`/`shy`/`locked`, `motionBlur`, `threeDLayer`, `timeRemapEnabled`, `blendingMode`, `trackMatteType` — последние два с auto-resolve `string → enum`). Также убран `ae_apply_effect_template` (пресеты не нужны — агент использует `ae_apply_effect` с явными settings), `ae_list_compositions` (поглощено `ae_get_project_summary`), `ae_list_layer_effects` (поглощено `ae_get_layer_info` с `include:{effects:true}`).
+Текущий каталог — **25 инструментов** (24 базовых + 1 vision-tool, доступный только при включённом глазе в композере). Удалены все тривиальные wrapper'ы, которые агент может покрыть скриптом через `ae_eval_jsx` (creates солидов/null/adjustment/композиций, duplicate/delete/reorder/parent/center layers, remove_effect, add_marker/remove_markers, set_composition_properties), и все дубликаты, которые `ae_set_property` маршрутизирует напрямую через whitelist (`enabled`/`solo`/`shy`/`locked`, `motionBlur`, `threeDLayer`, `timeRemapEnabled`, `blendingMode`, `trackMatteType` — последние два с auto-resolve `string → enum`). Также убран `ae_apply_effect_template` (пресеты не нужны — агент использует `ae_apply_effect` с явными settings), `ae_list_compositions` (поглощено `ae_get_project_summary`), `ae_list_layer_effects` (поглощено `ae_get_layer_info` с `include:{effects:true}`).
 
 ### Read-only исследование
 - `ae_get_project_summary` — список всех project items с метаданными. Также используется для discovery композиций.
@@ -864,6 +874,27 @@ Read-only tools оставлены single-call — они вызываются �
 
 ### Time Remap
 - `ae_animate_time_remap` — ставит keyframes на Time Remap (auto-enable'ит time remap если нужно). На каждый keyframe можно опционально передать `interpolation` — ease применится в том же turn'е (раньше требовался второй вызов через `ae_set_keyframe_interpolation`).
+
+### Vision (зрение AI — рендер кадров комп'ы как картинки для Claude)
+Один объединённый tool `ae_render_comp_frames(times: number[], compName?, compIndex?)` — массив таймстампов в секундах, 1-4 кадра за вызов. Видим Claude'у ТОЛЬКО когда юзер включил глаз-toggle в композере; при выключенном — отфильтрован при `registerTools` (`mcp_server.js`), system prompt не содержит vision-правила. Качество рендера — server-side из настроек юзера, в схеме tool'а отсутствует. Бюджета кадров на turn НЕТ — модель доверяем по описанию tool'а вызывать его экономно.
+
+Описание tool'а в `tools_catalog.js` написано по-русски (главное поле `description`, которое читает модель), schema-описания полей (`times`, `compIndex`, `compName`) — по-английски. Дополнительно: когда vision включён, в `tool_selection` системного промпта между правилом 5 и блоком common_rules вставляется правило #6 про использование инструмента (через template-переменную `{{vision_rule}}`).
+
+Реализация в bridge (`AEAgent.renderCompFrames`): `comp.saveFrameToPng` с правильным async-ожиданием. Этот путь НЕ лезет в AE Render Queue, не зависит от установленных шаблонов output-модулей, не оставляет следов в очереди рендера, НЕ переключает активную комп'у пользователя.
+
+**Ключевая деталь** (без которой 0-байтовые файлы): `comp.saveFrameToPng(time, file)` **асинхронный с AE CS6+**. Метод возвращает file-handle со свойством `_isReady`, которое становится `true` когда AE завершил фоновую запись PNG на диск. Если читать файл сразу после возврата saveFrameToPng (как мы делали изначально), PNG ещё пустой → `fs.readFileSync` возвращает пустой buffer → Anthropic отвечает «Image file is empty (0 bytes)».
+
+Workaround в `_waitForPngReady(pngHandle, file, timeoutMs)`:
+1. Если `pngHandle._isReady` определено — поллим до true (`$.sleep(50)`, таймаут 30s).
+2. Belt-and-suspenders: после флага дополнительно поллим `new File(path).length > 0` (на случай если `_isReady` соврёт или на конкретном билде AE его нет). `new File(path)` каждую итерацию — `.length` re-читается с диска.
+
+Для batch'а — `comp.resolutionFactor` ставится один раз перед циклом, для каждого `times[k]` вызывается saveFrameToPng → _waitForPngReady → следующий кадр. Snap к frame-grid и дедупликация близких таймстампов делаются перед циклом. Дробные FPS обрабатываются через `comp.frameDuration` (не `1/frameRate` — иначе глюки на 23.976/29.97).
+
+Output dir передаётся в bridge через `args.outputDir` от panel-handler'а: `path.join(Config.PLUGIN_DATA_DIR, 'vision-tmp')` (тот же root что для attachments). Panel-side handler читает каждый PNG через `fs.readFileSync` → base64 → MCP image block, удаляет файл сразу после прочтения.
+
+UI в композере (`composer.js`): глаз-кнопка в bottom-bar справа от `[+] [/]`, отделена вертикальным разделителем. ЛКМ — toggle enabled. ПКМ — popup `vision-popover` с единственной секцией «Качество рендера» (пресеты 25/50/100% + custom-поле 1-100). Настройки persisted в `Settings.set('vision', {enabled, quality})`.
+
+Lottie-индикатор статуса: `waitingState: 'vision'` в catalog entry → плеер переключается на сегменты `vision_enter`/`vision_loop`/`vision_exit` (готовы в `plugin_loops.json`) при активации render-tool'а.
 
 ### Asking (диалог с юзером посреди задачи)
 - `ae_ask_user` — задаёт юзеру 1-3 уточняющих вопроса. Один tool с `z.discriminatedUnion('type', […])` принимает массив; каждый вопрос — `single` (выбор 1 из 2-4), `multi` (выбор нескольких из 2-6, чекбоксы) или `rank` (drag-to-reorder 2-6, FLIP-анимация). Поле `recommended: true` подсвечивает звёздочку у опции (single/multi). Поле `description` — нейтральное описание варианта. UI и async-механика — см. §7.7.
@@ -1035,9 +1066,9 @@ Description — основной канал коммуникации. Если C
 
 ## §18. Recipes
 
-### Bump product version (1.0.11 → 1.0.12 и т.д.)
+### Bump product version (1.1.0 → 1.1.1 и т.д.)
 
-**Текущая версия:** `v1.0.11`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.1.0`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:
