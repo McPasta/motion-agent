@@ -280,6 +280,8 @@
                    'Has full AE scripting access (app.project, layers, render queue, etc.). ' +
                    'IMPORTANT: AE 26 ExtendScript on this user\'s machine has NO native JSON object — ' +
                    'do NOT use JSON.stringify or JSON.parse in your code. ' +
+                   'IMPORTANT: AE collections are 1-based — use app.project.item(N) and comp.layer(N) directly; ' +
+                   'do NOT subtract 1 from compIndex/layerIndex/itemIndex, they are already 1-based and pass straight to .item()/.layer(). ' +
                    'Wrapped in beginUndoGroup, so a single Ctrl+Z reverts the entire script.',
       inputSchema: function (z) { return {
         code:          z.string().describe('ExtendScript code body. Last expression is returned.'),

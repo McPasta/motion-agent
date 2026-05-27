@@ -78,7 +78,18 @@
     // Vision (Stage 8). Defaults: off, 50% render quality. No per-turn budget
     // — model is trusted to call sparingly per its tool description. Persisted
     // via AEAgentSettings under key 'vision'.
-    vision: { enabled: false, quality: 50 }
+    vision: { enabled: false, quality: 50 },
+    // Active @-mention being typed (Stage 9). null when no '@' in scope of
+    // the caret. Tracks the text node + offset of the leading '@' so the chip
+    // insertion can replace exactly [@..caret] with the chip element.
+    //   { textNode, atOffset }
+    activeMention: null,
+    // Set when user dismisses the picker via Esc on a particular @-query.
+    // Same shape as activeMention. While the caret is still inside this
+    // dismissed range, scanMentionTrigger refuses to re-open the picker —
+    // moving past it (deleting the @, typing whitespace, navigating away)
+    // clears the marker so a fresh @ reopens normally.
+    dismissedMention: null
   };
 
   // Persisted across panel reloads / AE restarts. Survives chat creation,
@@ -442,10 +453,55 @@
     setupDragAndDrop();
 
     if (els.input) {
+      // ArrowRight at the end of a chip's text should jump OUT of the
+      // chip. In contenteditable, the caret can otherwise get stuck at
+      // the inside-end of the span when there's no following text node,
+      // forcing any further typing to land inside the chip (purple).
       els.input.addEventListener('input', function () {
         if (els.placeholder) els.placeholder.style.display = inputText().length > 0 ? 'none' : '';
         updateSendBtn();
+        scanMentionTrigger();
       });
+      // Caret moves via mouse / arrow keys also need to update the active
+      // mention. selectionchange fires globally — we cheap-check the target
+      // is inside our input before doing anything.
+      document.addEventListener('selectionchange', function () {
+        if (!global.AEAgentMentionPicker) return;
+        var sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+        var node = sel.anchorNode;
+        if (!node) return;
+        // If caret left our input entirely — close picker.
+        if (!els.input.contains(node) && global.AEAgentMentionPicker.isOpen()) {
+          global.AEAgentMentionPicker.close();
+          state.activeMention = null;
+          return;
+        }
+        if (els.input.contains(node)) scanMentionTrigger();
+      });
+      // Set up the picker — composer is the anchor (positioned above it).
+      if (global.AEAgentMentionPicker) {
+        global.AEAgentMentionPicker.init({
+          anchor:   els.composerEl || els.input.closest('.composer') || els.input.parentNode,
+          input:    els.input,
+          onSelect: function (refData, label) {
+            insertMentionChip(refData, label);
+          },
+          onDismiss: function () {
+            // Esc inside an active @-query — remember the dismissal scope
+            // so a subsequent scanMentionTrigger (caused by more typing
+            // after Esc) does NOT re-open until the user has navigated
+            // away from this exact mention position.
+            if (state.activeMention && state.activeMention.textNode) {
+              state.dismissedMention = {
+                textNode: state.activeMention.textNode,
+                atOffset: state.activeMention.atOffset
+              };
+            }
+            state.activeMention = null;
+          }
+        });
+      }
       // Paste handler — two things:
       //   1. If clipboard has files (screenshots via Win+Shift+S, or copied
       //      files from Explorer), route them through attachAddFile.
@@ -689,10 +745,298 @@
 
   // innerText (not textContent) — Chromium inserts <br> for Shift+Enter and
   // textContent ignores those, collapsing multi-line input to a single line.
-  // innerText converts <br> back to '\n'.
+  // innerText converts <br> back to '\n'. Chips are <span>s with a visible
+  // text label inside, so innerText includes them as their "@Comp::Layer"
+  // form — exactly what we want for the user-facing bubble and the empty
+  // check. The structured (Claude-facing) form is produced separately by
+  // getStructuredText() which walks the DOM and expands data-mref payloads.
   function inputText() {
     if (!els.input) return '';
     return (els.input.innerText || '').replace(/​/g, '');
+  }
+
+  // ── @-mention chips ───────────────────────────────────────────────────────
+
+  // After-chip detection: caret is in a text node right after a chip and the
+  // text up to caret matches `\<word>` (e.g. user typed '\' or '\sca' to
+  // drill into the chip's context). Returns { chipEl, contextRef, filter,
+  // textNode, caret } or null.
+  function detectAfterChipMention(node, offset) {
+    if (!node || node.nodeType !== 3) return null;
+    var before = node.textContent.substring(0, offset);
+    if (!/^\\[^\s@\\]*$/.test(before)) return null;
+    var prev = node.previousSibling;
+    while (prev && prev.nodeType === 3 && prev.textContent === '') {
+      prev = prev.previousSibling;
+    }
+    if (!prev || prev.nodeType !== 1 || !prev.classList) return null;
+    if (!prev.classList.contains('mention-chip')) return null;
+    var raw = prev.getAttribute('data-mref');
+    if (!raw) return null;
+    var ref;
+    try { ref = JSON.parse(raw); } catch (e) { return null; }
+    return {
+      chipEl:     prev,
+      contextRef: ref,
+      filter:     before.substring(1),
+      textNode:   node,
+      caret:      offset
+    };
+  }
+
+  // Walk-back from the caret to detect an active @-mention. Sets/clears
+  // state.activeMention and tells the picker to open/filter/close.
+  function scanMentionTrigger() {
+    var Picker = global.AEAgentMentionPicker;
+    if (!Picker || !els.input) return;
+    var sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) {
+      if (Picker.isOpen()) Picker.close();
+      state.activeMention = null;
+      return;
+    }
+    var node = sel.anchorNode;
+    var offset = sel.anchorOffset;
+    if (!node || !els.input.contains(node)) {
+      if (Picker.isOpen()) Picker.close();
+      state.activeMention = null;
+      return;
+    }
+
+    // Check for "after-chip" trigger first — caret in a text node right
+    // after a chip, with `\<word>` typed. The picker's path-aware filter
+    // handles drill-down naturally, so we just build a composite filter:
+    //   <chip's path> + <typed text after chip> (which starts with '\')
+    // e.g. chip "@Layer1" + typed "\Pos" → filter "Layer1\Pos" which the
+    // picker parses as segments=["Layer1", "Pos"] (layer + section levels).
+    if (node.nodeType === 3) {
+      var afterChip = detectAfterChipMention(node, offset);
+      if (afterChip) {
+        if (state.dismissedMention &&
+            state.dismissedMention.type === 'after-chip' &&
+            state.dismissedMention.chipEl === afterChip.chipEl) {
+          state.activeMention = null;
+          return;
+        }
+        state.dismissedMention = null;
+        state.activeMention = {
+          type:       'after-chip',
+          chipEl:     afterChip.chipEl,
+          textNode:   afterChip.textNode,
+          caret:      afterChip.caret,
+          contextRef: afterChip.contextRef
+        };
+        var chipTextRaw = afterChip.chipEl.textContent || '';
+        var chipPath = chipTextRaw.charAt(0) === '@' ? chipTextRaw.substring(1) : chipTextRaw;
+        // Strip the leading "<CompName>\" same as the in-chip case so the
+        // path-aware filter's segments map to layer / section / property.
+        var refCompName = afterChip.contextRef && afterChip.contextRef.compName;
+        if (refCompName) {
+          var afterPrefix = refCompName + '\\';
+          if (chipPath.indexOf(afterPrefix) === 0) chipPath = chipPath.substring(afterPrefix.length);
+        }
+        var typedAfter = node.textContent.substring(0, offset); // starts with '\'
+        if (!Picker.isOpen()) Picker.open();
+        Picker.setFilter(chipPath + typedAfter);
+        return;
+      }
+    }
+
+    // We expect the caret to be inside a text node. If it's at the element
+    // level (e.g. right after a chip), scan the previous text-node neighbor.
+    if (node.nodeType !== 3) {
+      var prior = (offset > 0) ? node.childNodes[offset - 1] : null;
+      if (prior && prior.nodeType === 3) {
+        node = prior; offset = prior.textContent.length;
+      } else {
+        if (Picker.isOpen()) Picker.close();
+        state.activeMention = null;
+        return;
+      }
+    }
+    var text = node.textContent;
+    // Scan backwards from caret looking for '@', stopping on whitespace.
+    // Chips are atomic (contenteditable=false) so caret is never inside one —
+    // we're always scanning plain text here.
+    var atIdx = -1;
+    for (var i = offset - 1; i >= 0; i--) {
+      var ch = text.charAt(i);
+      if (ch === '@') { atIdx = i; break; }
+      if (ch === ' ' || ch === '\n' || ch === '\t' || ch === ' ') break;
+    }
+    if (atIdx < 0) {
+      if (Picker.isOpen()) Picker.close();
+      state.activeMention    = null;
+      state.dismissedMention = null;   // caret moved past any '@'
+      return;
+    }
+    // Caret is still inside an @-query the user dismissed via Esc — leave
+    // the picker closed and do nothing. Once the user navigates away from
+    // this @ (deletes it or types whitespace), atIdx < 0 above clears the
+    // marker and the next fresh @ reopens normally.
+    if (state.dismissedMention &&
+        state.dismissedMention.textNode === node &&
+        state.dismissedMention.atOffset === atIdx) {
+      state.activeMention = null;
+      return;
+    }
+    // Different @ position than the dismissed one — reset the marker.
+    state.dismissedMention = null;
+    var query = text.substring(atIdx + 1, offset);
+
+    // Cap query length so a runaway paragraph after @ doesn't keep the
+    // picker open with a massive filter. Path filters can be long
+    // ("Comp\Layer\Transform\Position") so the cap is generous.
+    if (query.length > 200) {
+      if (Picker.isOpen()) Picker.close();
+      state.activeMention = null;
+      return;
+    }
+    state.activeMention = { textNode: node, atOffset: atIdx };
+    if (!Picker.isOpen()) Picker.open();
+    Picker.setFilter(query);
+  }
+
+  // Build the visible label for the chip: "@Comp\Layer\Section\Property" —
+  // every nesting level is split by `\` including the section/property
+  // boundary (which AE's internal propertyPath syntax expresses with `.`).
+  function buildChipLabel(refData) {
+    if (!refData || !refData.t) return '';
+    if (refData.t === 'comp')  return '@' + refData.compName;
+    if (refData.t === 'layer') return '@' + refData.compName + '\\' + refData.layerName;
+    return '';
+  }
+
+  function insertMentionChip(refData, label) {
+    if (!els.input) return;
+    var sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    var am = state.activeMention;
+    if (!am) return;
+
+    var range = document.createRange();
+    try {
+      if (am.type === 'after-chip') {
+        // User typed `\<query>` right after an existing chip. Replace the
+        // whole chip + the typed `\query` with the new chip the user picked.
+        range.setStartBefore(am.chipEl);
+        range.setEnd(am.textNode, am.caret);
+        range.deleteContents();
+      } else if (am.textNode) {
+        // Standard '@<query>' trigger in plain text — replace [@..caret].
+        // (Caret never sits inside a chip; chips are contenteditable=false.)
+        range.setStart(am.textNode, am.atOffset);
+        if (sel.anchorNode === am.textNode) {
+          range.setEnd(am.textNode, sel.anchorOffset);
+        } else {
+          range.setEnd(am.textNode, am.textNode.textContent.length);
+        }
+        range.deleteContents();
+      } else {
+        state.activeMention = null;
+        return;
+      }
+    } catch (e) {
+      state.activeMention = null;
+      return;
+    }
+
+    // Atomic chip: contenteditable=false makes the browser treat the span as
+    // one indivisible unit. The caret cannot enter the chip's interior, mouse
+    // selection snaps over the whole chip, and backspace/delete on its edge
+    // removes it in a single keystroke. Surrounding text stays fully editable.
+    // No more empty-span-with-purple-formatting-context bugs — there's nothing
+    // for the caret to get stuck inside.
+    var chip = document.createElement('span');
+    chip.className = 'mention-chip';
+    chip.contentEditable = 'false';
+    chip.setAttribute('data-mref', JSON.stringify(refData));
+    chip.textContent = buildChipLabel(refData);
+
+    range.insertNode(chip);
+
+    // Trailing space after the chip so the user can keep typing.
+    var space = document.createTextNode(' ');
+    if (chip.nextSibling) chip.parentNode.insertBefore(space, chip.nextSibling);
+    else                  chip.parentNode.appendChild(space);
+
+    var after = document.createRange();
+    after.setStart(space, 1);
+    after.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(after);
+
+    state.activeMention = null;
+    updateSendBtn();
+    if (els.placeholder) els.placeholder.style.display = inputText().length > 0 ? 'none' : '';
+  }
+
+  // Walk the input DOM and produce one of:
+  //   mode='display'    — chip text as-is (what user sees)
+  //   mode='structured' — chip expanded into a Claude-ready reference string
+  function walkText(node, mode, out) {
+    if (!node) return;
+    if (node.nodeType === 3) { out.push(node.textContent); return; }
+    if (node.nodeType !== 1) return;
+    if (node.classList && node.classList.contains('mention-chip')) {
+      if (mode === 'structured') {
+        var rawRef = node.getAttribute('data-mref');
+        try {
+          var ref = JSON.parse(rawRef);
+          out.push(expandChipRef(ref));
+          return;
+        } catch (e) { /* fall through */ }
+      }
+      out.push(node.textContent);
+      return;
+    }
+    if (node.tagName === 'BR') { out.push('\n'); return; }
+    // Element — recurse children.
+    for (var i = 0; i < node.childNodes.length; i++) {
+      walkText(node.childNodes[i], mode, out);
+    }
+    // Block-level elements introduce implicit newlines. Treat div/p as such.
+    if (node.tagName === 'DIV' || node.tagName === 'P') out.push('\n');
+  }
+
+  // Claude-facing expansion of a chip ref. The structured strings carry
+  // enough addressing data (compIndex, layerIndex, layerId, propertyPath,
+  // matchName) for Claude to call mutation tools directly — no follow-up
+  // ae_get_comp_info / ae_get_layer_info needed.
+  function expandChipRef(ref) {
+    if (!ref || !ref.t) return '';
+    if (ref.t === 'comp') {
+      return 'композиция «' + ref.compName + '» (compIndex: ' + ref.compIndex +
+             ', compId: ' + ref.compId + ')';
+    }
+    if (ref.t === 'layer') {
+      var s = 'слой «' + ref.layerName + '» в композиции «' + ref.compName +
+              '» (compIndex: ' + ref.compIndex +
+              ', layerIndex: ' + ref.layerIndex +
+              ', layerId: ' + ref.layerId + ')';
+      if (ref.isPrecomp && ref.sourceCompName) {
+        s += ' [precomp; source: «' + ref.sourceCompName + '»';
+        if (ref.sourceCompIndex != null) s += ', sourceCompIndex: ' + ref.sourceCompIndex;
+        if (ref.sourceCompId != null) s += ', sourceCompId: ' + ref.sourceCompId;
+        s += ']';
+      }
+      return s;
+    }
+    return '';
+  }
+
+  function getDisplayText() {
+    if (!els.input) return '';
+    var out = [];
+    walkText(els.input, 'display', out);
+    return out.join('').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n');
+  }
+
+  function getStructuredText() {
+    if (!els.input) return '';
+    var out = [];
+    walkText(els.input, 'structured', out);
+    return out.join('').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n');
   }
 
   function updateSendBtn() {
@@ -980,6 +1324,13 @@
       if (els.placeholder) els.placeholder.style.display = '';
       updateSendBtn();
     }
+    // Mention state holds DOM refs into the now-detached text nodes — drop
+    // them. Close the picker if it was open mid-send.
+    state.activeMention    = null;
+    state.dismissedMention = null;
+    if (global.AEAgentMentionPicker && global.AEAgentMentionPicker.isOpen()) {
+      global.AEAgentMentionPicker.close();
+    }
   }
 
   global.AEAgentComposer = {
@@ -999,6 +1350,21 @@
     // Attachments queued for the next message. Caller reads via getAttachments(),
     // sends, then calls clearAttachments() to reset the composer UI.
     getAttachments: function () { return state.attachments.slice(); },
-    clearAttachments: attachClear
+    clearAttachments: attachClear,
+    // Stage 9 — user-facing text (chips as @-labels) vs Claude-facing text
+    // (chips expanded into structured references with full addressing info).
+    getDisplayText:    getDisplayText,
+    getStructuredText: getStructuredText,
+    hasMentions:       function () {
+      return !!(els.input && els.input.querySelector && els.input.querySelector('.mention-chip'));
+    },
+    // Lets chat.js route keys to the picker before its own Enter handler runs.
+    isMentionOpen: function () {
+      return !!(global.AEAgentMentionPicker && global.AEAgentMentionPicker.isOpen());
+    },
+    handleMentionKey: function (e) {
+      if (!global.AEAgentMentionPicker) return false;
+      return global.AEAgentMentionPicker.handleKey(e);
+    }
   };
 })(window);

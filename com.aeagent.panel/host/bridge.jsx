@@ -378,6 +378,99 @@ AEAgent.getProjectSummary = function () {
   return _okStr(_stringify(summary));
 };
 
+// Panel-internal: bulk snapshot for the @-mention picker. One JSX call returns
+// every composition with its layers (basic info only — name/kind/index/id, and
+// precomp source link if applicable). Properties/effects are NOT pre-fetched —
+// the picker calls getLayerInfo lazily when a layer is expanded.
+// Not exposed to Claude — called directly from client/js/mention_picker.js via
+// AEAgentCs.call('getMentionTree').
+AEAgent.getMentionTree = function () {
+  var p = app.project;
+  // Pre-pass: build CompItem id → itemIndex map so precomp-layer entries
+  // can carry sourceCompIndex (needed for tool calls that accept compIndex,
+  // alongside sourceCompId which scripts use via app.project.itemByID).
+  var compIndexById = {};
+  for (var k = 1; k <= p.numItems; k++) {
+    try {
+      var itK = p.item(k);
+      if (itK instanceof CompItem) {
+        var cid = _safeProp(itK, 'id', null);
+        if (cid != null) compIndexById[cid] = k;
+      }
+    } catch (eK) {}
+  }
+  var comps = [];
+  for (var i = 1; i <= p.numItems; i++) {
+    var it;
+    try { it = p.item(i); } catch (eIt) { continue; }
+    if (!(it instanceof CompItem)) continue;
+    var entry = {
+      id:        _safeProp(it, 'id', null),
+      itemIndex: i,
+      name:      _safeProp(it, 'name', '?'),
+      numLayers: _safeProp(it, 'numLayers', 0),
+      layers:    []
+    };
+    var nL = entry.numLayers;
+    for (var j = 1; j <= nL; j++) {
+      try {
+        var L = it.layer(j);
+        var ld = {
+          index: j,
+          id:    _safeProp(L, 'id', null),
+          name:  _safeProp(L, 'name', '?'),
+          kind:  _layerKindStr(L)
+        };
+        try {
+          if (L instanceof AVLayer) {
+            var src = L.source;
+            if (src instanceof CompItem) {
+              ld.isPrecomp      = true;
+              ld.sourceCompId   = _safeProp(src, 'id', null);
+              ld.sourceCompName = _safeProp(src, 'name', null);
+              if (ld.sourceCompId != null && compIndexById[ld.sourceCompId]) {
+                ld.sourceCompIndex = compIndexById[ld.sourceCompId];
+              }
+            }
+          }
+        } catch (eS) {}
+        entry.layers.push(ld);
+      } catch (eL) {
+        entry.layers.push({ index: j, error: String(eL && eL.message || eL) });
+      }
+    }
+    comps.push(entry);
+  }
+  // Active comp id is what the user is currently working in — the picker
+  // uses it to put the active comp at the top, pre-expanded, so the user
+  // doesn't have to drill through "list of all comps" just to reach the
+  // thing they're looking at right now. Other comps go behind a group row.
+  //
+  // app.project.activeItem is unreliable when the CEP panel is the focused
+  // panel (Vulcan async race) — it can come back null or stale. Activating
+  // the Composition Viewer forces AE to re-sync activeItem with what's
+  // actually visible in the comp viewer; same trick _resolveCompAndLayer
+  // uses. Without this the picker reverts to a flat list of all comps on
+  // a fresh '@' keystroke because activeCompId came back null.
+  var activeCompId = null;
+  try {
+    var ai = p.activeItem;
+    if (ai && ai instanceof CompItem) activeCompId = _safeProp(ai, 'id', null);
+    if (activeCompId == null) {
+      try {
+        var av = app.activeViewer;
+        if (av && av.type === ViewerType.VIEWER_COMPOSITION) {
+          try { av.setActive(); } catch (eSa) {}
+          if (p.activeItem && p.activeItem instanceof CompItem) {
+            activeCompId = _safeProp(p.activeItem, 'id', null);
+          }
+        }
+      } catch (eAv) {}
+    }
+  } catch (eAct) {}
+  return _okStr(_stringify({ comps: comps, activeCompId: activeCompId }));
+};
+
 // ── Mutation methods (wrapped in beginUndoGroup by aeagent_call) ──────────────
 
 // Whitelist of writable layer-direct attributes. These are JS-level fields
@@ -2400,4 +2493,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v36'; }
+function aeagent_loaded() { return 'aeagent_bridge_v37'; }

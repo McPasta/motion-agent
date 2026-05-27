@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.1.0)
+# AE-AI-Agent — техническое описание плагина (v1.1.1)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -221,6 +221,57 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 - `title = 'Новый чат'`
 - `titleFromUser = false`
 
+### Стабильное расположение Claude-сессий
+`cli.js` спавнит `claude` с явным `cwd: Config.PLUGIN_DATA_DIR` (`%LOCALAPPDATA%\AE-AI-Agent\`) — Claude CLI скоупит свои `.jsonl`-файлы сессий по cwd, и без пиннинга AE-процесс мог наследовать разные cwd (Support Files при запуске через ярлык, проект-папка при двойном клике по `.aep`), из-за чего сессии расползались по нескольким `~/.claude/projects/<encoded-cwd>/` папкам и `--resume` ловил «No conversation found». Перед спавном — `fs.mkdirSync(PLUGIN_DATA_DIR, {recursive: true})` для свежей установки.
+
+---
+
+## §5.5. @-mention picker
+
+Когда юзер пишет `@` в композере — открывается выпадашка с иерархией проекта. После выбора в композер вставляется **chip** (фиолетовый pill-тэг) с readable-label-ом + скрытым structured reference, который на отправке разворачивается в полный адрес для Claude.
+
+### Архитектура файлов
+- `mention_picker.js` — UI picker'а + дерево comps/layers с lazy логикой.
+- `composer.js` — `@`-trigger detection, вставка chip'а, walkText для display/structured режимов.
+- `bridge.jsx` — `AEAgent.getMentionTree` один-разовый bulk-fetch при открытии picker'а.
+
+### Структура picker'а
+- **Глубина:** только **composition → layers**. Никаких Transform/Effects/Masks/properties — picker умышленно остановлен на уровне слоя, чтобы UX был простым (см. §17).
+- **Прекомп-слои** раскрываются стрелочкой и показывают свои inner-слои (рекурсивно, в той же иерархии). Никакого дополнительного фетча — все CompItem'ы лежат в `getMentionTree`'е результате.
+
+### Lazy-loading
+- На `@` — один вызов `getMentionTree` (имена + id всех comps и top-level слоёв, никаких properties). Несколько килобайт независимо от размера проекта.
+- При раскрытии прекомп-слоя — данные уже в `state.tree`, никакого дополнительного roundtrip'а.
+
+### Фильтрация
+- **Без `\` (single-segment)** — deep search по всему дереву: рекурсивно проходит ВСЕ комп-слои и precomp-источники, показывает совпадающие слои с авто-раскрытой цепочкой родителей. Через legacy `buildRows` с forceShow-propagation.
+- **С `\` (path-aware)** — depth-by-depth: `segments[N-1]` фильтрует уровень N. Например `@MainComp\Layer1` ищет comp по первому сегменту, потом слой внутри. Через `buildRowsPathAware`.
+
+### Атомарные chip'ы
+Каждый chip-span помечен `contentEditable="false"`. Это значит:
+- Каретку **физически нельзя поставить внутрь** chip'а.
+- Mouse-select chip — селекция охватывает chip целиком как атом.
+- Backspace справа от chip'а / Delete слева — сносит chip за один шаг.
+- Никаких пустых `<span>` в DOM, никаких «фиолетовых хвостов» при редактировании рядом.
+
+Trade-off: chip нередактируемый изнутри. Чтобы заменить — удалить целиком, вызвать `@` заново.
+
+После chip'а вставляется текстовый node `' '` — это якорь для каретки и место под `\<word>`-drill-down фильтра (см. `detectAfterChipMention` в composer.js).
+
+### Структура refData в chip'е
+В `data-mref` лежит JSON одного из двух типов:
+- `t: 'comp'` — `{compId, compIndex, compName}`
+- `t: 'layer'` — `{compId, compIndex, compName, layerId, layerIndex, layerName, layerKind, isPrecomp, sourceCompId, sourceCompIndex, sourceCompName}`
+
+Поля `compId` и `layerId` — стабильные item-IDs AE (для скриптов через `app.project.itemByID(<id>)`). Поля `compIndex` и `layerIndex` — 1-based itemIndex / layerIndex (для ae_* tool calls). `sourceCompIndex` + `sourceCompId` — позволяют адресовать **исходную композицию precomp-слоя** без `ae_list_compositions`.
+
+### Отправка Claude'у
+- `Composer.getDisplayText()` — chip как `@Comp\Layer` (для пузыря в чат-истории).
+- `Composer.getStructuredText()` — chip развёрнут в `expandChipRef`-строку с полным адресом (`«MainComp» (compIndex: 3, compId: 17)` и т.д.).
+
+### Условный блок в системном промпте
+В `cli.js` `buildMentionsRule(hasMentions)` отдаёт пронумерованное правило в `tool_selection`-блоке системного промпта **только если в текущем сообщении есть chip'ы** (`Composer.hasMentions()` проверяет наличие `.mention-chip` в DOM). Когда нет chip'ов — Claude вообще не знает про их существование, промпт чище.
+
 ---
 
 ## §6. UI и дизайн
@@ -231,7 +282,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 ├── .topbar
 │   ├── ☰ menu
 │   ├── .logo-lock        логотип + название «AE-AI-Agent»
-│   ├── .ver              бейдж версии «v1.1.0»
+│   ├── .ver              бейдж версии «v1.1.1»
 │   └── newChatBtn        + (правый край)
 ├── .body
 │   ├── #state-probing       boot: probe Claude binary
@@ -300,7 +351,7 @@ Sidebar подписывается на изменения chat-стора че�
 **Тонкость:** `appendToLastAssistant` (для дельт текста ассистента) намеренно НЕ вызывает `notify()` — иначе sidebar бы перерисовывался на каждой токен-дельте, что дорого. Поэтому подписчики получают апдейт только когда сообщение завершено (или заголовок чата меняется), не на streaming.
 
 ### Composer
-- **`#chatInput`** — `<div contenteditable="true">` в `.composer-input-row` (multi-line, авто-rost от min-height 38px до max-height 120px ≈ 5-6 строк, дальше внутренний скролл). Не `<textarea>` потому что в будущих этапах в поле появятся inline chip-теги от `@`-mention picker'а — а в textarea HTML-элементы посреди строки невозможны.
+- **`#chatInput`** — `<div contenteditable="true">` в `.composer-input-row` (multi-line, авто-rost от min-height 38px до max-height 120px ≈ 5-6 строк, дальше внутренний скролл). Не `<textarea>` потому что в поле живут inline chip-теги от `@`-mention picker'а (см. §5.5) — HTML-элементы посреди строки в textarea невозможны.
   - Чтение значения — через `.innerText` (Chromium вставляет `<br>` на Shift+Enter, `textContent` их теряет, `innerText` нормально конвертирует обратно в `\n`).
   - Paste-handler через `execCommand('insertText')` — режет rich-HTML из буфера до plain text, чтобы вставка из браузера не тащила шрифты/цвета/span'ы.
   - Disable во время стриминга — через `el.contentEditable = 'false'` (атрибут `disabled` для div'ов не работает).
@@ -1032,6 +1083,7 @@ ADBE Text Animator
 - При неоднозначности выбора — звать `ae_ask_user` вместо угадывания.
 - Не читать `.aep` файлы напрямую (бинарный формат).
 - В коде `ae_eval_jsx` НЕ использовать `JSON.stringify` / `JSON.parse` (нет в этом ExtendScript).
+- AE-коллекции 1-based: `app.project.item(N)` и `comp.layer(N)`, **не вычитать 1** из `compIndex`/`layerIndex`/`itemIndex` — они уже 1-based.
 - Все изменения автоматически в undo-group (плагин обернёт сам).
 - RGB значения 0..1, не 0..255.
 
@@ -1066,9 +1118,9 @@ Description — основной канал коммуникации. Если C
 
 ## §18. Recipes
 
-### Bump product version (1.1.0 → 1.1.1 и т.д.)
+### Bump product version (1.1.1 → 1.1.2 и т.д.)
 
-**Текущая версия:** `v1.1.0`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.1.1`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:

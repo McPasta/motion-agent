@@ -6,6 +6,7 @@
   'use strict';
 
   var cp = cep_node.require('child_process');
+  var fs = cep_node.require('fs');
   var Bootstrap = global.AEAgentBootstrap;
   var Config = global.AEAgentConfig;
 
@@ -42,7 +43,8 @@
       '3. Если задача требует нескольких одинаковых операций подряд — собирай их в ОДИН вызов с массивом из N элементов.\n' +
       '4. Если при выполнении задачи встречается ситуация требующая выбора (и у тебя нету однозначного решения) — используй инструмент ae_ask_user.\n' +
       '5. Для операций на которые нету специализированного tool\'а — используй `ae_eval_jsx`.\n' +
-      '{{vision_rule}}\n',
+      '{{vision_rule}}' +
+      '{{mentions_rule}}\n',
 
     common_rules:
       'Дополнительные правила:\n' +
@@ -70,7 +72,23 @@
       'или ты не уверен что сделал правильно.\n';
   }
 
-  function renderSystemPrompt() {
+  // Inserted only when the current user message contains @-mention chips.
+  // Numbered after vision (so 6 if vision is off, 7 if on). Composer expands
+  // chips into strings carrying full addressing; this rule tells Claude to
+  // trust those identifiers and skip read-tool discovery.
+  function buildMentionsRule(hasMentions) {
+    if (!hasMentions) return '';
+    var visionOn = !!(global.AEAgentSettings && global.AEAgentSettings.get('vision', null) &&
+                      global.AEAgentSettings.get('vision', null).enabled === true);
+    var n = visionOn ? 7 : 6;
+    return n + '. Используй structured-ссылки на объекты AE от пользователя как готовые адреса — ' +
+      'не вызывай read-tools чтобы повторно искать то, что уже названо. ' +
+      'Для `ae_*` tool calls применяй `compIndex` / `layerIndex`. ' +
+      'Для скриптов через `ae_eval_jsx` применяй `compId` / `layerId` через `app.project.itemByID(<id>)`. ' +
+      'Для precomp-слоя источник дан как `sourceCompIndex` (для tools) и `sourceCompId` (для скриптов).\n';
+  }
+
+  function renderSystemPrompt(ctx) {
     var text = [
       SYSTEM_PROMPT_BLOCKS.identification,
       SYSTEM_PROMPT_BLOCKS.tool_selection,
@@ -80,7 +98,8 @@
     for (var k in SYSTEM_PROMPT_VARS) {
       if (Object.prototype.hasOwnProperty.call(SYSTEM_PROMPT_VARS, k)) vars[k] = SYSTEM_PROMPT_VARS[k];
     }
-    vars.vision_rule = buildVisionRule();
+    vars.vision_rule   = buildVisionRule();
+    vars.mentions_rule = buildMentionsRule(ctx && ctx.hasMentions);
     for (var key in vars) {
       if (Object.prototype.hasOwnProperty.call(vars, key)) {
         text = text.replace(new RegExp('\\{\\{' + key + '\\}\\}', 'g'), vars[key]);
@@ -113,6 +132,7 @@
     var model         = (typeof opts === 'object' && opts) ? opts.model         : null;
     var effort        = (typeof opts === 'object' && opts) ? opts.effort        : null;
     var sessionId     = (typeof opts === 'object' && opts) ? opts.sessionId     : null;
+    var hasMentions   = (typeof opts === 'object' && opts) ? !!opts.hasMentions  : false;
     var attachments   = (typeof opts === 'object' && opts && opts.attachments) ? opts.attachments : [];
 
     var claudePath = Bootstrap.getResolvedClaudePath();
@@ -122,7 +142,7 @@
       '--output-format', 'stream-json',
       '--include-partial-messages',
       '--verbose',
-      '--append-system-prompt', renderSystemPrompt(),
+      '--append-system-prompt', renderSystemPrompt({ hasMentions: hasMentions }),
       '--disallowed-tools', DISALLOWED_BUILTIN_TOOLS,
       '--permission-mode', 'bypassPermissions'
     ];
@@ -145,10 +165,19 @@
 
     log('spawn', claudePath, args.join(' '));
 
+    // Pin cwd to PLUGIN_DATA_DIR. Claude CLI scopes session files by cwd, so
+    // letting it inherit AE's cwd (which varies — Support Files for shortcut
+    // launch, project folder for .aep double-click) scatters sessions across
+    // multiple ~/.claude/projects/<encoded-cwd>/ folders, and prior chats
+    // become unreachable on the next launch. Ensure the dir exists for first
+    // run before any other code creates it.
+    try { fs.mkdirSync(Config.PLUGIN_DATA_DIR, { recursive: true }); } catch (e) {}
+
     // stdin = 'pipe' when we need to feed a multimodal user message, else 'ignore'.
     var child = cp.spawn(claudePath, args, {
       shell: false,
       windowsHide: true,
+      cwd: Config.PLUGIN_DATA_DIR,
       stdio: [hasAttach ? 'pipe' : 'ignore', 'pipe', 'pipe']
     });
     currentChild = child;

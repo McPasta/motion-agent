@@ -182,6 +182,14 @@
   }
 
   function onKeyDown(e) {
+    // When the @-mention picker is open it owns navigation keys (arrows /
+    // Enter / Esc). Let it consume them before our Enter→send fires.
+    if (Composer.isMentionOpen && Composer.isMentionOpen()) {
+      if (Composer.handleMentionKey(e)) {
+        e.preventDefault();
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (!sending) send();
@@ -332,11 +340,28 @@
   }
 
   function send() {
-    var text = (els.input.innerText || '').trim();
+    // Two flavors of the user's input:
+    //   displayText   — what the user sees, with @-mention chips kept as
+    //                   their visible "@Comp::Layer" label. Stored in chat
+    //                   history and shown in the user bubble.
+    //   structuredText — chips expanded into full reference strings carrying
+    //                    compIndex / layerIndex / layerId / propertyPath. Sent
+    //                    to Claude so it can call mutation tools immediately
+    //                    without first calling ae_get_comp_info etc.
+    var displayText    = (typeof Composer.getDisplayText    === 'function')
+      ? Composer.getDisplayText().trim()
+      : (els.input.innerText || '').trim();
+    var structuredText = (typeof Composer.getStructuredText === 'function')
+      ? Composer.getStructuredText().trim()
+      : displayText;
+    // Read BEFORE Composer.clearText() — chips are gone from the DOM after.
+    var hasMentions = (typeof Composer.hasMentions === 'function')
+      ? Composer.hasMentions() : false;
+
     var pendingAttachments = (typeof Composer.getAttachments === 'function')
       ? Composer.getAttachments() : [];
     // Empty send (no text AND no attachments) is a no-op.
-    if (!text && pendingAttachments.length === 0) return;
+    if (!displayText && pendingAttachments.length === 0) return;
 
     var chat = Store.getActive();
     if (!chat) {
@@ -356,25 +381,25 @@
       : Promise.resolve([]);
 
     persistPromise.then(function (metaArr) {
-      var userMsg = { id: msgId, role: 'user', text: text };
+      var userMsg = { id: msgId, role: 'user', text: displayText };
       if (metaArr && metaArr.length) userMsg.attachments = metaArr;
       Store.addMessage(chat.id, userMsg);
-      addUserBubble(text, metaArr);
+      addUserBubble(displayText, metaArr);
       Composer.clearText();
       if (typeof Composer.clearAttachments === 'function') Composer.clearAttachments();
-      _continueSend(chat, text, pendingAttachments);
+      _continueSend(chat, structuredText, pendingAttachments, hasMentions);
     }).catch(function (e) {
       console.warn('[chat] attachments persist failed:', e && e.message);
       // Continue anyway — message goes through without persisted thumbnails.
-      Store.addMessage(chat.id, { id: msgId, role: 'user', text: text });
-      addUserBubble(text, []);
+      Store.addMessage(chat.id, { id: msgId, role: 'user', text: displayText });
+      addUserBubble(displayText, []);
       Composer.clearText();
       if (typeof Composer.clearAttachments === 'function') Composer.clearAttachments();
-      _continueSend(chat, text, pendingAttachments);
+      _continueSend(chat, structuredText, pendingAttachments, hasMentions);
     });
   }
 
-  function _continueSend(chat, text, pendingAttachments) {
+  function _continueSend(chat, text, pendingAttachments, hasMentions) {
     processingChatId = chat.id;
     setSending(true);
 
@@ -397,7 +422,8 @@
       mcpConfigPath: mcpConfigPath,
       model:         Composer.getModelId(),
       effort:        Composer.getEffort(),
-      sessionId:     chat.sessionId
+      sessionId:     chat.sessionId,
+      hasMentions:   !!hasMentions
     };
 
     try {
