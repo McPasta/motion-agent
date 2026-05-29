@@ -1,4 +1,4 @@
-# AE-AI-Agent — техническое описание плагина (v1.1.1)
+# AE-AI-Agent — техническое описание плагина (v1.1.2)
 
 Документ для разработчика. Описывает архитектуру, устройство, поведение и важные технические детали плагина. Цель — единый источник правды, чтобы при будущих изменениях не сломать что-то незаметно.
 
@@ -67,15 +67,16 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
             ├── cli.js           ← запуск `claude` процесса, парсинг JSONL stream, system prompt (модульные блоки + template-substitution)
             ├── tools_catalog.js ← single source of truth для всех MCP-tools, глобалы AEAgentTools и AEAgentToolsByName
             ├── mcp_server.js    ← локальный HTTP MCP-сервер (stateless, server-per-request), loopback-only
-            ├── tool_labels.js   ← резолвер RU-фраз для status-row из каталога
+            ├── tool_labels.js   ← резолвер RU-фраз для tool-chip / status-tail из каталога
             ├── chat_store.js    ← персистенс чатов в localStorage (`ae_chats_v1`), Store.subscribe + cleanupActiveOnBoot API
             ├── ask_bus.js       ← async pending-bus для ae_ask_user (Promise + listeners; см. §7.7)
             ├── ask_block.js     ← рендерер ask-блока (single/multi/rank + табы, FLIP drag-anim)
             ├── sidebar.js       ← drawer: блок аккаунта + блок чатов (со своим scroll'ом и fade'ом)
             ├── composer.js      ← contenteditable input + send, model picker, effort slider, thinking toggle
             ├── waiting_player.js← Lottie-плеер для статус-индикатора (state machine, см. §7.5)
+            ├── typewriter.js    ← per-text-step char-by-char reveal с паузами (см. §7)
             ├── markdown.js      ← marked + DOMPurify обёртка для рендера ответов агента (см. §7.6)
-            ├── chat.js          ← основная логика чата, status-row turn-based, send pipeline, multi-chat invariant (§7.7)
+            ├── chat.js          ← основная логика чата, asst-block timeline-рендер, send pipeline, multi-chat invariant (§7.7)
             └── main.js          ← wire-up: cep_node-чек, bootstrap, sidebar, composer, chat
 ```
 
@@ -165,8 +166,7 @@ c:\Users\<user>\Desktop\AE-AI-Agent\
 
 ### Типы сообщений (поле `role`)
 - `user` — текст юзера. `{role:'user', id, text, attachments?}`. `id` — уникальный per-message (используется как папка под `attachments/<chatId>/<msgId>/` на диске). `attachments?` — массив `{name, type, size, kind:'image'|'text'|'pdf', path, thumb?}` если юзер приложил файлы.
-- `asst` — ответ Claude (стримится по дельтам через `appendToLastAssistant`). `{role:'asst', text, error?: true}`. Поле `error: true` ставится когда CLI вернул ошибку (для красного оформления сообщения).
-- `turn` — multi-event tool-row (см. §7). `{role:'turn', events:[...]}`. Persist'ится сразу при старте turn-а (в `send()`), даже до первого `tool_use` — это позволяет восстанавливать live-состояние при переключении в processing-чат и обратно. Пустой turn (pure-text ответ без tool calls) удаляется в `onResult` через `Store.removeLastTurn`.
+- `turn` — ответ Claude целиком (текст + tool calls, в хронологическом порядке). `{role:'turn', events:[...]}`. Каждый event имеет `kind: 'text' | 'tool'` (детали см. §7). Persist'ится сразу при старте turn-а (в `_continueSend`), даже до первого event'а — это позволяет восстанавливать live-состояние при переключении в processing-чат и обратно. Пустой turn удаляется в `onResult` через `Store.removeLastTurn`. **`'asst'`-роль больше не используется** — legacy чаты мигрируются на лету при `load()` (см. §7 «Миграция со старого формата»).
 - `ask` — pending-вопрос от Claude (`ae_ask_user`). `{role:'ask', askId, questions:[{type, question, options}], answer}`. `answer` остаётся `null` пока юзер не ответил/не закрыл. Сохраняется в чате, который реально обрабатывается CLI (см. §7.7). В history не реплеется — `rerenderFromStore` пропускает.
 - `interrupt` — короткая курсивная плашка «Процесс прерван» под turn'ом, появляется когда юзер нажал stop. `{role:'interrupt'}`.
 - `status` — legacy single-event row из ранних версий, поддерживается на read-only в `rerenderFromStore`. Содержит поля `{label, state, errorDetails}`.
@@ -348,7 +348,7 @@ Layout drawer-body — CSS grid (`grid-template-rows: auto minmax(0, 1fr)`) — 
 
 Sidebar подписывается на изменения chat-стора через `Store.subscribe(callback)` API (chat_store.js).
 
-**Тонкость:** `appendToLastAssistant` (для дельт текста ассистента) намеренно НЕ вызывает `notify()` — иначе sidebar бы перерисовывался на каждой токен-дельте, что дорого. Поэтому подписчики получают апдейт только когда сообщение завершено (или заголовок чата меняется), не на streaming.
+**Тонкость:** `appendTextToLastTurn` (для дельт текста ассистента) намеренно НЕ вызывает `notify()` — иначе sidebar бы перерисовывался на каждой токен-дельте, что дорого. Поэтому подписчики получают апдейт только когда turn завершён (или заголовок чата меняется), не на streaming.
 
 ### Composer
 - **`#chatInput`** — `<div contenteditable="true">` в `.composer-input-row` (multi-line, авто-rost от min-height 38px до max-height 120px ≈ 5-6 строк, дальше внутренний скролл). Не `<textarea>` потому что в поле живут inline chip-теги от `@`-mention picker'а (см. §5.5) — HTML-элементы посреди строки в textarea невозможны.
@@ -360,9 +360,9 @@ Sidebar подписывается на изменения chat-стора че�
 - **Streaming-визуалы** (когда turn идёт):
   - Класс `.composer.is-streaming` ставится в `setSending(true)`.
   - **Halo** — вращающийся фиолетовый conic-gradient на 1px-рамке композера через background-clip padding-box/border-box trick + box-shadow-пульсация. См. `@property --aeagent-glow-angle` в panel.css.
-  - **Dim** — полупрозрачный overlay через `.composer.is-streaming::before` (`position: absolute; inset: 0`) поверх всего содержимого. Любой ребёнок композера автоматически тускнеет, кроме stop-кнопки (`z-index: 3` пробивается над overlay'ем). Будущие кнопки внутри композера получают dim бесплатно, без правок CSS.
+  - **Dim + блокировка** — полупрозрачный overlay через `.composer.is-streaming::before` (`position: absolute; inset: 0`) поверх всего содержимого: тускнит И **ловит клики** (`pointer-events: auto`, `cursor: not-allowed`), так что во время запроса контролы реально неактивны. Stop-кнопка остаётся живой (`z-index: 3` над overlay'ем, и она вне `.composer-bar`). Дополнительно `.composer-bar` на время хода получает атрибут `inert` (глушит и клавиатуру Tab+Enter; no-op на Chromium <102, где клики всё равно перекрыты overlay'ем). Будущие кнопки внутри композера получают это бесплатно.
 - **`.composer-bar`** (НЕ «bottom-bar» как класс):
-  - Слева `+` → popover-меню (`plus-popover` класс): «Очистить чат» (с веником), «Контекст» (показывает накопленные токены текущего чата с разбивкой cache_read / cache_create / input / output / turns / cache hit ratio в модалке — данные из `usage` блока `result` event'а stream-json, хранятся на `chat.usage`), «Диагностика» (с EKG-иконкой).
+  - Слева `[+]` (прикрепить файл) и `[/]` — кнопка popover-меню (`plus-popover` класс). Пункты меню сверху вниз: «Очистить чат» (веник, **красная** — деструктив), «Диагностика» (EKG-иконка), «Контекст» (показывает накопленные токены текущего чата с разбивкой cache_read / cache_create / input / output / turns / cache hit ratio в модалке — данные из `usage` блока `result` event'а stream-json, хранятся на `chat.usage`), «Упомянуть слой» (глиф `@`) — печатает `@` в поле и открывает пикер тегов (`insertMentionTrigger` → `execCommand('insertText')`, ведёт себя ровно как ручной ввод). Между «Диагностика» и «Контекст» разделителя нет.
   - Справа model-pill (текстом «Sonnet 4.6», цветовая точка с пульсацией idle/streaming, цвет соответствует **уровню Усилия** через `data-level` атрибут — НЕ модели). Клик → popover с выбором модели + toggle «Мышление» + слайдер Усилия.
 
 ### Model picker (composer popover)
@@ -427,67 +427,79 @@ Read-modify-write — критично: модуль никогда не пер�
 
 ---
 
-## §7. Status row (turn-based UI для tool-вызовов)
+## §7. Assistant block — timeline-рендер ответа агента
 
-Архитектурный стержень UX. Когда Claude вызывает инструменты, юзер видит **одну строку** на весь turn (= один промпт), а не множество отдельных карточек.
+Архитектурный стержень UX. Один turn = один `.asst-block` в `#messages`. Внутри блока — `.asst-steps`: вертикальная хронология шагов агента (что он сказал, потом что сделал, потом что сказал ещё, …). Под лентой — `.asst-status-tail` со статусом текущего действия и Lottie-индикатором; снимается после завершения turn'а.
 
-### Структура
+### Структура DOM
 ```
-.status-line
-├── .status-line__head
-│   ├── .status-marker (active|done|error|cancelled)
-│   ├── .status-text (active label либо финальный текст)
-│   └── .status-chevron (видна только если есть события)
-└── .status-line__body
-    └── .status-event[]  каждое событие — точка + label
-```
-
-### Состояния header'а
-- **Live (turn идёт):** маркер хостит Lottie-плеер ожидания (см. §7.5). Текст показывает active-label текущего tool'а. **Не мигает на done-лейблы** между tools — обновление текста только когда стартует следующий `onToolUse` или приходит финал.
-- **Финальное:**
-  - Полный успех: `✓ Запрос выполнен успешно` (зелёная галочка).
-  - Полный fail: `✗ Не удалось выполнить запрос` (красный крестик).
-  - Stop юзером: `■ Запрос был остановлен` (серый stop). Перекрывает любой error/success.
-  - Если в цепочке БЫЛИ error'ы (но в финале успех) — справа добавляется pill `❘ ● <N>` (красная точка + число ошибок). При cancelled pill не показывается — отмена «съедает» эту инфу.
-
-### Body (events)
-- `done` → зелёная точка + done-label из tool_labels (например «Создан солид»).
-- `error` → красная точка + слово «Ошибка» + mono-окошко с текстом ошибки (фон `--surface-1`, border `--error`).
-- `cancelled` → серая точка + «Процесс прерван» (без mono-бокса).
-
-### Дубли tool'ов в одном turn'е
-Если Claude в одном turn вызвал, например, `ae_create_solid` три раза, в body будут:
-- «Создан солид 1»
-- «Создан солид 2»
-- «Создан солид 3»
-
-Поле `indexInGroup` хранится в localStorage, переживает перезагрузку. Декорация номера — render-time (через `decorateLabelWithIndex`), базовый лейбл хранится без числа.
-
-### Header click
-Header кликается **только если** `events.length >= 1` (класс `has-events`). Пустой turn (например стейт «Думаю…» до первого tool-вызова) НЕ разворачивается.
-
-```js
-head.addEventListener('click', function () {
-  if (el.classList.contains('has-events')) el.classList.toggle('expanded');
-});
+.asst-block
+├── .asst-steps
+│   ├── .asst-step.asst-step--text              ← блок текста агента
+│   │   ├── .asst-step__marker                  ← точка-маркер слева
+│   │   └── .asst-step__content                 ← markdown + typewriter cursor
+│   ├── .asst-step.asst-step--tool              ← успешно выполненный tool
+│   │   └── .asst-tool-chip
+│   │       ├── .asst-tool-chip__icon.ok        ← зелёная галочка ✓
+│   │       └── .asst-tool-chip__label          ← done-label из tool_labels
+│   ├── …другие шаги в хронологическом порядке…
+│   └── .asst-step.asst-step--summary           ← только после finalize
+│       └── .asst-tool-chip.summary             ← «Успешно выполнено N действий»
+└── .asst-status-tail                            ← только пока turn live
+    ├── .asst-status-tail__icon                  ← хост Lottie waiting_player
+    └── .asst-status-tail__text                  ← текущий active-label
 ```
 
-### Stop-handling (в `chat.js`)
-- Юзер нажимает stop → `Cli.abort()` → `process.kill()`.
-- Флаг `userAborted = true` подавляет ложный CLI-error «exited with code null», который иначе попал бы в bubble.
-- Если на момент Stop активного tool нет (Claude писал текст) — в цепочку дописывается синтетический `cancelled`-event.
-- Все store-записи (`updateLastEventInLastTurn`, `addEventToLastTurn`, `addMessage` для interrupt) идут в **`processingChatId`**, не в `Store.getActive()` — гарантирует что данные попадают в правильный чат даже если бы юзер был не в нём (хотя UI lock overlay (§7.7) такой случай и не позволяет).
-- Под turn'ом показывается standalone курсивная серая строка `Процесс прерван` (`role: 'interrupt'`, persisted). DOM-вставка делается только если юзер сейчас смотрит processing chat.
-- Если есть pending `ae_ask_user` (`currentPendingAsk`) — `removeAskFromUI()` резолвит Bus с `'[cancelled]'` и удаляет ask-row перед остальным cleanup'ом.
+### Хранение в store
+`chat_store.js` хранит весь ответ агента в одном сообщении `role: 'turn'` со смешанным массивом `events`. Каждый event имеет `kind: 'text' | 'tool'`:
+- `{ kind: 'text', text, error? }` — фрагмент прозы. Расширяется по мере прихода стрима.
+- `{ kind: 'tool', toolName, args, state, activeLabel, doneLabel, errorText? }` — вызов инструмента.
 
-### Сохранение в storage
-Каждое событие пишется в localStorage сразу:
-- `Store.startTurn(chatId, null)` — сразу в `send()` после создания DOM live-turn'а (раньше — после первого `tool_use`; persistить раньше нужно для восстановления live-состояния при возврате в processing chat).
-- `Store.addEventToLastTurn(chatId, evt)` — на каждом `onToolUse`.
-- `Store.updateLastEventInLastTurn(chatId, patch)` — при `onToolResult` для смены state на done/error.
-- `Store.removeLastTurn(chatId)` — в `onResult` если turn пустой (pure-text ответ без tools).
+Helper'ы:
+- `Store.startTurn(chatId, null)` — сразу в `_continueSend` после создания live-блока.
+- `Store.appendTextToLastTurn(chatId, delta, opts?)` — для `onText`. Дополняет последний text-event либо создаёт новый, если предыдущий event — tool. `opts.forceNew/error` — для CLI-ошибок (отдельный красный text-event).
+- `Store.addEventToLastTurn(chatId, evt)` — для `onToolUse`. Автопроставляет `kind: 'tool'`.
+- `Store.updateLastEventInLastTurn(chatId, patch)` — при `onToolResult`. **Скипает trailing text-events** (Claude может писать прозу прямо во время работы tool'а — патч должен лечь на сам tool-event, а не на текст за ним).
+- `Store.removeLastTurn(chatId)` — в `onResult` если turn пустой (ничего не пришло).
 
-**Критический баг (исправлен):** `lastTurn(c)` в `chat_store.js` ранее останавливался на `'asst'`-сообщениях, что разрывало привязку turn'а ко всем последующим событиям если Claude писал прозу между tool-вызовами. Теперь `lastTurn` останавливается ТОЛЬКО на `'user'`, что корректно отражает «следующий разговорный turn».
+### Поток рендера (`chat.js`)
+- `_continueSend` → `addAssistantBlock()` создаёт DOM-блок, `setStatusTail(block, 'Думаю…', 'thinking')` запускает Lottie.
+- `onText(delta)` → store + `appendTextStepDelta(block, delta)`. В DOM последний text-step получает дельту через свой typewriter (`activeTypewriter.push(delta)`). Если последний step — tool, открывается новый text-step с новым streamer'ом.
+- `onToolUse(tool)` → store + `addPendingToolStep(block, ev)`. Chip создаётся **скрытым** (`.pending` → `display: none`), параллельно `setStatusTailText` показывает active-label под лентой. Также закрывается `activeTypewriter` (`done()` → курсор уйдёт когда очередь догонит).
+- `onToolResult(res)`:
+  - success → `revealPendingToolStep(block)` (снимает `.pending` → chip раскрывается в ленте).
+  - error → `removePendingToolStep(block)` (удаляет DOM-узел; **failed tools в ленту не попадают** — намеренно, чтобы юзер видел только успешные действия).
+- `onResult` → `finalizeBlock(block)`. Удаляет status-tail (отвязывает Lottie), удаляет все done tool-step'ы и приклеивает в конец **один summary chip**: `Успешно выполнено N действий` (русский плюрал через `formatDoneSummary`). Если все tool'ы зафейлились — красный chip «Не удалось выполнить запрос» + кнопка-заглушка «Отправить репорт».
+- `stop()` (юзер) → `finalizeBlock(block, { cancelled: true })` — summary меняется на «Запрос остановлен», под блоком появляется курсивная серая строка «Процесс прерван» (`role: 'interrupt'`, persisted).
+
+### Typewriter (`typewriter.js`)
+Каждый text-step имеет свой `Typewriter` — буферизированный per-char reveal:
+- Скорость ~75 cps (~13 мс на символ).
+- После `.` `!` `?` (если за ними whitespace/конец) — пауза 250 мс.
+- После `\n\n` (абзац) — пауза 300 мс.
+- После `,` `;` `:` — короткая пауза 80 мс.
+- Стрим опережает печать → **не догоняем**, печать «дотикивает» уже после конца стрима.
+- Курсор `▌` (CSS `@keyframes tw-blink`) рисуется в конце набираемого текста, пропадает когда streamer помечен finished.
+- API: `push(delta)`, `done()` (стрим закончен — догнать очередь и убрать курсор), `flush()` (мгновенный показ + finished — для replay завершённых turn'ов), `seed(text)` (мгновенный показ БЕЗ finished — для replay живого turn'а на возврате в обрабатывающий чат).
+
+### Markdown во время typewriter
+Markdown ре-рендерится каждый раз когда добавляется символ. DOM может временно «прыгать»: незакрытый `**` мерцает не-жирным, таблица пересобирается при появлении новой строки. Это приемлемая цена за живой эффект — финальный вид всегда корректный. `markdown.js._closeUnclosed()` приклеивает синтетический `\n\`\`\`` если стрим оборвался посреди code-блока, чтобы не залить весь хвост кодом.
+
+### Failed-tool policy
+Tools, упавшие с ошибкой, **не отображаются в ленте**. В store они остаются с `state: 'error'` — для диагностики и истории, но в DOM их шага нет. Если Claude ошибся, обдумал и сделал правильно — юзер увидит только финальный успех. Если все попытки tool'ов в turn'е упали и нет ни одной успешной — рисуем красный summary chip с заглушкой кнопки репорта.
+
+### Re-entry в обрабатывающий чат (rebuildLiveBlock)
+Когда юзер уходил из чата с активным turn'ом и вернулся, `rerenderFromStore` находит открытый `'turn'` в истории и вызывает `rebuildLiveBlock(events)`. Функция:
+- Создаёт новый `.asst-block` (со status-tail и Lottie).
+- Воспроизводит все past шаги мгновенно: done-tool'ы как раскрытые chip'ы, прошлые text-event'ы — через `streamer.flush()` (без курсора).
+- Для последнего text-event (если стрим всё ещё открыт) — `streamer.seed(text)` (с курсором, готов принимать новые дельты).
+- Восстанавливает status-tail на actual active-label или «Думаю…»/«Задаю вопрос…».
+
+### Миграция со старого формата
+Чаты, созданные до v1.1.2, лежали в `localStorage['ae_chats_v1']` с отдельными `'asst'`-сообщениями (сплошной текст) и `'turn'`-сообщениями (только tool events). Миграция выполняется один раз при `load()` в `chat_store.js` → `migrateMessages()`:
+- К каждому legacy `'turn'`-event'у приписывается `kind: 'tool'`.
+- Каждое `'asst'`-сообщение разворачивается в `kind: 'text'`-event и приклеивается к ближайшему предшествующему открытому turn'у (создаётся новый, если такого нет).
+- `'asst'`-сообщения удаляются из чата. Хронология сохраняется на уровне последовательности turn'ов, но внутри одного turn'а текст ложится в конец events-массива (а не вперемешку с tools — для legacy это неустранимо без потерянной семантики).
 
 ---
 
@@ -517,7 +529,7 @@ head.addEventListener('click', function () {
 - `onToolResult` с ошибкой → `setState('recovering')`.
 - `onToolResult` без ошибки → ничего (loop текущего состояния продолжается).
 - `onText` → `setState('thinking')`.
-- `finalizeTurn` → `closeGracefully(cb)`: текущее состояние корректно отыгрывает exit, потом `cb` заменяет маркер на финальную SVG-иконку.
+- `finalizeBlock` → `Waiting.detach()` мгновенно. Lottie host-элемент один, при следующем turn'е `addAssistantBlock` сделает `Waiting.attachTo(newTail.icon)` и стартует свежий `_enter`.
 
 ### Логика плеера (`waiting_player.js`)
 - `currentVisit` — состояние которое играет прямо сейчас.
@@ -541,15 +553,15 @@ head.addEventListener('click', function () {
 
 ## §7.6. Markdown-рендеринг ответов агента
 
-Ответы Claude рендерятся как markdown в `.bubble.asst`. Юзерские сообщения, status-row, error/interrupt — остаются plain text.
+Текст агента в `.asst-step__content` рендерится как markdown через `Markdown.render(text)` (см. §7 поток рендера + typewriter). Юзерские сообщения, статус-tail, interrupt-строки — plain text без markdown.
 
 ### Стек
 - **`marked`** (lib/marked.min.js, ~40KB) — GFM-парсер: bold/italic/code/lists/links/headings/tables/strikethrough.
 - **`DOMPurify`** (lib/purify.min.js, ~25KB) — sanitize parsed HTML, белый список тегов и атрибутов.
 - **`client/js/markdown.js`** — обёртка, экспортирует `Markdown.render(text) → safeHTML`.
 
-### Streaming-стратегия
-**Re-parse на каждой дельте**, не buffered. Текст приходит частями через `onText(delta)` → `appendToBubble` накапливает raw markdown в `dataset.raw` элемента, после чего вызывает `Markdown.render(rawAll)` и заменяет `innerHTML` целиком. Re-parse дешёвый, message-volume небольшой, всё чувствуется живым (не «прыгает» в форматированный вид только в конце turn'а).
+### Re-parse на каждом символе typewriter'а
+Каждый шаг typewriter'а (см. §7) дёргает `Markdown.render(shown)` и заменяет `innerHTML` своего text-step'а. Re-parse дешёвый, message-volume небольшой. DOM может временно «прыгать» (незакрытый `**` мерцает не-жирным, таблица пересобирается по мере появления строк) — это принятая цена за живой эффект; финальный вид всегда корректный.
 
 ### Незакрытые `````-блоки во время стрима
 Если модель только начала писать ` ```js ` и пока не закрыла — без preprocessing'а весь дальнейший текст бы рендерился как code. `_closeUnclosed()` подсчитывает чётность fence-маркеров и при необходимости приклеивает синтетический `\n\`\`\`` перед парсом. Когда настоящий closer прилетает — preprocessing его пропускает.
@@ -561,16 +573,16 @@ DOMPurify пропускает только: `p, br, strong, em, code, pre, a, u
 DOMPurify-hook принудительно ставит на каждую `<a>` атрибуты `target="_blank" rel="noopener noreferrer"`. Click-delegate в `chat.js` (на `els.messages`) перехватывает клики на `a[href]`, `preventDefault()` и зовёт `csInterface.openURLInDefaultBrowser(href)`. Без этого CEP webview либо проигнорирует клик, либо попытается навигироваться внутри панели.
 
 ### Таблицы на узкой панели
-После DOMPurify post-process `_wrapTables()` оборачивает каждую `<table>` в `<div class="md-table-wrap">` с `overflow-x: auto`. Широкая таблица не разъезжает bubble — внутри обёртки горизонтальный скролл.
+После DOMPurify post-process `_wrapTables()` оборачивает каждую `<table>` в `<div class="md-table-wrap">` с `overflow-x: auto`. Широкая таблица не разъезжает шаг — внутри обёртки горизонтальный скролл.
 
 ### Persistence через перезагрузку
-В store сохраняется raw markdown (через `Store.appendToLastAssistant`). При `rerenderFromStore` `addAssistantBubble(m.text)` снова рендерит через `Markdown.render` — старые сообщения в открытом из sidebar чате выглядят так же как свежие.
+В store сохраняется raw markdown в text-event'ах turn'а. При `rerenderFromStore` для финализированных turn'ов `renderFinalizedBlock(events)` рисует каждый text-event сразу через `Markdown.render(text)` (без typewriter), для активных — `rebuildLiveBlock` использует `streamer.flush()` для прошлых text'ов и `streamer.seed()` для последнего (продолжается стрим).
 
 ---
 
 ## §7.7. Ask-block + multi-chat invariant
 
-Один CLI работает за раз (singleton `currentChild` в `cli.js`). Юзер при этом может переключаться между чатами. Все «живые» UI-элементы (live status-line, asst stream-bubble, composer streaming-state, ask-blocks) обязаны быть видны ТОЛЬКО в чате, который CLI реально обрабатывает (`processingChatId`).
+Один CLI работает за раз (singleton `currentChild` в `cli.js`). Юзер при этом может переключаться между чатами. Все «живые» UI-элементы (asst-block со status-tail, composer streaming-state, ask-blocks) обязаны быть видны ТОЛЬКО в чате, который CLI реально обрабатывает (`processingChatId`).
 
 ### Lock overlay
 `#chatLockOverlay` лежит абсолютно внутри `#state-chat`, `z-index: 50`, полупрозрачный (`rgba(0,0,0,0.55)` + `backdrop-filter: blur(2px)`). Внутри — текст «В другом чате идёт запрос…» + accent-кнопка «Перейти к активному чату». Контролируется `updateLockOverlay()` в `chat.js`: показывается если `sending && processingChatId && active.id !== processingChatId`. Покрывает messages, askArea и composer — кликнуть ничего нельзя кроме CTA. Кнопка зовёт `switchChat(processingChatId)`.
@@ -605,7 +617,7 @@ MCP-handler `ae_ask_user` вызывает `Bus.emit({questions})` и `await`-и
 `renderAskBlock` берёт `chatId` явным параметром (не `Store.getActive()`) и помечает row через `markChatScoped`. Это гарантирует что ask «приземлится» именно в processing chat, даже если в момент `Bus.emit` юзер смотрит другой чат.
 
 ### CLI callbacks: гейт DOM, store всегда
-Все callbacks в `Cli.runTurn` (`onText`, `onToolUse`, `onToolResult`, `onResult`, `onError`) делают **store-операции по closured `chat.id` всегда** (источник правды — store), но **DOM-операции гейтнуты** через `isViewingProcessingChat()`. Если юзер в другом чате — store обновляется молча, при возврате в processing-чат `rerenderFromStore` отстраивает всё с нуля + `rebuildLiveTurn(events)` восстанавливает live status-line + Lottie + currentTurn ref.
+Все callbacks в `Cli.runTurn` (`onText`, `onToolUse`, `onToolResult`, `onResult`, `onError`) делают **store-операции по closured `chat.id` всегда** (источник правды — store), но **DOM-операции гейтнуты** через `isViewingProcessingChat()`. Если юзер в другом чате — store обновляется молча, при возврате в processing-чат `rerenderFromStore` отстраивает всё с нуля + `rebuildLiveBlock(events)` восстанавливает живой asst-block: timeline шагов воспроизводится мгновенно, последний text-event через `streamer.seed()` принимает новые дельты, status-tail + Lottie возвращаются.
 
 ### `Store.cleanupActiveOnBoot` (см. §5)
 При загрузке плагина все orphan'ные `state: 'active'` events во всех чатах помечаются `cancelled` + `_user_cancel` event добавляется в конец turn'а; pending asks без `answer` получают `'[прервано закрытием плагина]'`. Это предотвращает зомби-«живые» turn'ы после закрытия плагина/AE.
@@ -943,7 +955,7 @@ Workaround в `_waitForPngReady(pngHandle, file, timeoutMs)`:
 
 Output dir передаётся в bridge через `args.outputDir` от panel-handler'а: `path.join(Config.PLUGIN_DATA_DIR, 'vision-tmp')` (тот же root что для attachments). Panel-side handler читает каждый PNG через `fs.readFileSync` → base64 → MCP image block, удаляет файл сразу после прочтения.
 
-UI в композере (`composer.js`): глаз-кнопка в bottom-bar справа от `[+] [/]`, отделена вертикальным разделителем. ЛКМ — toggle enabled. ПКМ — popup `vision-popover` с единственной секцией «Качество рендера» (пресеты 25/50/100% + custom-поле 1-100). Настройки persisted в `Settings.set('vision', {enabled, quality})`.
+UI в композере (`composer.js`): глаз-кнопка в bottom-bar справа от `[+] [/]`, отделена вертикальным разделителем. ЛКМ — toggle enabled. ПКМ — popup `vision-popover` с секцией «Качество рендера»: в одну строку надпись + поле ручного ввода % справа, ниже — слайдер (нативный `range`, белый бегунок, заливка до бегунка через `--pct`) для 1–100%. В поле % обычные стрелки ±1, Shift+↑/↓ = ±10 (как в Photoshop); поле и слайдер синхронны. Настройки persisted в `Settings.set('vision', {enabled, quality})`.
 
 Lottie-индикатор статуса: `waitingState: 'vision'` в catalog entry → плеер переключается на сегменты `vision_enter`/`vision_loop`/`vision_exit` (готовы в `plugin_loops.json`) при активации render-tool'а.
 
@@ -977,7 +989,7 @@ Lottie-индикатор статуса: `waitingState: 'vision'` в catalog en
 **Soft-fail паттерн** (для случаев когда «ошибка» — это нормальная развилка, а не сбой). Tool возвращает **успешный** результат через `_okStr` со структурой типа `{resolved: false, reason: '...', <данные для recovery>}`. UI рендерит зелёную точку (никакой красной плашки), Claude по convention читает `resolved: false` и сам решает что делать (повторный вызов с другими аргументами, обращение к юзеру, etc). Применяется в `ae_get_comp_info` при невалидном `compIndex` — возвращается `{resolved: false, reason, available_compositions: [...]}`. Юзер красное не видит, Claude автоматически восстанавливается.
 
 ### UI
-В status-row body появляется красная точка + слово «Ошибка» + mono-окошко с текстом. Текст копируется один-в-один из ExtendScript exception.message.
+Failed tool-вызовы в ленту **не попадают** (см. §7 «Failed-tool policy»). Юзер видит только успешные действия. Если в одном turn'е ВСЕ попытки tools зафейлились — рисуется красный summary chip «Не удалось выполнить запрос» с заглушкой кнопки «Отправить репорт». Сами `errorText` сохраняются в store-events для диагностики.
 
 ### CLI-level errors
 Если `claude` процесс падает с code !== 0 → `onError(err)`. Если turn открыт — формируется error-event и финализируется turn. Если turn'а нет — синтетический создаётся.
@@ -1105,7 +1117,7 @@ Description — основной канал коммуникации. Если C
 ## §17. Известные ограничения и обходы
 
 ### Архитектурные ограничения
-- **Один JSX-вызов = одна status-row активная фраза.** ExtendScript однопоточный, JS-сторона не получает callback'и пока bridge выполняется. Real progress-bar для долгих операций решено не делать (4 канала визуального фидбэка уже покрывают потребность — status label, Lottie, glow, expanded history).
+- **Один JSX-вызов = одна activeLabel в status-tail.** ExtendScript однопоточный, JS-сторона не получает callback'и пока bridge выполняется. Real progress-bar для долгих операций решено не делать — status-tail (Lottie + текущий activeLabel) и pending tool-chip покрывают потребность.
 - **`activeItem` нестабилен при первом обращении после старта AE / re-open плагина** (Vulcan-мост async race). Многоступенчатая цепочка фолбэков в `_resolveCompAndLayer` (см. §15 quirk #9) закрывает основные сценарии — `Viewer.setActive()` → selected в Project panel → единственная main comp → ошибка.
 
 ### Продуктовый backlog
@@ -1118,9 +1130,9 @@ Description — основной канал коммуникации. Если C
 
 ## §18. Recipes
 
-### Bump product version (1.1.1 → 1.1.2 и т.д.)
+### Bump product version (1.1.2 → 1.1.3 и т.д.)
 
-**Текущая версия:** `v1.1.1`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
+**Текущая версия:** `v1.1.2`. При выпуске новой версии менять во ВСЕХ перечисленных местах (это сознательное решение).
 
 Чеклист:
 1. **`com.aeagent.panel/CSXS/manifest.xml`** — два атрибута:
@@ -1141,13 +1153,14 @@ Description — основной канал коммуникации. Если C
 3. В `tools_catalog.js` — новая запись `{name: 'ae_xxx', mutation: true|false, jsxMethod: 'methodName', title, description, inputSchema, labels: {active, done}}`. **`mutation:` обязательно** — без него mcp_server упадёт при регистрации с явной ошибкой.
 4. Готово. Перезагрузить панель.
 
-### Изменить UI status-row
-- Текст: `tool_labels.js` (резолвер) → читает из `tools_catalog.js`. Просто отредактируй `labels.active`/`labels.done` в нужной записи каталога.
-- Поведение: `chat.js` — функции `setHeaderLive`, `setHeaderFinal`, `renderBody`, `renderEventRow`, `finalizeTurn`.
-- Стили: `panel.css` — селекторы `.status-line`, `.status-event`, `.status-marker`, etc.
+### Изменить UI assistant-block / timeline
+- Текст подписей tool-chip'ов и status-tail: `tool_labels.js` (резолвер) → читает из `tools_catalog.js`. Просто отредактируй `labels.active`/`labels.done` в нужной записи каталога.
+- Поведение: `chat.js` — функции `addAssistantBlock`, `appendTextStepDelta`, `addPendingToolStep` / `revealPendingToolStep` / `removePendingToolStep`, `finalizeBlock`, `rebuildLiveBlock`, `renderFinalizedBlock`.
+- Typewriter (скорость, паузы, курсор): `typewriter.js` — параметры `cps` / `pauseSentenceMs` / `pauseParaMs`.
+- Стили: `panel.css` — селекторы `.asst-block`, `.asst-steps`, `.asst-step`, `.asst-tool-chip`, `.asst-status-tail`, `.tw-cursor`.
 
 ### Поправить something в чате-сторе
-`chat_store.js` — все CRUD-функции экспонируются через `AEAgentChatStore`. **Внимание к `lastTurn(c)`** — это hot-path, любое изменение влияет на персистенс всех событий.
+`chat_store.js` — все CRUD-функции экспонируются через `AEAgentChatStore`. **Внимание к `lastTurn(c)`** — это hot-path, любое изменение влияет на персистенс всех событий (как text-, так и tool-event'ов одного turn'а). Миграция со старого формата (separate `'asst'` messages) выполняется в `migrateMessages()` при `load()` — если будешь менять схему ещё раз, добавь новую ступень миграции, не ломая существующую.
 
 ### Развернуть pre-expression снова в `prop.value` (если нужно)
 В `_serializeNode` (около `if (hasExpr)` внутри isLeaf-ветки) — заменить `valueAtTime(0, true)` обратно на `prop.value`. Сломает чтение expression-driven свойств в `ae_get_layer_info` — НЕ делать без надобности.
@@ -1159,4 +1172,4 @@ Description — основной канал коммуникации. Если C
 При нестандартном поведении:
 1. Открой Диагностику (через `+` в `.composer-bar`) — покажет host info, путь к Claude binary, версию, mcp port, bootstrap-лог.
 2. Посмотри CEP DevTools. Чтобы включить — нужен registry-флаг `PlayerDebugMode = 1` (на Windows: `HKEY_CURRENT_USER\Software\Adobe\CSXS.<version>`). Это делает `scripts/install-dev.ps1` автоматически при установке dev-версии. Console в DevTools покажет все JS-ошибки и MCP-обмен.
-3. Bridge errors всегда в формате `outer: <message>`. Если видишь это в status-row — скопируй текст.
+3. Bridge errors всегда в формате `outer: <message>`. Их можно достать через DevTools console (failed tool-event'ы остаются в store с `errorText`).

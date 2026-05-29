@@ -1,7 +1,39 @@
 /* AE-AI-Agent — Panel styles
- * Loaded after tokens.css. 
+ * Loaded after tokens.css.
  * with our own state styles (bootstrap / login / etc.) using the same tokens.
  */
+
+/* Advent Pro 600 — locally bundled (assets/fonts/), so the chat status
+   text renders with the same geometric sans face whether the panel is
+   online or offline. Latin + Cyrillic subsets are shipped as separate
+   files; the browser picks the right one per-character via unicode-range. */
+@font-face {
+  font-family: 'Advent Pro';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/advent-pro-latin-600.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Advent Pro';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/advent-pro-cyrillic-600.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+/* Override just for the full-stop (U+002E) — Advent Pro renders dots too
+   small to read in the live status line. We point the same font-family at
+   a locally-installed system face so the browser substitutes the dot only,
+   leaving every other glyph rendered from Advent Pro. */
+@font-face {
+  font-family: 'Advent Pro';
+  font-style: normal;
+  font-weight: 600;
+  src: local('Segoe UI'), local('SF Pro Text'), local('Arial');
+  unicode-range: U+002E;
+}
 
 * { box-sizing: border-box; }
 button { font-family: inherit; }
@@ -198,7 +230,7 @@ button { font-family: inherit; }
 .messages {
   overflow-y: auto; overflow-x: hidden;
   padding: 16px 16px 8px;
-  display: flex; flex-direction: column; gap: 14px;
+  display: flex; flex-direction: column; gap: 28px;
   min-height: 0;
 }
 
@@ -233,7 +265,6 @@ button { font-family: inherit; }
 /* Bubbles */
 .msg-row { display: flex; max-width: 100%; }
 .msg-row.user { justify-content: flex-end; }
-.msg-row.asst { gap: 10px; align-items: flex-start; }
 .bubble {
   font-size: var(--fs-13); line-height: 1.5;
   padding: 8px 10px;
@@ -307,42 +338,34 @@ button { font-family: inherit; }
   background: rgba(255, 255, 255, 1);
   transform: translateZ(0) scale(1.08);
 }
-.bubble.asst {
-  background: transparent; color: var(--text-primary);
-  padding-left: 0; padding-right: 0;
-  max-width: 100%; min-width: 0; flex: 1;
-  word-break: break-word;
-}
-.bubble.error { color: var(--error); }
-
-/* ───────── Markdown rendering (assistant bubbles only) ───────── */
-.bubble.asst > :first-child { margin-top: 0; }
-.bubble.asst > :last-child  { margin-bottom: 0; }
-.bubble.asst p { margin: 0 0 8px; }
-.bubble.asst h1,
-.bubble.asst h2,
-.bubble.asst h3,
-.bubble.asst h4,
-.bubble.asst h5,
-.bubble.asst h6 { margin: 14px 0 6px; font-weight: 600; line-height: 1.3; }
-.bubble.asst h1 { font-size: 17px; }
-.bubble.asst h2 { font-size: 15px; }
-.bubble.asst h3,
-.bubble.asst h4,
-.bubble.asst h5,
-.bubble.asst h6 { font-size: 13px; }
-.bubble.asst ul,
-.bubble.asst ol { margin: 0 0 8px; padding-left: 22px; }
-.bubble.asst li { margin: 2px 0; }
-.bubble.asst li > p { margin: 0; }
-.bubble.asst code {
+/* ───────── Markdown rendering (assistant timeline text-steps) ───────── */
+.asst-step__content > :first-child { margin-top: 0; }
+.asst-step__content > :last-child  { margin-bottom: 0; }
+.asst-step__content p { margin: 0 0 8px; }
+.asst-step__content h1,
+.asst-step__content h2,
+.asst-step__content h3,
+.asst-step__content h4,
+.asst-step__content h5,
+.asst-step__content h6 { margin: 14px 0 6px; font-weight: 600; line-height: 1.3; }
+.asst-step__content h1 { font-size: 17px; }
+.asst-step__content h2 { font-size: 15px; }
+.asst-step__content h3,
+.asst-step__content h4,
+.asst-step__content h5,
+.asst-step__content h6 { font-size: 13px; }
+.asst-step__content ul,
+.asst-step__content ol { margin: 0 0 8px; padding-left: 22px; }
+.asst-step__content li { margin: 2px 0; }
+.asst-step__content li > p { margin: 0; }
+.asst-step__content code {
   font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
   font-size: 12px;
   background: var(--surface-3);
   color: var(--text-primary);
   padding: 1px 5px; border-radius: 4px;
 }
-.bubble.asst pre {
+.asst-step__content pre {
   margin: 6px 0 10px;
   background: var(--surface-3);
   padding: 8px 10px;
@@ -350,116 +373,363 @@ button { font-family: inherit; }
   overflow-x: auto;
   white-space: pre;
 }
-.bubble.asst pre code {
+.asst-step__content pre code {
   background: transparent;
   padding: 0; border-radius: 0;
   white-space: pre;
 }
-.bubble.asst blockquote {
+.asst-step__content blockquote {
   margin: 6px 0 10px;
   padding: 2px 0 2px 10px;
   border-left: 3px solid var(--surface-3);
   color: var(--text-secondary);
 }
-.bubble.asst hr {
+.asst-step__content hr {
   border: 0; border-top: 1px solid var(--border);
   margin: 10px 0;
 }
-.bubble.asst a { color: var(--accent); text-decoration: underline; cursor: pointer; }
-.bubble.asst a:hover { color: var(--accent-hover); }
+.asst-step__content a { color: var(--accent); text-decoration: underline; cursor: pointer; }
+.asst-step__content a:hover { color: var(--accent-hover); }
 .md-table-wrap { overflow-x: auto; max-width: 100%; margin: 6px 0 10px; }
-.bubble.asst table { border-collapse: collapse; font-size: 12px; }
-.bubble.asst th,
-.bubble.asst td {
+.asst-step__content table { border-collapse: collapse; font-size: 12px; }
+.asst-step__content th,
+.asst-step__content td {
   padding: 4px 8px;
   border: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
   white-space: nowrap;
 }
-.bubble.asst th { background: var(--surface-3); font-weight: 600; }
-.asst-ic {
-  width: 24px; height: 24px; border-radius: 999px; flex: none;
-  background: var(--accent-soft); color: var(--accent);
-  display: inline-flex; align-items: center; justify-content: center;
-  /* Bubble has 8px top padding + 19.5px line-height (font 13 × 1.5).
-     First-line center sits at ~17.75px from bubble top.
-     Icon (24px) needs top offset = 17.75 - 12 = ~6px. */
-  margin-top: 6px;
+.asst-step__content th { background: var(--surface-3); font-weight: 600; }
+
+/* ───────── ASSISTANT BLOCK (Stage 1.1.2 — timeline rendering) ─────────
+   One block per assistant turn. Inside, .asst-steps is a vertical timeline
+   of text-steps (marker + markdown) and tool-steps (chip with check icon).
+   The .asst-status-tail at the bottom carries the live Lottie indicator
+   + current action label while the turn runs; it gets removed once the
+   turn is finalised, and all done tool-steps collapse into a single
+   summary chip "Успешно выполнено N действий". */
+.asst-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-self: stretch;
+  max-width: 100%;
+  min-width: 0;
+}
+/* The assistant timeline groups its content into two kinds of "big steps":
+   - .asst-step--text: one text block from the agent (marker dot + markdown)
+   - .asst-tool-cluster: a run of CONSECUTIVE successful tool calls — one
+     green marker dot on the left + the chips listed vertically next to it.
+   Each big step gets its own marker; the connector line is drawn as
+   ::after on each big step except the last, so the line appears
+   incrementally as new big steps are added and never extends below the
+   final marker. */
+.asst-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+.asst-step,
+.asst-tool-cluster {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+.asst-step:not(:last-child)::after,
+.asst-tool-cluster:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 11px;
+  width: 2px;
+  height: calc(100% + 24px);
+  background: var(--text-muted);
+  opacity: 0.45;
+  pointer-events: none;
+  z-index: 0;
+}
+/* Universal marker box — 16×16 container with a centered dot. */
+.asst-step__marker,
+.asst-tool-cluster__marker {
+  width: 16px; height: 16px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 3px;
+  position: relative;
+  z-index: 1;
+}
+/* Text-step layout: marker + markdown content. */
+.asst-step--text {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.asst-step--text .asst-step__marker::before {
+  content: '';
+  width: 8px; height: 8px;
+  border-radius: 999px;
+  background: var(--text-muted);
+}
+.asst-step--text.error .asst-step__marker::before { background: var(--error); }
+.asst-step--text.error .asst-step__content { color: var(--error); }
+.asst-step__content {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+  color: var(--text-primary);
+  font-size: var(--fs-13);
+  line-height: 1.5;
 }
 
-/* ───────── STATUS LINE (Phase 7 — turn-based event chain) ─────────
-   One row per assistant turn. Header always visible (marker + label +
-   chevron). Body lists every tool event for the turn; toggled via the
-   header. Errors live as red rows inside the body — they have no
-   per-event collapse control, only the chain-level expand applies. */
-.status-line {
-  display: inline-flex; flex-direction: column;
-  align-self: flex-start;
-  padding: 8px 14px;
-  min-width: 150px;
+/* Tool-cluster layout: marker on the left, vertical list of chips on
+   the right. The whole cluster carries ONE marker for all its chips. */
+.asst-tool-cluster {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.asst-tool-cluster__marker::before {
+  content: '';
+  width: 8px; height: 8px;
+  border-radius: 999px;
+  background: var(--success);
+}
+.asst-tool-cluster__col {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.asst-tool-cluster__chips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  min-width: 0;
+}
+.asst-tool-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
-  font-size: var(--fs-12); color: var(--text-secondary);
-  max-width: 100%;
-}
-
-.status-line__head {
-  display: flex; align-items: center; gap: 8px;
-  cursor: default;
-}
-.status-line.has-events .status-line__head { cursor: pointer; }
-
-.status-line .status-text {
-  flex: 1; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-13);
+  line-height: 1;
   color: var(--text-primary);
+  width: 290px;
+  max-width: 100%;
+  min-width: 0;
+  align-self: flex-start;
+  box-sizing: border-box;
+  padding-left: 10px;              /* 2px tighter than the right side — nudges icon+label left */
 }
-
-/* Marker is a 6px dot, colour reflects state. .active also pulses.
-   .hidden makes it invisible (used in counter mode where the counter
-   itself supplies coloured dots). */
-.status-marker {
-  width: 6px; height: 6px; border-radius: 999px;
-  background: var(--text-muted);
+.asst-tool-chip.pending { display: none; }
+.asst-tool-chip__icon {
   flex: none;
-  display: inline-block;
-}
-.status-marker.active {
-  background: var(--accent);
-  animation: pulse 1s ease-in-out infinite;
-}
-.status-marker.done      { background: var(--success); }
-.status-marker.error     { background: var(--error); }
-.status-marker.cancelled { background: var(--text-secondary); animation: none; }
-.status-marker.hidden    { display: none; }
-
-/* Final-state header marker: a check or cross icon instead of a dot. The
-   SVG inherits colour via currentColor; we just set the colour here. */
-.status-marker.icon {
   width: 16px; height: 16px;
-  background: transparent;
-  display: inline-flex; align-items: center; justify-content: center;
-  animation: none;
-  position: relative;
+  color: var(--success);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;                  /* kill inline baseline gap so the glyph centres purely by flex */
 }
-.status-marker.icon.done      { color: var(--success); }
-.status-marker.icon.error     { color: var(--error); top: 1px; }
-.status-marker.icon.cancelled { color: var(--text-primary); top: 1px; }
+.asst-tool-chip__icon svg { width: 16px; height: 16px; display: block; }
+.asst-tool-chip__icon.error     { color: var(--error); }
+.asst-tool-chip__icon.cancelled { color: var(--text-secondary); }
+.asst-tool-chip__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  line-height: 1.35;               /* room for descenders (у, р, д); chip's line-height:1 was clipping them under overflow:hidden */
+  /* The body font reserves extra ascent (Cyrillic accents й/ё), so capitals
+     sit low in their line box and flex centering can't align them with the
+     icon. On this engine there is NO pure-geometric fix — so we use ONE
+     per-font optical constant, set once. The font never changes, so this
+     never needs re-checking. */
+  position: relative;
+  top: -1px;
+}
+/* Forward-compat: on engines new enough for text-box-trim (Chromium 133+),
+   trim the empty leading instead and drop the manual offset — it self-cleans
+   if AE ever ships a newer CEP runtime. */
+@supports (text-box-trim: trim-both) {
+  .asst-tool-chip__label {
+    top: 0;
+    text-box-trim: trim-both;
+    text-box-edge: cap alphabetic;
+  }
+}
+.asst-tool-chip__chev {
+  flex: none;
+  align-self: stretch;             /* full chip height so the divider line spans it */
+  margin: -6px -12px -6px 10px;    /* top/bottom cancel chip's vertical padding; right cancels chip's 12px right padding so this box reaches the chip edge; left 10px = gap from label + nudges divider right */
+  padding: 0 12px;                 /* symmetric → svg sits centred between the divider and the chip edge */
+  border-left: 1px solid var(--border);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--dur-base) var(--ease);
+}
+/* The arrow svg itself stays rotated; rotating the box would also rotate
+   the divider line. We rotate only the inner SVG. */
+.asst-tool-chip__chev svg { flex: none; transform: rotate(90deg); transition: transform var(--dur-base) var(--ease); }
+button.asst-tool-chip {
+  font-family: inherit;            /* buttons don't inherit font-family by default; size stays --fs-12 from .asst-tool-chip */
+  cursor: pointer;
+  text-align: left;
+}
+button.asst-tool-chip:hover { border-color: var(--border-strong); }
 
-/* Live marker — hosts the Lottie waiting player while a turn is active.
-   Sized larger than the dot variants so the animation is legible. */
-.status-marker.live {
+/* Collapsed cluster (after finalize, only when 2+ chips were grouped).
+   The original chips list is hidden behind a single summary chip with a
+   chevron toggle; clicking the summary expands the body back to the
+   original chip list. */
+.asst-tool-cluster .asst-tool-cluster__summary { display: none; }
+.asst-tool-cluster.collapsible .asst-tool-cluster__summary { display: inline-flex; }
+.asst-tool-cluster.collapsible.collapsed .asst-tool-cluster__chips { display: none; }
+/* Expanded children read as a "table hanging on two ropes" below the
+   summary chip: a bordered cell wrapping the child chips, suspended from
+   two short vertical connector lines that reach up to the summary. */
+.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips {
+  display: flex;
+  position: relative;
+  width: 290px;                    /* same as a single chip — the hanging cell is one chip wide */
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-top: 14px;                /* gap from summary chip (+ room for the ropes) */
+  padding: 10px;
+  border: 1px solid var(--text-muted);
+  border-radius: var(--r-md);
+  animation: asst-cluster-drop 180ms var(--ease) both;
+}
+/* Inner chips fill the cell's content width (cell 290 − padding 20 = 270)
+   and keep the smaller 12px text, while single chips + the summary header
+   use the larger 13px body size. */
+.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips .asst-tool-chip {
+  width: 100%;
+  align-self: stretch;
+  font-size: var(--fs-12);
+}
+@keyframes asst-cluster-drop {
+  from { opacity: 0; transform: translateY(-8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips::before,
+.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips::after {
+  content: '';
+  position: absolute;
+  top: -15px;                      /* span the gap and bite 1px into the summary chip so the ropes "grow out" of it */
+  height: 15px;
+  width: 1px;
+  background: var(--text-muted);
+  pointer-events: none;
+}
+.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips::before { left: 36px; }
+.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips::after  { right: 36px; }
+.asst-tool-cluster.collapsible.expanded  .asst-tool-chip__chev svg { transform: rotate(0deg); }
+
+/* End-of-block summary row (cancelled / fully-failed turn). Same shape
+   as a tool-cluster row (marker + single chip), but with muted/red
+   colouring + an optional "Send report" button. */
+.asst-step.asst-end-cancelled,
+.asst-step.asst-end-error {
+  display: flex;
+  align-items: center;             /* marker, chip and report button share one midline */
+  gap: 10px;
+}
+/* Marker's default margin-top aligns the dot with a text first-line; in the
+   centered end-row that would push it off-centre, so zero it out. */
+.asst-step.asst-end-cancelled .asst-step__marker,
+.asst-step.asst-end-error .asst-step__marker { margin-top: 0; }
+.asst-step.asst-end-cancelled .asst-step__marker::before {
+  content: '';
+  width: 8px; height: 8px;
+  border-radius: 999px;
+  background: var(--text-secondary);
+}
+.asst-step.asst-end-error .asst-step__marker::before {
+  content: '';
+  width: 8px; height: 8px;
+  border-radius: 999px;
+  background: var(--error);
+}
+.asst-step.asst-end-cancelled .asst-tool-chip__icon { color: var(--text-secondary); }
+.asst-step.asst-end-error .asst-tool-chip { border-color: var(--error); }
+.asst-step.asst-end-error .asst-tool-chip__icon { color: var(--error); }
+
+.asst-error-report {
+  align-self: stretch;             /* match the chip's height exactly */
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;             /* centre the button label vertically */
+  padding: 0 12px;
+  font-size: var(--fs-11);
+  font-family: inherit;
+  background: var(--surface-3);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.asst-error-report:hover {
+  background: var(--surface-4, var(--surface-3));
+  border-color: var(--border-strong);
+}
+
+/* Live status tail — Lottie icon + current action label. Sits just under
+   the timeline while the turn runs. Removed on finalize. */
+.asst-status-tail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+  color: var(--text-secondary);
+}
+.asst-status-tail__icon {
   width: 30px; height: 30px;
-  background: transparent;
-  border-radius: 0;
-  animation: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
 }
+.asst-status-tail__text {
+  flex: 1;
+  min-width: 0;
+  color: #c1c1c1;                 /* midpoint between --text-primary (#e8e8e8) and --text-secondary (#9a9a9a) */
+  font-family: 'Advent Pro', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Blinking caret at the end of the status label — sits there while the
+   word is retyped (VS-Code style) and keeps blinking once it settles. */
+.asst-status-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: currentColor;
+  animation: asst-status-blink 1.1s steps(1) infinite;
+}
+@keyframes asst-status-blink { 50% { opacity: 0; } }
+
+/* Waiting-player Lottie host — shared host element, attached to whichever
+   status-tail is currently live. */
 .waiting-player {
   width: 100%;
   height: 100%;
@@ -469,91 +739,6 @@ button { font-family: inherit; }
   width: 100%;
   height: 100%;
 }
-
-/* Error-count pill on the right side of the finalised header.
-   Format: "| ● N". Only rendered when nError > 0. */
-.status-error-count {
-  display: inline-flex; align-items: center; gap: 6px;
-  flex: none;
-  color: var(--text-secondary);
-  font-size: var(--fs-12);
-  line-height: 1;
-}
-.status-error-count .status-marker { position: relative; top: 1px; }
-.status-error-count__sep {
-  color: var(--border);
-  margin: 0 4px;
-}
-.status-error-count__num { color: var(--text-primary); }
-
-/* Chevron at the right edge of the header. Hidden until first event. */
-.status-chevron {
-  flex: none;
-  display: none;
-  width: 14px; height: 14px;
-  align-items: center; justify-content: center;
-  color: var(--text-muted);
-  transition: transform var(--dur-base) var(--ease);
-}
-.status-line.has-events .status-chevron { display: inline-flex; }
-.status-line.expanded .status-chevron   { transform: rotate(180deg); }
-
-/* Body — collapsed by default; appears beneath the header when expanded. */
-.status-line__body {
-  display: none;
-  flex-direction: column; gap: 12px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-.status-line.expanded .status-line__body { display: flex; }
-
-.status-event {
-  display: flex; align-items: flex-start; gap: 8px;
-  font-size: var(--fs-12);
-  position: relative;
-}
-.status-event .status-marker { width: 7px; height: 7px; margin-top: 5px; position: relative; z-index: 1; }
-/* Vertical line connecting marker centers across all events in the chain.
-   Drawn on each event except the last; height spans current event + gap so it
-   reaches the next event's marker center. Marker dots have z-index 1 to sit
-   visually on top of the line. */
-.status-event:not(:last-child)::after {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 8px;
-  width: 1px;
-  height: calc(100% + 12px);
-  background: var(--text-muted);
-  pointer-events: none;
-  z-index: 0;
-}
-.status-event__label {
-  flex: 1; min-width: 0; word-break: break-word;
-  color: var(--text-primary);
-}
-.status-event__line { color: var(--text-primary); }
-.status-event.error .status-event__line { color: var(--error); }
-
-/* Error details box inside expanded body — mono-styled so it visually
-   matches a console-like error frame. Background uses surface-1 so it
-   sits slightly darker than the surrounding turn row (surface-2). */
-.status-event__details {
-  margin-top: 6px;
-  padding: 8px;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  font-family: var(--font-mono); font-size: var(--fs-11);
-  color: var(--text-secondary);
-  white-space: pre-wrap; word-break: break-word;
-}
-.status-event.error .status-event__details {
-  border-color: var(--error);
-}
-
-@keyframes pulse { 0%,100% { opacity: 0.4; } 50% { opacity: 1; } }
 
 /* Subtle "Процесс прерван" notice shown once after the user clicks Stop.
    Tiny, muted, italic — matches the VS Code Claude-extension style. */
@@ -633,7 +818,10 @@ button { font-family: inherit; }
   position: absolute; inset: 0;
   background: rgba(30, 30, 30, 0.5);
   border-radius: inherit;
-  pointer-events: none;
+  /* Catches clicks so the dimmed controls below are truly inert during a
+     turn. The stop-button rises above via z-index and stays clickable. */
+  pointer-events: auto;
+  cursor: not-allowed;
   z-index: 2;
 }
 .composer.is-streaming .send-btn-inline { position: relative; z-index: 3; }
@@ -729,41 +917,60 @@ button { font-family: inherit; }
 }
 
 /* Vision popup — reuses .plus-popover anchoring/positioning, adds quality+budget rows. */
-.vision-popover { min-width: 180px; padding: 6px; }
-.vision-popover .pop-label { padding-left: 2px; }
-.vision-quality-row {
-  display: flex; align-items: center; gap: 3px;
-  margin-top: 2px;
-}
-.vision-q-btn {
-  flex: 1 0 auto;
-  padding: 4px 6px;
-  font-size: var(--fs-11);
-  font-variant-numeric: tabular-nums;
-  background: var(--surface-3); color: var(--text-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  cursor: pointer;
-}
-.vision-q-btn:hover { color: var(--text-primary); border-color: var(--accent); }
-.vision-q-btn.active {
-  background: var(--accent); color: #111;
-  border-color: var(--accent);
+/* Both classes → beats .plus-popover's own min-width/padding (same weight,
+   defined later in the file). */
+.vision-popover.plus-popover { min-width: 200px; padding: 12px; }
+/* Header row: label fills the width, manual % field sits to its right. */
+.vision-q-head { display: flex; align-items: center; gap: 8px; }
+.vision-q-head .pop-label {
+  flex: 1;
+  padding: 0;
+  white-space: nowrap;            /* keep the label on a single line */
+  font-size: var(--fs-12);        /* larger than the default 10px */
+  line-height: 1;                 /* tight box → centers level with the % field */
+  color: #c1c1c1;
 }
 .vision-q-custom {
-  width: 44px;
+  width: 46px;
   padding: 3px 4px;
   font-size: var(--fs-11);
   font-variant-numeric: tabular-nums;
   text-align: center;
   background: var(--surface-3); color: var(--text-primary);
   border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border-radius: var(--r-sm);
 }
 .vision-q-custom::-webkit-inner-spin-button,
 .vision-q-custom::-webkit-outer-spin-button {
   -webkit-appearance: none; margin: 0;
 }
+/* Photoshop-style drag slider for render quality. The fill up to the thumb is
+   a gradient driven by the live --pct custom property (set in JS on input). */
+.vision-q-slider {
+  -webkit-appearance: none; appearance: none;
+  width: calc(100% - 4px);     /* 2px side inset keeps the thumb off the wall */
+  height: 4px;
+  margin: 12px 2px 2px;
+  background: transparent;
+  cursor: pointer;
+}
+.vision-q-slider:focus { outline: none; }
+.vision-q-slider::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right,
+    var(--accent) 0 var(--pct, 50%),
+    var(--surface-4) var(--pct, 50%) 100%);
+}
+.vision-q-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px;
+  margin-top: -5px;            /* center the 14px thumb on the 4px track */
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+}
+.vision-q-slider:active::-webkit-slider-thumb { cursor: grabbing; }
 /* ── Attachments chip-row (top of composer, above textarea) ─────────────── */
 .composer-attachments {
   display: flex; flex-wrap: wrap; gap: 4px;
@@ -1451,6 +1658,12 @@ button { font-family: inherit; }
   color: var(--text-primary);
 }
 .pop-row-ic svg { display: block; vertical-align: middle; }
+/* Icon slot holding a literal "@" glyph instead of an SVG (mention shortcut). */
+.pop-row-ic.at-glyph { font-size: 17px; font-weight: 400; line-height: 1; }
+/* Destructive row in the "/" menu (Clear chat) — red icon + label. */
+.plus-popover .pop-row.danger,
+.plus-popover .pop-row.danger .pop-row-ic { color: var(--error); }
+.plus-popover .pop-row.danger:hover { background: var(--error-soft); }
 .pop-divider { height: 1px; background: #606060; margin: 4px 0; }
 
 /* Sparkle icon — size + color set inline per model */

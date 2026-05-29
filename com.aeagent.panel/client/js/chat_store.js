@@ -21,10 +21,55 @@
         var parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.chats)) {
           chats = parsed.chats;
+          for (var i = 0; i < chats.length; i++) {
+            chats[i].messages = migrateMessages(chats[i].messages || []);
+          }
           activeId = parsed.activeId || (chats[0] ? chats[0].id : null);
+          save();
         }
       }
     } catch (e) {}
+  }
+
+  // One-time migration of legacy chat format. Pre-1.1.2 stored assistant prose
+  // as standalone `'asst'` messages alongside `'turn'` messages with tool
+  // events — text and tools couldn't be interleaved chronologically. New
+  // schema folds everything into the turn's `events` array, where each event
+  // has `kind: 'text' | 'tool'`. Migration walks each chat and:
+  //   - tags every legacy turn event with `kind: 'tool'`
+  //   - appends every `'asst'` text as a `kind: 'text'` event onto the most
+  //     recent open turn (creating one if needed)
+  //   - drops the `'asst'` messages from the chain
+  function migrateMessages(messages) {
+    var out = [];
+    var lastTurn = null;
+    for (var i = 0; i < messages.length; i++) {
+      var m = messages[i];
+      if (m.role === 'user') {
+        lastTurn = null;
+        out.push(m);
+      } else if (m.role === 'turn') {
+        var events = (m.events || []).map(function (ev) {
+          if (!ev.kind) ev.kind = 'tool';
+          return ev;
+        });
+        var nt = { role: 'turn', events: events };
+        out.push(nt);
+        lastTurn = nt;
+      } else if (m.role === 'asst') {
+        if (m.text) {
+          if (!lastTurn) {
+            lastTurn = { role: 'turn', events: [] };
+            out.push(lastTurn);
+          }
+          lastTurn.events.push({ kind: 'text', text: m.text, error: !!m.error });
+        }
+        // legacy 'asst' message is dropped from the chain
+      } else {
+        out.push(m);
+      }
+    }
+    return out;
   }
 
   function save() {
@@ -175,17 +220,25 @@
     if (!c) return;
     var t = lastTurn(c);
     if (!t) return;
+    if (evt && !evt.kind) evt.kind = 'tool';
     t.events.push(evt);
     save();
     notify();
   }
 
+  // Patch the most recent TOOL event (skipping any trailing text-events that
+  // may have streamed in while the tool was active). Without the skip the
+  // patch would land on a text-event and corrupt the chronology display.
   function updateLastEventInLastTurn(id, patch) {
     var c = getChat(id);
     if (!c) return;
     var t = lastTurn(c);
     if (!t || !t.events.length) return;
-    var ev = t.events[t.events.length - 1];
+    var ev = null;
+    for (var i = t.events.length - 1; i >= 0; i--) {
+      if (t.events[i].kind !== 'text') { ev = t.events[i]; break; }
+    }
+    if (!ev) return;
     Object.keys(patch).forEach(function (k) { ev[k] = patch[k]; });
     save();
     notify();
@@ -242,14 +295,29 @@
     }
   }
 
-  function appendToLastAssistant(id, delta) {
+  // Append a streamed text chunk to the open turn. If the most recent event
+  // in that turn is already a text-event, extend it; otherwise start a new
+  // text-event so chronology is preserved (text → tool → text → tool → …).
+  // If no open turn exists yet (e.g. text arrives before startTurn() was
+  // called), create one — keeps behavior fail-safe but shouldn't happen in
+  // the normal stream.
+  function appendTextToLastTurn(id, delta, opts) {
     var c = getChat(id);
     if (!c) return;
-    var last = c.messages[c.messages.length - 1];
-    if (last && last.role === 'asst') {
+    var t = lastTurn(c);
+    if (!t) {
+      c.messages.push({ role: 'turn', events: [] });
+      t = c.messages[c.messages.length - 1];
+    }
+    var evs = t.events;
+    var last = evs.length ? evs[evs.length - 1] : null;
+    if (last && last.kind === 'text' && (!opts || !opts.forceNew)) {
       last.text = (last.text || '') + delta;
+      if (opts && opts.error) last.error = true;
     } else {
-      c.messages.push({ role: 'asst', text: delta });
+      var ev = { kind: 'text', text: delta };
+      if (opts && opts.error) ev.error = true;
+      evs.push(ev);
     }
     save();
   }
@@ -354,7 +422,7 @@
     updateLastEventInLastTurn: updateLastEventInLastTurn,
     removeLastTurn: removeLastTurn,
     hasOpenTurn: hasOpenTurn,
-    appendToLastAssistant: appendToLastAssistant,
+    appendTextToLastTurn: appendTextToLastTurn,
     setSessionId: setSessionId,
     listAll: listAll,
     updateAskAnswer: updateAskAnswer,

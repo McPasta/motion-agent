@@ -29,7 +29,7 @@
         </svg>
         <span class="logo-wm">AE-AI-Agent</span>
       </div>
-      <span class="ver tabular">v1.1.1</span>
+      <span class="ver tabular">v1.1.2</span>
       <div style="flex:1"></div>
       <span class="tt-wrap tt-left" hidden id="newChatTip" style="margin-right: 3px;">
         <button id="newChatBtn" class="icon-btn" type="button" aria-label="Новый чат">
@@ -131,9 +131,10 @@
             <div class="composer-left">
               <span class="tt-wrap tt-right">
                 <button id="composerAttachBtn" class="icon-btn sm" type="button" aria-label="Прикрепить файл">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <line x1="12" y1="5" x2="12" y2="19"/>
-                    <line x1="5" y1="12" x2="19" y2="12"/>
+                  <!-- 1:1 grid, 2px bars on integer coords → crisp solid white. -->
+                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="7" y1="2" x2="7" y2="12"/>
+                    <line x1="2" y1="7" x2="12" y2="7"/>
                   </svg>
                 </button>
                 <span class="tt">Прикрепить файл</span>
@@ -218,6 +219,7 @@
   <script src="./js/mention_picker.js"></script>
   <script src="./js/composer.js"></script>
   <script src="./js/waiting_player.js"></script>
+  <script src="./js/typewriter.js"></script>
   <script src="./js/ask_block.js"></script>
   <script src="./js/chat.js"></script>
   <script src="./js/main.js"></script>

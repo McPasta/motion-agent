@@ -461,6 +461,7 @@
         if (els.placeholder) els.placeholder.style.display = inputText().length > 0 ? 'none' : '';
         updateSendBtn();
         scanMentionTrigger();
+        scrollCaretIntoView();
       });
       // Caret moves via mouse / arrow keys also need to update the active
       // mention. selectionchange fires globally — we cheap-check the target
@@ -753,6 +754,86 @@
   function inputText() {
     if (!els.input) return '';
     return (els.input.innerText || '').replace(/​/g, '');
+  }
+
+  // Keep the caret visible as the input grows past its max-height. Native
+  // contenteditable doesn't reliably follow the caret in this flex/clamped
+  // layout, so we nudge scrollTop just enough to bring the caret's line back
+  // into the visible band. No DOM mutation — measuring via the live range
+  // only, so @-mention scanning and the caret itself stay untouched.
+  function scrollCaretIntoView() {
+    if (!els.input) return;
+    var sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    var range = sel.getRangeAt(0);
+    if (!els.input.contains(range.endContainer)) return;
+
+    var caret = range.getBoundingClientRect();
+    // A collapsed range on an empty line can report an all-zero rect — fall
+    // back to the containing element's box.
+    if (!caret || (!caret.height && !caret.top && !caret.bottom)) {
+      var node = range.endContainer;
+      var el = node.nodeType === 1 ? node : node.parentNode;
+      if (el && el.getBoundingClientRect) caret = el.getBoundingClientRect();
+    }
+    if (!caret) return;
+
+    var box = els.input.getBoundingClientRect();
+    // Inset the visible band by the input's own padding so the caret line
+    // clears the edge (the padding stays as breathing room) instead of
+    // sitting flush — or half-hidden — against the bottom.
+    var cs = getComputedStyle(els.input);
+    var padTop = parseFloat(cs.paddingTop) || 0;
+    var padBottom = parseFloat(cs.paddingBottom) || 0;
+    if (caret.bottom > box.bottom - padBottom) {
+      els.input.scrollTop += caret.bottom - (box.bottom - padBottom);
+    } else if (caret.top < box.top + padTop) {
+      els.input.scrollTop -= (box.top + padTop) - caret.top;
+    }
+  }
+
+  // Type a literal '@' at the caret (or input end) and run the mention scan —
+  // identical effect to the user pressing '@', so the tag picker opens. This
+  // is the discoverability shortcut surfaced in the "/" menu for people who
+  // don't know the @-mention feature exists. Prepends a space when the caret
+  // butts against a word or a chip, so we never produce "word@".
+  function insertMentionTrigger() {
+    if (!els.input) return;
+    els.input.focus();
+    var sel = window.getSelection();
+
+    // Clicking the menu can blur the input and drop its caret. If the caret
+    // isn't ours, re-seat it at the end — inside the trailing text node when
+    // there is one, so the insert merges into existing text (no stray nodes).
+    if (!sel || sel.rangeCount === 0 || !els.input.contains(sel.anchorNode)) {
+      var end = document.createRange();
+      var last = els.input.lastChild;
+      if (last && last.nodeType === 3) end.setStart(last, last.textContent.length);
+      else { end.selectNodeContents(els.input); end.collapse(false); }
+      end.collapse(true);
+      if (!sel) sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(end);
+    }
+
+    var range = sel.getRangeAt(0);
+
+    var needSpace = false;
+    var c = range.startContainer, o = range.startOffset;
+    if (c.nodeType === 3 && o > 0) {
+      var pc = c.textContent.charAt(o - 1);
+      needSpace = pc && pc !== ' ' && pc !== '\n' && pc !== ' ';
+    } else if (c.nodeType === 1 && o > 0) {
+      needSpace = true;        // right after a chip / element boundary
+    }
+
+    // insertText behaves exactly like real typing: it extends the current
+    // text node instead of splitting it, so no stray empty text nodes are
+    // left between chips (those trapped the caret BEFORE a chip and made
+    // Backspace unable to reach it). It also fires the native 'input' event,
+    // so placeholder / send-button / tag picker all update via the usual
+    // handler — no need to poke them by hand.
+    document.execCommand('insertText', false, needSpace ? ' @' : '@');
   }
 
   // ── @-mention chips ───────────────────────────────────────────────────────
@@ -1090,7 +1171,7 @@
     var pop = document.createElement('div');
     pop.className = 'plus-popover';
     pop.innerHTML =
-      '<button class="pop-row" data-action="clear">' +
+      '<button class="pop-row danger" data-action="clear">' +
         '<span class="pop-row-ic">' +
           // broom — provided by user, fill-based (viewBox 0 0 50 50)
           '<svg width="20" height="20" viewBox="0 0 50 50" fill="currentColor">' +
@@ -1100,6 +1181,14 @@
         '<span>Очистить чат</span>' +
       '</button>' +
       '<div class="pop-divider"></div>' +
+      '<button class="pop-row" data-action="diag">' +
+        '<span class="pop-row-ic">' +
+          '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>' +
+          '</svg>' +
+        '</span>' +
+        '<span>Диагностика</span>' +
+      '</button>' +
       '<button class="pop-row" data-action="context">' +
         '<span class="pop-row-ic">' +
           '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
@@ -1111,17 +1200,17 @@
         '<span class="pop-row-state">' + contextLabel + '</span>' +
       '</button>' +
       '<div class="pop-divider"></div>' +
-      '<button class="pop-row" data-action="diag">' +
-        '<span class="pop-row-ic">' +
-          '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
-            '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>' +
-          '</svg>' +
-        '</span>' +
-        '<span>Диагностика</span>' +
+      '<button class="pop-row" data-action="mention">' +
+        '<span class="pop-row-ic at-glyph">@</span>' +
+        '<span>Упомянуть слой</span>' +
       '</button>';
     els.left.appendChild(pop);
     slashMenuEl = { shade: shade, pop: pop };
 
+    pop.querySelector('[data-action="mention"]').addEventListener('click', function () {
+      closeSlashMenu();
+      insertMentionTrigger();
+    });
     pop.querySelector('[data-action="clear"]').addEventListener('click', function () {
       closeSlashMenu();
       if (typeof state.onClearChat === 'function') state.onClearChat();
@@ -1262,57 +1351,66 @@
     var pop = document.createElement('div');
     pop.className = 'vision-popover plus-popover';
 
-    // — Quality section —
+    // Header: label on the left, manual % field filling the space on the right.
+    var head = document.createElement('div');
+    head.className = 'vision-q-head';
+
     var qLabel = document.createElement('div');
     qLabel.className = 'pop-label';
     qLabel.textContent = 'Качество рендера';
-    pop.appendChild(qLabel);
+    head.appendChild(qLabel);
 
-    var qRow = document.createElement('div');
-    qRow.className = 'vision-quality-row';
-    var PRESETS = [25, 50, 100];   // 75% maps to same divisor as 100% on AE's integer factor — omit
-    var qBtns = {};
-    PRESETS.forEach(function (val) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'vision-q-btn';
-      b.textContent = val + '%';
-      b.addEventListener('click', function () {
-        state.vision.quality = val;
-        syncQuality();
-        applyVisionBtnState();
-        persistVision();
-      });
-      qBtns[val] = b;
-      qRow.appendChild(b);
-    });
-    // Custom numeric input — any int 1..100.
     var qCustom = document.createElement('input');
     qCustom.type = 'number';
     qCustom.min = '1'; qCustom.max = '100';
     qCustom.className = 'vision-q-custom';
-    qCustom.placeholder = '%';
-    qCustom.addEventListener('input', function () {
-      var v = parseInt(qCustom.value, 10);
-      if (!isFinite(v) || v < 1) return;
-      if (v > 100) { v = 100; qCustom.value = '100'; }
+    head.appendChild(qCustom);
+    pop.appendChild(head);
+
+    // Photoshop-style drag slider replacing the preset buttons.
+    var slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = '1'; slider.max = '100'; slider.step = '1';
+    slider.className = 'vision-q-slider';
+    pop.appendChild(slider);
+
+    // Single source of truth: clamp to 1..100, mirror to field + slider
+    // (skipping the control the edit came from so typing isn't clobbered),
+    // and repaint the slider fill via the --pct custom property.
+    function setQuality(v, from) {
+      v = Math.round(v);
+      if (!isFinite(v)) return;
+      if (v < 1) v = 1; else if (v > 100) v = 100;
       state.vision.quality = v;
-      syncQuality();
+      if (from !== 'num')   qCustom.value = String(v);
+      if (from !== 'range') slider.value  = String(v);
+      slider.style.setProperty('--pct', v + '%');
       applyVisionBtnState();
       persistVision();
-    });
-    qRow.appendChild(qCustom);
-    pop.appendChild(qRow);
-
-    function syncQuality() {
-      PRESETS.forEach(function (val) {
-        qBtns[val].classList.toggle('active', val === state.vision.quality);
-      });
-      // Custom field shows the value only when it's NOT one of the presets,
-      // so users see at a glance whether they're on a preset or custom.
-      qCustom.value = (PRESETS.indexOf(state.vision.quality) >= 0) ? '' : String(state.vision.quality);
     }
-    syncQuality();
+
+    slider.addEventListener('input', function () {
+      setQuality(parseInt(slider.value, 10), 'range');
+    });
+    qCustom.addEventListener('input', function () {
+      var v = parseInt(qCustom.value, 10);
+      if (!isFinite(v)) return;          // allow clearing the field mid-edit
+      setQuality(v, 'num');
+    });
+    qCustom.addEventListener('blur', function () {
+      // Snap an empty / invalid field back to the current value.
+      setQuality(parseInt(qCustom.value, 10) || state.vision.quality, 'blur');
+    });
+    // Shift + ↑/↓ jumps by 10 (Photoshop-style); plain arrows still step by 1.
+    qCustom.addEventListener('keydown', function (e) {
+      if (!e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      var cur = parseInt(qCustom.value, 10);
+      if (!isFinite(cur)) cur = state.vision.quality;
+      setQuality(cur + (e.key === 'ArrowUp' ? 10 : -10));
+    });
+
+    setQuality(state.vision.quality, 'init');
 
     els.left.appendChild(pop);
     visionPopEl = { shade: shade, pop: pop };

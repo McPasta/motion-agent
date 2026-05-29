@@ -1,21 +1,41 @@
 // Chat UI driven by ChatStore. All messages persist to localStorage; switching
-// between chats reloads their messages from the store. Single live status-line
-// per turn updates as Claude calls tools, then freezes in history.
+// between chats reloads their messages from the store.
+//
+// Layout model (v1.1.2):
+//   Each assistant turn lives in a single `.asst-block` container. Inside,
+//   `.asst-steps` is a vertical timeline of steps in chronological order:
+//     - text-step: marker + markdown content, populated by a typewriter as
+//       the stream chunks arrive (smooth char-by-char reveal).
+//     - tool-step: a chip with a green check + label. Appears ONLY after the
+//       tool successfully completes. Failed tool calls are not rendered in
+//       the feed (the user sees only successes — "look, the agent did things",
+//       not "the agent fumbled and retried"). The store keeps error events
+//       for diagnostics.
+//   Below `.asst-steps` sits `.asst-status-tail`: a small line with the
+//   waiting-player Lottie + active tool label. Visible while the turn is
+//   live, hidden once finalized. After finalization, all done tool-steps
+//   collapse into ONE summary chip "Успешно выполнено N действий".
 (function (global) {
   'use strict';
 
-  var Cli      = global.AEAgentCli;
-  var Labels   = global.AEAgentToolLabels;
-  var Composer = global.AEAgentComposer;
-  var Store    = global.AEAgentChatStore;
-  var Waiting  = global.AEAgentWaitingPlayer;
-  var Markdown = global.AEAgentMarkdown;
-  var Cs       = global.AEAgentCs;
+  var Cli        = global.AEAgentCli;
+  var Labels     = global.AEAgentToolLabels;
+  var Composer   = global.AEAgentComposer;
+  var Store      = global.AEAgentChatStore;
+  var Waiting    = global.AEAgentWaitingPlayer;
+  var Markdown   = global.AEAgentMarkdown;
+  var Typewriter = global.AEAgentTypewriter;
+  var Cs         = global.AEAgentCs;
 
   var els = {};
   var mcpConfigPath = null;
-  var currentAssistantBubble = null;
-  var currentTurn = null;          // { el, headerEl, bodyEl, events:[], persisted:bool }
+  // The active assistant-block for the running turn. Holds DOM refs, the
+  // current typewriter, the open tool-cluster (set of consecutive tool
+  // chips sharing one marker), and the live status-tail.
+  //   { el, stepsEl, statusTailEl, statusTailIconEl, statusTailTextEl,
+  //     activeTypewriter, activeCluster, pendingChip,
+  //     persisted, finalized }
+  var currentBlock = null;
   var pendingTools = {};
   var currentPendingAsk = null;
   var askAwayTimer = null;
@@ -26,42 +46,19 @@
   var processingChatId = null;
   // True between stop() and the next send(). Used to swallow the spurious
   // onError that fires when we kill the CLI process intentionally — Claude
-  // exits with code null and would otherwise pollute the bubble with
+  // exits with code null and would otherwise pollute the block with
   // "[ошибка: claude exited with code null]".
   var userAborted = false;
 
-  // "Создаю солид…" + 3  →  "Создаю солид 3…"   (preserves trailing ellipsis)
-  // "Солид создан"  + 3  →  "Солид создан 3"
-  function decorateLabelWithIndex(label, n) {
-    if (/…$/.test(label)) return label.slice(0, -1) + ' ' + n + '…';
-    return label + ' ' + n;
-  }
-
-  // Count how many events in a turn use the same toolName.
-  function countSameTool(events, toolName) {
-    var n = 0;
-    for (var i = 0; i < events.length; i++) {
-      if (events[i].toolName === toolName) n++;
-    }
-    return n;
-  }
-
-  // SVG glyphs for the finalized header marker (check/cross). Stroke colour
-  // comes from the surrounding `currentColor`, set by .status-marker.icon.*.
   var CHECK_SVG =
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" ' +
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" ' +
     'stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
       '<polyline points="20 6 9 17 4 12"/>' +
     '</svg>';
   var CROSS_SVG =
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" ' +
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" ' +
     'stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
       '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>' +
-    '</svg>';
-  // Filled square — "stop" glyph for the user-cancelled turn header.
-  var STOP_SVG =
-    '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">' +
-      '<rect x="6" y="6" width="12" height="12" rx="1.5"/>' +
     '</svg>';
 
   function init(opts) {
@@ -215,57 +212,43 @@
     if (currentPendingAsk && currentPendingAsk.removeFromUI) {
       currentPendingAsk.removeFromUI();
     }
-    // Always write back to the chat that was actually being processed —
-    // not the one the user happens to be looking at right now.
     var targetChatId = processingChatId || (Store.getActive() && Store.getActive().id);
-    if (currentTurn) {
-      if (currentTurn.events.length === 0) {
-        // Stopped during the "Думаю…" phase, before any tool fired. Nothing
-        // to keep — drop the live row entirely (it isn't in the store yet).
-        if (Waiting) { Waiting.detach(); Waiting.reset(); }
-        try { currentTurn.el.remove(); } catch (e) {}
-      } else {
-        var active = lastActiveEvent();
-        if (active) {
-          // A tool was actually running — mark it cancelled.
-          active.state = 'cancelled';
-          active.errorText = null;
-          if (currentTurn.persisted && targetChatId) {
-            Store.updateLastEventInLastTurn(targetChatId, {
-              state: 'cancelled', errorText: null
-            });
-          }
-        } else {
-          // No active tool: Claude had finished its tool calls and was
-          // writing the text response (or between calls). Append a synthetic
-          // cancellation marker so the chain ends with one and the header
-          // reflects "Запрос был остановлен".
-          var cancelEv = {
-            toolName: '_user_cancel',
-            args: null,
-            state: 'cancelled',
-            activeLabel: 'Процесс прерван',
-            doneLabel:   'Процесс прерван',
-            errorText: null,
-            indexInGroup: 1
-          };
-          currentTurn.events.push(cancelEv);
-          if (currentTurn.persisted && targetChatId) {
-            Store.addEventToLastTurn(targetChatId, cancelEv);
-          }
+    if (currentBlock) {
+      var lastActiveTool = lastActiveToolEvent(targetChatId);
+      if (lastActiveTool) {
+        if (targetChatId) {
+          Store.updateLastEventInLastTurn(targetChatId, {
+            state: 'cancelled', errorText: null
+          });
         }
-        finalizeTurn();
       }
+      finalizeBlock(currentBlock, { cancelled: true });
     }
-    // Subtle gray "Процесс прерван" line — persisted to the processing chat,
-    // and shown in DOM only if the user is currently viewing that chat.
     if (targetChatId) Store.addMessage(targetChatId, { role: 'interrupt' });
     var nowActive = Store.getActive();
     if (nowActive && nowActive.id === targetChatId) addInterruptRow();
     setSending(false);
-    currentAssistantBubble = null;
-    currentTurn = null;
+    currentBlock = null;
     els.input.focus();
+  }
+
+  // Walk turn events backwards to find the most recent tool event in 'active'
+  // state. Text-events are skipped — they have no state and aren't "running".
+  function lastActiveToolEvent(chatId) {
+    var c = chatId ? Store.getChat(chatId) : Store.getActive();
+    if (!c) return null;
+    var msgs = c.messages || [];
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === 'user') return null;
+      if (msgs[i].role !== 'turn') continue;
+      var evs = msgs[i].events || [];
+      for (var j = evs.length - 1; j >= 0; j--) {
+        if (evs[j].kind === 'text') continue;
+        return (evs[j].state === 'active') ? evs[j] : null;
+      }
+      return null;
+    }
+    return null;
   }
 
   // Subtle gray system-info line — VS Code Claude-extension style. Used for
@@ -287,7 +270,7 @@
   }
 
   // True when the user is currently looking at the chat the CLI is processing.
-  // Module state (sending, currentTurn, currentAssistantBubble) lives on a
+  // Module state (sending, currentBlock) lives on a
   // single panel, but only matters when the user's view matches.
   function isViewingProcessingChat() {
     var act = Store.getActive();
@@ -303,6 +286,12 @@
     Composer.setSending(inProc);
     var composerEl = els.input && els.input.closest('.composer');
     if (composerEl) composerEl.classList.toggle('is-streaming', inProc);
+    // Also block keyboard reach (Tab+Enter) to the lockable controls — the
+    // dim overlay only stops the mouse. The stop-button lives in the input
+    // row, outside .composer-bar, so it stays reachable. `inert` is a no-op
+    // on Chromium <102 (mouse is still covered by the overlay there).
+    var barEl = composerEl && composerEl.querySelector('.composer-bar');
+    if (barEl) barEl.inert = inProc;
   }
 
   // Mark a DOM element as belonging to one specific chat. The Store.subscribe
@@ -403,18 +392,18 @@
     processingChatId = chat.id;
     setSending(true);
 
-    currentAssistantBubble = null;
-    currentTurn = null;
+    currentBlock = null;
     pendingTools = {};
     userAborted = false;
 
     // Show an immediate "Думаю…" indicator so the user sees the panel is
     // working. Persist the (empty) turn into store right away so that
-    // switching chats and coming back can rebuild a live turn from history.
+    // switching chats and coming back can rebuild a live block from history.
     // Empty turns (pure-text responses) get pruned in onResult/onExit.
-    currentTurn = createTurn('Думаю…');
+    currentBlock = addAssistantBlock();
+    setStatusTail(currentBlock, 'Думаю…', 'thinking');
     Store.startTurn(chat.id, null);
-    currentTurn.persisted = true;
+    currentBlock.persisted = true;
 
     var opts = {
       userText:      text,
@@ -432,66 +421,43 @@
           Store.setSessionId(chat.id, sid);
         },
         onText: function (delta) {
-          // Store: appendToLastAssistant creates a fresh asst row when the
-          // last persisted msg isn't 'asst' — no manual addMessage needed.
-          Store.appendToLastAssistant(chat.id, delta);
-          // DOM only when the user is actually viewing this chat.
+          // Store: text-events get appended onto the open turn alongside
+          // tool events (chronological mix).
+          Store.appendTextToLastTurn(chat.id, delta);
           if (!isViewingProcessingChat()) return;
           if (Waiting) Waiting.setState('thinking');
-          if (!currentAssistantBubble) {
-            currentAssistantBubble = addAssistantBubble('');
-          }
-          appendToBubble(currentAssistantBubble, delta);
+          if (!currentBlock) currentBlock = addAssistantBlock();
+          appendTextStepDelta(currentBlock, delta);
         },
         onToolUse: function (tool) {
           pendingTools[tool.id] = { name: tool.name, args: tool.input };
           var activeLabel = Labels.active(tool.name, tool.input);
           var doneLabel   = Labels.done(tool.name, tool.input);
 
-          // Compute indexInGroup from store events so it stays correct even
-          // when the user is in another chat and currentTurn is null.
           var storeEvents = getOpenTurnEvents(chat.id);
-          var hasActivePrev = storeEvents.length > 0 &&
-                              storeEvents[storeEvents.length - 1].state === 'active';
-          if (hasActivePrev) {
+          if (lastEventIsActiveTool(storeEvents)) {
             Store.updateLastEventInLastTurn(chat.id, { state: 'done' });
           }
-          var same = 0;
-          for (var i = 0; i < storeEvents.length; i++) {
-            if (storeEvents[i].toolName === tool.name) same++;
-          }
-          var indexInGroup = same + 1;
-
           var ev = {
+            kind: 'tool',
             toolName: tool.name,
             args: tool.input,
             state: 'active',
             activeLabel: activeLabel,
             doneLabel: doneLabel,
-            errorText: null,
-            indexInGroup: indexInGroup
+            errorText: null
           };
           Store.addEventToLastTurn(chat.id, ev);
 
-          // DOM/Lottie/header only when viewing.
           if (!isViewingProcessingChat()) return;
           if (Waiting) {
-            // tool.name comes prefixed (mcp__aebridge__ae_…) — strip it before
-            // looking up the catalog entry, otherwise waitingState falls back
-            // to 'working' even for asking/vision tools.
             var lookupKey = (Labels && Labels.stripPrefix) ? Labels.stripPrefix(tool.name) : tool.name;
             var meta = global.AEAgentToolsByName && global.AEAgentToolsByName[lookupKey];
             Waiting.setState((meta && meta.waitingState) || 'working');
           }
-          if (currentTurn) {
-            var prev = lastActiveEvent();
-            if (prev) prev.state = 'done';
-            currentTurn.events.push(ev);
-            var headerText = (indexInGroup > 1)
-              ? decorateLabelWithIndex(activeLabel, indexInGroup)
-              : activeLabel;
-            setHeaderLive(headerText);
-            renderBody();
+          if (currentBlock) {
+            addPendingToolStep(currentBlock, ev);
+            setStatusTailText(currentBlock, activeLabel);
           }
         },
         onToolResult: function (res) {
@@ -499,145 +465,141 @@
           if (pt && pt.name && pt.name.indexOf('ae_ask_user') >= 0 && currentPendingAsk) {
             try { currentPendingAsk.forceClose(); } catch (e) {}
           }
-          // Store: update last active event regardless of view.
           var storeEvents = getOpenTurnEvents(chat.id);
-          var hasActive = storeEvents.length > 0 &&
-                          storeEvents[storeEvents.length - 1].state === 'active';
-          if (!hasActive) return;
+          if (!lastEventIsActiveTool(storeEvents)) return;
           var errText = res.is_error ? (extractToolResultText(res.content) || 'Ошибка') : null;
           Store.updateLastEventInLastTurn(chat.id, res.is_error
             ? { state: 'error', errorText: errText }
             : { state: 'done' });
-          // DOM only when viewing.
-          if (!isViewingProcessingChat() || !currentTurn) return;
+          if (!isViewingProcessingChat() || !currentBlock) return;
           if (res.is_error && Waiting) Waiting.setState('recovering');
-          var active = lastActiveEvent();
-          if (active) {
-            active.state = res.is_error ? 'error' : 'done';
-            active.errorText = errText;
+          if (res.is_error) {
+            removePendingToolStep(currentBlock);
+          } else {
+            revealPendingToolStep(currentBlock);
           }
-          renderBody();
         },
         onAssistantDone: function () {},
         onResult: function (evt) {
-          // Token accounting — aggregate-per-turn from CLI's `result` event.
-          // Stored on the chat object; surfaces in the plus-menu "Контекст" row.
           if (evt && evt.usage) Store.addUsage(chat.id, evt.usage);
 
-          // Store: mark any still-active event done; drop the empty turn
-          // (pure-text response). All of this runs regardless of view.
+          // Close out any tool still marked active (no error result came —
+          // treat as done).
           var storeEvents = getOpenTurnEvents(chat.id);
-          var hasActive = storeEvents.length > 0 &&
-                          storeEvents[storeEvents.length - 1].state === 'active';
-          if (hasActive) {
+          if (lastEventIsActiveTool(storeEvents)) {
             Store.updateLastEventInLastTurn(chat.id, { state: 'done' });
           }
-          var emptyTurn = storeEvents.length === 0;
-          if (emptyTurn) Store.removeLastTurn(chat.id);
 
-          // DOM finalization only when viewing.
-          var viewing = isViewingProcessingChat();
-          if (currentTurn && viewing) {
-            // Mirror the store state into in-memory currentTurn.events.
-            var act = lastActiveEvent();
-            if (act) act.state = 'done';
-            if (currentTurn.events.length === 0) {
-              if (Waiting) { Waiting.detach(); Waiting.reset(); }
-              try { currentTurn.el.remove(); } catch (e) {}
-              currentTurn = null;
-            } else {
-              finalizeTurn();
-            }
-          } else if (currentTurn && !viewing) {
-            // Drop the orphan DOM ref — its parent was wiped on chat switch.
-            currentTurn = null;
-          }
-
-          if (evt && evt.is_error) {
-            // CLI-level error — surface as a single-event turn.
+          // CLI-level failure (process/model crashed): record an event so
+          // history can replay it, and force the red end-chip.
+          var cliError = !!(evt && evt.is_error);
+          if (cliError) {
             var errEv = {
-              toolName: 'cli',
-              args: null,
-              state: 'error',
-              activeLabel: 'Ошибка',
-              doneLabel: 'Ошибка',
+              kind: 'tool', toolName: 'cli', args: null, state: 'error',
+              activeLabel: 'Ошибка', doneLabel: 'Ошибка',
               errorText: 'Ошибка: ' + (evt.result || 'unknown')
             };
-            // Append into store (open turn was just removed if empty — start a fresh one).
-            if (emptyTurn) {
-              Store.startTurn(chat.id, errEv);
-            } else {
-              Store.addEventToLastTurn(chat.id, errEv);
-            }
-            if (viewing) {
-              if (!currentTurn) {
-                currentTurn = createTurn('Ошибка');
-                currentTurn.persisted = true;
-              }
-              currentTurn.events.push(errEv);
-              finalizeTurn();
+            if (storeEvents.length === 0) Store.startTurn(chat.id, errEv);
+            else                           Store.addEventToLastTurn(chat.id, errEv);
+          }
+
+          // Re-read after the updates above, then classify the outcome.
+          storeEvents = getOpenTurnEvents(chat.id);
+          var emptyTurn = storeEvents.length === 0;
+          var toolCount = 0, doneCount = 0, lastErr = null;
+          for (var i = 0; i < storeEvents.length; i++) {
+            var se = storeEvents[i];
+            if (se.kind === 'tool') {
+              toolCount++;
+              if (se.state === 'done') doneCount++;
+              else if (se.errorText) lastErr = se.errorText;
             }
           }
+          // Failure = a critical end the user should see: CLI crashed, or the
+          // agent attempted tools and none succeeded (it gave up). Mid-turn
+          // tool errors that the agent recovered from (doneCount > 0) are NOT
+          // a failure — those stay hidden by design.
+          var failed = cliError || (toolCount > 0 && doneCount === 0);
+
+          if (emptyTurn) Store.removeLastTurn(chat.id);
+
+          var viewing = isViewingProcessingChat();
+          if (!viewing) { currentBlock = null; return; }
+
+          if (emptyTurn && !failed) {
+            if (currentBlock) { destroyBlock(currentBlock); currentBlock = null; }
+            return;
+          }
+
+          if (!currentBlock) currentBlock = addAssistantBlock();
+          var block = currentBlock;
+          var errText = cliError ? ('Ошибка: ' + (evt.result || 'unknown'))
+                      : (failed ? (lastErr || 'Не удалось выполнить запрос') : null);
+          withTypewriterDone(block, function () {
+            finalizeBlock(block, errText ? { forceErrorChip: errText } : undefined);
+          });
         },
         onError: function (err) {
-          // Swallow the CLI's exit-code-null error that fires when stop()
-          // killed the process — stop() already handled the user-facing
-          // bookkeeping (turn marked as cancelled, "Процесс прерван" appended).
           if (userAborted) return;
           var msg = '\n\n[ошибка: ' + (err.message || err) + ']';
-          // Store always: append asst error text + mark active event errored.
-          Store.appendToLastAssistant(chat.id, msg);
-          // Tag the asst message as errored (Store has no setter — patch in place).
-          var c = Store.getChat(chat.id);
-          if (c) {
-            var last = c.messages[c.messages.length - 1];
-            if (last && last.role === 'asst') last.error = true;
-          }
+          Store.appendTextToLastTurn(chat.id, msg, { forceNew: true, error: true });
           var storeEvents = getOpenTurnEvents(chat.id);
-          var hasActive = storeEvents.length > 0 &&
-                          storeEvents[storeEvents.length - 1].state === 'active';
-          if (hasActive) {
+          if (lastEventIsActiveTool(storeEvents)) {
             Store.updateLastEventInLastTurn(chat.id, {
               state: 'error', errorText: err.message || String(err)
             });
           }
-          // DOM only when viewing.
           if (!isViewingProcessingChat()) return;
-          if (!currentAssistantBubble) {
-            currentAssistantBubble = addAssistantBubble('');
-          }
-          appendToBubble(currentAssistantBubble, msg);
-          markBubbleError(currentAssistantBubble);
-          if (currentTurn) {
-            var active = lastActiveEvent();
-            if (active) {
-              active.state = 'error';
-              active.errorText = err.message || String(err);
-            }
-            finalizeTurn();
-          }
+          if (!currentBlock) currentBlock = addAssistantBlock();
+          appendTextStepDelta(currentBlock, msg, { forceNew: true, error: true });
+          var blockForErrFinalize = currentBlock;
+          var errMsg = err.message || String(err);
+          withTypewriterDone(blockForErrFinalize, function () {
+            finalizeBlock(blockForErrFinalize, { forceErrorChip: errMsg });
+          });
         },
         onExit: function () {
-          processingChatId = null;
-          setSending(false);
-          // Drop a stranded empty bubble if Claude exited mid-stream with no text.
-          if (currentAssistantBubble) {
-            var t = currentAssistantBubble.querySelector('.bubble.asst');
-            if (t && !t.textContent.trim()) {
-              try { currentAssistantBubble.remove(); } catch (e) {}
-            }
-          }
-          currentAssistantBubble = null;
-          currentTurn = null;
-          if (els.input && document.activeElement !== els.input) els.input.focus();
+          // Defer "turn finished" UI (release the stop button, etc.) until
+          // the typewriter has drained — see status-tail policy above.
+          var blockAtExit = currentBlock;
+          withTypewriterDone(blockAtExit, function () {
+            processingChatId = null;
+            setSending(false);
+            currentBlock = null;
+            if (els.input && document.activeElement !== els.input) els.input.focus();
+          });
         }
       });
     } catch (e) {
-      addAssistantBubble('[ошибка спавна: ' + (e.message || e) + ']').classList.add('bubble--error');
+      var failBlock = addAssistantBlock();
+      finalizeBlock(failBlock, { forceErrorChip: 'Ошибка спавна: ' + (e.message || e) });
       setSending(false);
-      currentAssistantBubble = null;
-      currentTurn = null;
+      currentBlock = null;
     }
+  }
+
+  // Helper — true only if the latest non-text event is a tool in 'active' state.
+  function lastEventIsActiveTool(events) {
+    for (var i = events.length - 1; i >= 0; i--) {
+      if (events[i].kind === 'text') continue;
+      return events[i].state === 'active';
+    }
+    return false;
+  }
+
+  // Defer cb until the block's active typewriter has finished draining its
+  // queue. Tells the typewriter no more chunks will arrive (.done()), then
+  // hooks cb to fire once the last character is shown. Used by onResult /
+  // onExit so the "turn finished" UI (statusTail removal, setSending(false))
+  // doesn't kick in while the agent's prose is still mid-print.
+  // If there's no active typewriter, cb fires synchronously.
+  function withTypewriterDone(block, cb) {
+    if (!block || !block.activeTypewriter || block.activeTypewriter.isDone()) {
+      cb();
+      return;
+    }
+    block.activeTypewriter.setOnDone(cb);
+    block.activeTypewriter.done();
   }
 
   // ── Bubbles ────────────────────────────────────────────
@@ -740,39 +702,418 @@
     if (global.AEAgentAttachments) global.AEAgentAttachments.openPreview(att);
   }
 
-  function addAssistantBubble(text) {
-    var row = document.createElement('div');
-    row.className = 'msg-row asst';
-    var ic = document.createElement('div');
-    ic.className = 'asst-ic';
-    ic.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 L14.4 8.9 L21.5 8.9 L15.7 13.2 L17.9 20.1 L12 15.9 L6.1 20.1 L8.3 13.2 L2.5 8.9 L9.6 8.9 Z"/></svg>';
-    var b = document.createElement('div');
-    b.className = 'bubble asst';
-    // Raw markdown source kept on the node so deltas can append and re-render
-    // the full string (innerHTML wipes the source).
-    b.dataset.raw = text || '';
-    b.innerHTML = text ? Markdown.render(text) : '';
-    row.appendChild(ic);
-    row.appendChild(b);
-    els.messages.appendChild(row);
+  // ── Assistant block (timeline of text + tool steps) ─────────────────────
+  //
+  // One block per turn lives in #messages. Inside, .asst-steps holds the
+  // chronological list of steps; .asst-status-tail at the bottom hosts the
+  // live indicator (Lottie + current action label). Once the turn is
+  // finalised, the status-tail is removed and all done tool-steps collapse
+  // into one summary chip with "Успешно выполнено N действий".
+  //
+  // block = {
+  //   el, stepsEl, statusTailEl, statusTailIconEl, statusTailTextEl,
+  //   statusTyper,                // retype-animator for the status label text
+  //   activeCluster,              // current open .asst-tool-cluster (or null)
+  //   pendingChip,                // chip waiting for onToolResult to reveal/remove
+  //   activeTypewriter,           // streamer for the last text-step (null if last step is tool)
+  //   persisted, finalized
+  // }
+
+  function addAssistantBlock() {
+    var el = document.createElement('div');
+    el.className = 'asst-block';
+    var steps = document.createElement('div');
+    steps.className = 'asst-steps';
+    el.appendChild(steps);
+
+    var tail = document.createElement('div');
+    tail.className = 'asst-status-tail';
+    var tailIcon = document.createElement('span');
+    tailIcon.className = 'asst-status-tail__icon';
+    var tailText = document.createElement('span');
+    tailText.className = 'asst-status-tail__text';
+    tail.appendChild(tailIcon);
+    tail.appendChild(tailText);
+    el.appendChild(tail);
+
+    if (Waiting) {
+      Waiting.attachTo(tailIcon);
+      Waiting.setState('thinking');
+    }
+
+    els.messages.appendChild(el);
     scrollToBottom();
-    return row;
+    var block = {
+      el: el,
+      stepsEl: steps,
+      statusTailEl: tail,
+      statusTailIconEl: tailIcon,
+      statusTailTextEl: tailText,
+      statusTyper: createStatusTyper(tailText),
+      activeCluster: null,
+      pendingChip: null,
+      activeTypewriter: null,
+      persisted: false,
+      finalized: false
+    };
+    block.statusTyper.setText(normalizeTailText('Думаю…'));
+    return block;
   }
 
-  function appendToBubble(row, text) {
-    if (!row) return;
-    var t = row.querySelector('.bubble');
-    if (t) {
-      t.dataset.raw = (t.dataset.raw || '') + text;
-      t.innerHTML = Markdown.render(t.dataset.raw);
+  // Some display fonts (e.g. Advent Pro) render the single ellipsis glyph
+  // (U+2026 "…") tiny and barely visible. Expanding it to three ASCII dots
+  // makes the trailing dots actually readable in the live status line.
+  function normalizeTailText(text) {
+    return String(text || '').replace(/…/g, '...');
+  }
+  function setStatusTail(block, text, lottieState) {
+    if (!block) return;
+    if (block.statusTyper) block.statusTyper.setText(normalizeTailText(text));
+    if (Waiting && lottieState) Waiting.setState(lottieState);
+  }
+  function setStatusTailText(block, text) {
+    if (block && block.statusTyper) block.statusTyper.setText(normalizeTailText(text));
+  }
+
+  // VS-Code-style status retype: when the status word changes, delete the
+  // tail back to the longest prefix shared with the new word, then type the
+  // rest out. A blinking caret sits at the end the whole time the tail is
+  // live. Self-correcting — if setText() lands mid-animation, the loop just
+  // re-aims at the new target on its next tick.
+  function createStatusTyper(el) {
+    var shown = '';
+    var target = '';
+    var timer = null;
+    var destroyed = false;
+    var DELETE_MS = 22;
+    var TYPE_MS = 45;
+    var delMs = DELETE_MS;   // per-char delete delay; eraseOver() overrides it
+
+    function esc(s) {
+      return s.replace(/[&<>]/g, function (c) {
+        return c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;';
+      });
+    }
+    function render() {
+      el.innerHTML = esc(shown) + '<span class="asst-status-cursor" aria-hidden="true"></span>';
+    }
+    function commonPrefix(a, b) {
+      var n = Math.min(a.length, b.length), i = 0;
+      while (i < n && a.charAt(i) === b.charAt(i)) i++;
+      return i;
+    }
+    function tick() {
+      timer = null;
+      if (destroyed) return;
+      if (shown === target) { render(); return; }
+      var cpl = commonPrefix(shown, target);
+      var delay;
+      if (shown.length > cpl) {           // delete one char down toward the shared prefix
+        shown = shown.slice(0, -1);
+        delay = delMs;
+      } else {                            // type one char of the new tail
+        shown = target.slice(0, shown.length + 1);
+        delay = TYPE_MS;
+      }
+      render();
+      timer = setTimeout(tick, delay);
+    }
+    function kick() {
+      if (timer || destroyed) return;
+      timer = setTimeout(tick, TYPE_MS);
+    }
+    render();
+    return {
+      setText: function (next) {
+        next = String(next == null ? '' : next);
+        if (next === target) return;
+        delMs = DELETE_MS;       // normal retypes use the default delete speed
+        target = next;
+        kick();
+      },
+      // Erase the current word down to empty, paced so it finishes in ~`ms`.
+      // Used at finalize so the word disappears in step with the Lottie
+      // exit animation (which also takes a variable amount of time).
+      eraseOver: function (ms) {
+        target = '';
+        var n = shown.length;
+        if (destroyed || n === 0) { return; }
+        if (!(ms > 0)) {                       // no time budget → clear at once
+          shown = '';
+          render();
+          return;
+        }
+        delMs = Math.max(0, Math.floor(ms / n));
+        kick();
+      },
+      destroy: function () {
+        destroyed = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+      }
+    };
+  }
+
+  // Stream delta into the current text-step. If the last DOM step isn't a
+  // text-step (we just had a tool), start a fresh text-step + typewriter
+  // so chronology is preserved.
+  function appendTextStepDelta(block, delta, opts) {
+    if (!block || !delta) return;
+    var forceNew = !!(opts && opts.forceNew);
+    var isError  = !!(opts && opts.error);
+    if (!block.activeTypewriter || forceNew) {
+      if (block.activeTypewriter) block.activeTypewriter.flush();
+      // A new text-step closes the currently-open tool-cluster — any
+      // future tool will start a fresh cluster with its own marker.
+      block.activeCluster = null;
+      var step = document.createElement('div');
+      step.className = 'asst-step asst-step--text';
+      if (isError) step.classList.add('error');
+      var marker = document.createElement('span');
+      marker.className = 'asst-step__marker';
+      var content = document.createElement('div');
+      content.className = 'asst-step__content';
+      step.appendChild(marker);
+      step.appendChild(content);
+      block.stepsEl.appendChild(step);
+      block.activeTypewriter = Typewriter.create(content, {
+        cps: 120,
+        pauseSentenceMs: 50,
+        pauseParaMs: 75,
+        onUpdate: scrollToBottom
+      });
+    }
+    block.activeTypewriter.push(delta);
+    scrollToBottom();
+  }
+
+  // Build a chip for the just-started tool and keep it as an orphan DOM
+  // element in memory. It only enters the DOM (and creates a cluster +
+  // marker if needed) when onToolResult reports success. On error the
+  // ref is just dropped — nothing was ever shown, so the marker doesn't
+  // flicker for failed attempts.
+  function addPendingToolStep(block, ev) {
+    if (!block) return;
+    if (block.activeTypewriter) {
+      block.activeTypewriter.done();
+      block.activeTypewriter = null;
+    }
+    block.pendingChip = makeToolChip(ev);
+  }
+
+  function revealPendingToolStep(block) {
+    if (!block || !block.pendingChip) return;
+    if (!block.activeCluster) {
+      block.activeCluster = createToolCluster();
+      block.stepsEl.appendChild(block.activeCluster);
+    }
+    block.activeCluster.querySelector('.asst-tool-cluster__chips').appendChild(block.pendingChip);
+    block.pendingChip = null;
+    scrollToBottom();
+  }
+
+  function removePendingToolStep(block) {
+    if (!block || !block.pendingChip) return;
+    block.pendingChip = null;
+  }
+
+  function createToolCluster() {
+    var cluster = document.createElement('div');
+    cluster.className = 'asst-tool-cluster';
+    var marker = document.createElement('span');
+    marker.className = 'asst-tool-cluster__marker';
+    var col = document.createElement('div');
+    col.className = 'asst-tool-cluster__col';
+    var chips = document.createElement('div');
+    chips.className = 'asst-tool-cluster__chips';
+    col.appendChild(chips);
+    cluster.appendChild(marker);
+    cluster.appendChild(col);
+    return cluster;
+  }
+
+  function makeToolChip(ev) {
+    var chip = document.createElement('span');
+    chip.className = 'asst-tool-chip';
+    var icon = document.createElement('span');
+    icon.className = 'asst-tool-chip__icon';
+    icon.innerHTML = CHECK_SVG;
+    var label = document.createElement('span');
+    label.className = 'asst-tool-chip__label';
+    label.textContent = ev.doneLabel || ev.activeLabel || '';
+    chip.appendChild(icon);
+    chip.appendChild(label);
+    return chip;
+  }
+
+  // Finalize the live block. opts:
+  //   { cancelled?: bool, forceErrorChip?: string }
+  // - cancelled: turn was stopped mid-flight; append "Запрос остановлен"
+  //   row at the end of the timeline.
+  // - forceErrorChip: shown when the whole turn failed (CLI error, all
+  //   tools errored); append red error row.
+  // - default: walk the timeline and group every CONTIGUOUS cluster of
+  //   chips in each tool-cluster (2+) behind a collapsible summary at the
+  //   position. Solo tool-steps stay as-is. Text-steps are untouched.
+  function finalizeBlock(block, opts) {
+    if (!block || block.finalized) return;
+    block.finalized = true;
+    opts = opts || {};
+
+    if (block.activeTypewriter) {
+      if (opts.cancelled) block.activeTypewriter.abort();
+      else                block.activeTypewriter.done();
+      block.activeTypewriter = null;
+    }
+    // Pending chip was kept in memory only — just drop the ref.
+    block.pendingChip = null;
+    block.activeCluster = null;
+
+    collapseClusters(block.stepsEl);
+
+    if (opts.cancelled) {
+      block.stepsEl.appendChild(makeEndChip('cancelled', 'Запрос остановлен', null));
+    } else if (opts.forceErrorChip) {
+      block.stepsEl.appendChild(makeEndChip('error', 'Не удалось выполнить запрос', opts.forceErrorChip));
+    }
+
+    // Let Lottie play its current _exit segment to completion, then tear
+    // down the entire tail (icon + label). If nothing is animating, the
+    // callback fires synchronously.
+    var detachAndRemove = function () {
+      if (Waiting) Waiting.detach();
+      if (block.statusTyper) { block.statusTyper.destroy(); block.statusTyper = null; }
+      if (block.statusTailEl) {
+        try { block.statusTailEl.remove(); } catch (e) {}
+        block.statusTailEl = null;
+        block.statusTailIconEl = null;
+        block.statusTailTextEl = null;
+      }
       scrollToBottom();
+    };
+    // Erase the status word in the LAST stretch of the Lottie close, not
+    // across the whole thing (stretching it over a long window looked
+    // sluggish). The wipe is quick — at most ERASE_MS — and we delay its
+    // start so it finishes right as the indicator winds down.
+    if (Waiting && block.statusTyper) {
+      var ERASE_MS = 500;
+      var closeMs = Waiting.estimateCloseMs();
+      var eraseMs = Math.min(ERASE_MS, closeMs);
+      var startDelay = Math.max(0, closeMs - eraseMs);
+      var typer = block.statusTyper;
+      if (startDelay <= 0) {
+        typer.eraseOver(eraseMs);
+      } else {
+        setTimeout(function () {
+          if (block.statusTyper === typer) typer.eraseOver(eraseMs);
+        }, startDelay);
+      }
+    }
+    if (Waiting) Waiting.closeGracefully(detachAndRemove);
+    else         detachAndRemove();
+  }
+
+  // Walk every tool-cluster and, when it holds 2+ visible chips, collapse
+  // it into a single summary chip (✓ N действий) with an expand toggle.
+  // Clusters with one chip are left alone — there's nothing to collapse.
+  function collapseClusters(stepsEl) {
+    var clusters = stepsEl.querySelectorAll('.asst-tool-cluster');
+    for (var i = 0; i < clusters.length; i++) {
+      var cluster = clusters[i];
+      var chipsEl = cluster.querySelector('.asst-tool-cluster__chips');
+      if (!chipsEl) continue;
+      var visibleChips = chipsEl.querySelectorAll('.asst-tool-chip:not(.pending)');
+      if (visibleChips.length < 2) continue;
+
+      var col = cluster.querySelector('.asst-tool-cluster__col');
+      var summary = makeClusterSummary(visibleChips.length, cluster);
+      col.insertBefore(summary, chipsEl);
+      cluster.classList.add('collapsible', 'collapsed');
     }
   }
 
-  function markBubbleError(row) {
-    var t = row && row.querySelector('.bubble');
-    if (t) t.classList.add('error');
+  function makeClusterSummary(count, cluster) {
+    var summary = document.createElement('button');
+    summary.type = 'button';
+    summary.className = 'asst-tool-chip asst-tool-cluster__summary';
+
+    var icon = document.createElement('span');
+    icon.className = 'asst-tool-chip__icon';
+    icon.innerHTML = CHECK_SVG;
+
+    var label = document.createElement('span');
+    label.className = 'asst-tool-chip__label';
+    label.textContent = formatDoneSummary(count);
+
+    var chev = document.createElement('span');
+    chev.className = 'asst-tool-chip__chev';
+    chev.innerHTML =
+      '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
+        '<polyline points="6 9 12 15 18 9"/>' +
+      '</svg>';
+
+    summary.appendChild(icon);
+    summary.appendChild(label);
+    summary.appendChild(chev);
+
+    summary.addEventListener('click', function () {
+      cluster.classList.toggle('expanded');
+      cluster.classList.toggle('collapsed');
+    });
+    return summary;
   }
+
+  // Standalone end-of-block summary row — used for cancelled / fully-failed
+  // turns where we want a single conclusive line rather than the per-group
+  // collapse. Lives in the timeline as a normal step (marker + label).
+  function makeEndChip(kind, text, errorDetails) {
+    var step = document.createElement('div');
+    step.className = 'asst-step asst-end-' + kind;
+    var marker = document.createElement('span');
+    marker.className = 'asst-step__marker';
+    var chip = document.createElement('span');
+    chip.className = 'asst-tool-chip';
+    var icon = document.createElement('span');
+    icon.className = 'asst-tool-chip__icon ' + kind;
+    icon.innerHTML = (kind === 'error') ? CROSS_SVG : CHECK_SVG;
+    var label = document.createElement('span');
+    label.className = 'asst-tool-chip__label';
+    label.textContent = text;
+    chip.appendChild(icon);
+    chip.appendChild(label);
+    step.appendChild(marker);
+    step.appendChild(chip);
+    if (kind === 'error') {
+      // Stub for the future "quick report" button — visible now, wiring TBD.
+      var reportBtn = document.createElement('button');
+      reportBtn.type = 'button';
+      reportBtn.className = 'asst-error-report';
+      reportBtn.textContent = 'Отправить репорт';
+      reportBtn.addEventListener('click', function () {
+        try { console.warn('[asst-block] report stub:', errorDetails || text); } catch (e) {}
+      });
+      step.appendChild(reportBtn);
+    }
+    return step;
+  }
+
+  function destroyBlock(block) {
+    if (!block) return;
+    if (block.activeTypewriter) { block.activeTypewriter.destroy(); block.activeTypewriter = null; }
+    if (block.statusTyper) { block.statusTyper.destroy(); block.statusTyper = null; }
+    if (Waiting && block.statusTailEl) { Waiting.detach(); Waiting.reset(); }
+    try { block.el.remove(); } catch (e) {}
+  }
+
+  function formatDoneSummary(n) {
+    // 1 действие, 2-4 действия, 5+ действий — basic RU plural.
+    var mod10 = n % 10, mod100 = n % 100;
+    var word;
+    if (mod10 === 1 && mod100 !== 11) word = 'действие';
+    else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) word = 'действия';
+    else word = 'действий';
+    return 'Успешно выполнено ' + n + ' ' + word;
+  }
+
 
   // ── Ask block (диалог с юзером посреди задачи) ──────────────────────────
   // Lives in #askArea (pinned just above the composer, not in the message
@@ -965,295 +1306,138 @@
     return row;
   }
 
-  // ── Status line (turn-based: header + collapsible event chain) ──────────
-  // One row per assistant turn. While running it shows the active tool in
-  // the header. After the turn finalizes, the header summarises the request
-  // outcome ("Запрос выполнен успешно" / "Не удалось выполнить запрос"),
-  // appending a "| ● N" error pill if any tool failed. Clicking expands the
-  // body to show every event.
-  //
-  // Public state: currentTurn = { el, headerEl, bodyEl, events, persisted }.
-  // Events: { toolName, args, state: 'active'|'done'|'error',
-  //           activeLabel, doneLabel, errorText? }.
-
-  function createTurn(initialText) {
-    var el = document.createElement('div');
-    el.className = 'status-line live';
-
-    var head = document.createElement('div');
-    head.className = 'status-line__head';
-
-    var marker = document.createElement('span');
-    marker.className = 'status-marker live';
-    if (Waiting) {
-      Waiting.attachTo(marker);
-      Waiting.setState('thinking');
+  // Replay a finalised assistant block from stored events. Text-events
+  // render instantly via Markdown.render; consecutive done tool-events
+  // accumulate into a single tool-cluster (one marker + chip list); then
+  // collapseClusters folds clusters with 2+ chips behind a summary toggle.
+  function renderFinalizedBlock(events) {
+    var block = addAssistantBlock();
+    if (Waiting) Waiting.detach();
+    if (block.statusTailEl) {
+      try { block.statusTailEl.remove(); } catch (e) {}
+      block.statusTailEl = null;
+      block.statusTailIconEl = null;
+      block.statusTailTextEl = null;
     }
-
-    var txt = document.createElement('span');
-    txt.className = 'status-text';
-    txt.textContent = initialText || 'Думаю…';
-
-    var chev = document.createElement('span');
-    chev.className = 'status-chevron';
-    chev.innerHTML =
-      '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
-        '<polyline points="6 9 12 15 18 9"/>' +
-      '</svg>';
-
-    head.appendChild(marker);
-    head.appendChild(txt);
-    head.appendChild(chev);
-
-    var body = document.createElement('div');
-    body.className = 'status-line__body';
-
-    el.appendChild(head);
-    el.appendChild(body);
-    head.addEventListener('click', function () {
-      if (el.classList.contains('has-events')) el.classList.toggle('expanded');
-    });
-
-    els.messages.appendChild(el);
-    scrollToBottom();
-    return {
-      el: el, headerEl: head, bodyEl: body, markerEl: marker, textEl: txt,
-      events: [], persisted: false
-    };
-  }
-
-  function lastActiveEvent() {
-    if (!currentTurn) return null;
-    var evs = currentTurn.events;
-    for (var i = evs.length - 1; i >= 0; i--) {
-      if (evs[i].state === 'active') return evs[i];
-    }
-    return null;
-  }
-
-  // Header is updated only by callers (setHeaderLive / setHeaderFinal). Body
-  // is re-rendered on every event change to reflect the full chain.
-  function setHeaderLive(label) {
-    if (!currentTurn) return;
-    currentTurn.markerEl.className = 'status-marker live';
-    currentTurn.textEl.innerHTML = '';
-    currentTurn.textEl.textContent = label || 'Думаю…';
-  }
-
-  // Final header is a request-level outcome, not per-tool.
-  //   - User-cancelled   → "Запрос был остановлен"          + stop icon
-  //   - All success      → "Запрос выполнен успешно"        + green check
-  //   - All errors       → "Не удалось выполнить запрос"    + red cross
-  //   - Mixed (any ok)   → "Запрос выполнен успешно"        + green check
-  // Cancellation takes precedence over error/success — once the user clicks
-  // Stop, errors mid-chain become irrelevant context. When any *errors*
-  // (not cancellations) remain, an "| ● N" pill is appended on the right.
-  function setHeaderFinal(turn) {
-    turn = turn || currentTurn;
-    if (!turn) return;
-    var evs = turn.events;
-    var nDone = 0, nError = 0, nCancelled = 0;
-    for (var i = 0; i < evs.length; i++) {
-      if      (evs[i].state === 'done')      nDone++;
-      else if (evs[i].state === 'error')     nError++;
-      else if (evs[i].state === 'cancelled') nCancelled++;
-    }
-    var head   = turn.headerEl;
-    var marker = turn.markerEl;
-    var text   = turn.textEl;
-
-    marker.className = 'status-marker';
-    marker.innerHTML = '';
-    text.innerHTML = '';
-    var prior = head.querySelector('.status-error-count');
-    if (prior) prior.remove();
-
-    if (nDone === 0 && nError === 0 && nCancelled === 0) {
-      marker.classList.add('done');
-      text.textContent = 'Готово';
-      return;
-    }
-
-    if (nCancelled > 0) {
-      marker.classList.add('icon', 'cancelled');
-      marker.innerHTML = STOP_SVG;
-      text.textContent = 'Запрос был остановлен';
-      return; // no error pill — cancellation is the dominant story
-    }
-
-    var totalFail = (nDone === 0 && nError > 0);
-    if (totalFail) {
-      marker.classList.add('icon', 'error');
-      marker.innerHTML = CROSS_SVG;
-      text.textContent = 'Не удалось выполнить запрос';
-    } else {
-      marker.classList.add('icon', 'done');
-      marker.innerHTML = CHECK_SVG;
-      text.textContent = 'Запрос выполнен успешно';
-    }
-
-    if (nError > 0) {
-      var pill = document.createElement('span');
-      pill.className = 'status-error-count';
-      var sep = document.createElement('span');
-      sep.className = 'status-error-count__sep';
-      sep.textContent = '|';
-      var dot = document.createElement('span');
-      dot.className = 'status-marker error';
-      var num = document.createElement('span');
-      num.className = 'status-error-count__num';
-      num.textContent = String(nError);
-      pill.appendChild(sep);
-      pill.appendChild(dot);
-      pill.appendChild(num);
-      var chev = head.querySelector('.status-chevron');
-      if (chev) head.insertBefore(pill, chev);
-      else      head.appendChild(pill);
-    }
-  }
-
-  function renderBody() {
-    if (!currentTurn) return;
-    var evs = currentTurn.events;
-    var body = currentTurn.bodyEl;
-    body.innerHTML = '';
-    for (var k = 0; k < evs.length; k++) {
-      body.appendChild(renderEventRow(evs[k], evs));
-    }
-    updateChevronVisibility();
-    scrollToBottom();
-  }
-
-  function renderEventRow(ev, allEvents) {
-    var row = document.createElement('div');
-    row.className = 'status-event ' + ev.state;
-
-    var d = document.createElement('span');
-    var dotKind = ev.state === 'error'     ? 'error'
-                : ev.state === 'done'      ? 'done'
-                : ev.state === 'cancelled' ? 'cancelled'
-                : 'active';
-    d.className = 'status-marker ' + dotKind;
-    row.appendChild(d);
-
-    var lbl = document.createElement('div');
-    lbl.className = 'status-event__label';
-
-    if (ev.state === 'error') {
-      var line = document.createElement('div');
-      line.className = 'status-event__line';
-      line.textContent = 'Ошибка';
-      lbl.appendChild(line);
-      if (ev.errorText) {
-        var details = document.createElement('div');
-        details.className = 'status-event__details';
-        details.textContent = ev.errorText;
-        lbl.appendChild(details);
+    var openCluster = null;
+    var hadAttempt = false;
+    var anyDone = false;
+    for (var i = 0; i < events.length; i++) {
+      var ev = events[i];
+      if (ev.kind === 'text') {
+        if (!ev.text) continue;
+        openCluster = null;        // text closes the active cluster
+        var step = document.createElement('div');
+        step.className = 'asst-step asst-step--text';
+        if (ev.error) step.classList.add('error');
+        var marker = document.createElement('span');
+        marker.className = 'asst-step__marker';
+        var content = document.createElement('div');
+        content.className = 'asst-step__content';
+        content.innerHTML = Markdown.render(ev.text);
+        step.appendChild(marker);
+        step.appendChild(content);
+        block.stepsEl.appendChild(step);
+      } else if (ev.kind === 'tool') {
+        hadAttempt = true;
+        if (ev.state === 'done') {
+          anyDone = true;
+          if (!openCluster) {
+            openCluster = createToolCluster();
+            block.stepsEl.appendChild(openCluster);
+          }
+          openCluster.querySelector('.asst-tool-cluster__chips').appendChild(makeToolChip(ev));
+        }
+        // failed / cancelled — not rendered (per design)
       }
-    } else if (ev.state === 'cancelled') {
-      lbl.textContent = 'Процесс прерван';
-    } else {
-      var base = (ev.state === 'done') ? ev.doneLabel : ev.activeLabel;
-      // If this tool fires more than once in the turn, decorate every row
-      // in the group with its 1-based index so the chain reads as
-      // "Создаю солид 1", "Создаю солид 2", ...
-      var totalSame = countSameTool(allEvents || [], ev.toolName);
-      if (totalSame > 1 && ev.indexInGroup) {
-        base = decorateLabelWithIndex(base, ev.indexInGroup);
+    }
+    collapseClusters(block.stepsEl);
+    if (hadAttempt && !anyDone) {
+      block.stepsEl.appendChild(makeEndChip('error', 'Не удалось выполнить запрос', null));
+    }
+    block.finalized = true;
+    return block;
+  }
+
+  // Build a LIVE block from stored events when the user returns to a chat
+  // whose turn is still being processed. Rebuilds the timeline instantly
+  // (typewriters get flushed) and then re-attaches the status-tail so
+  // subsequent stream deltas continue to animate into the latest text-step.
+  function rebuildLiveBlock(events) {
+    var block = addAssistantBlock();
+    block.persisted = true;
+    var lastTextStreamer = null;
+    var pendingChipEl = null;
+    var openCluster = null;
+    // Find the index of the LAST text event — only that one stays as an
+    // open streamer (subsequent stream chunks continue into it). All
+    // earlier text-events are frozen (flush — no cursor).
+    var lastTextIdx = -1;
+    for (var ti = events.length - 1; ti >= 0; ti--) {
+      if (events[ti].kind === 'text') { lastTextIdx = ti; break; }
+    }
+    for (var i = 0; i < events.length; i++) {
+      var ev = events[i];
+      if (ev.kind === 'text') {
+        if (!ev.text) continue;
+        openCluster = null;        // text closes the cluster
+        var step = document.createElement('div');
+        step.className = 'asst-step asst-step--text';
+        if (ev.error) step.classList.add('error');
+        var marker = document.createElement('span');
+        marker.className = 'asst-step__marker';
+        var content = document.createElement('div');
+        content.className = 'asst-step__content';
+        step.appendChild(marker);
+        step.appendChild(content);
+        block.stepsEl.appendChild(step);
+        var streamer = Typewriter.create(content, { cps: 120, onUpdate: scrollToBottom });
+        if (i === lastTextIdx) {
+          streamer.seed(ev.text);
+          lastTextStreamer = streamer;
+        } else {
+          streamer.push(ev.text);
+          streamer.flush();
+          lastTextStreamer = null;   // earlier text-events don't take new chunks
+        }
+      } else if (ev.kind === 'tool') {
+        if (ev.state === 'done') {
+          if (!openCluster) {
+            openCluster = createToolCluster();
+            block.stepsEl.appendChild(openCluster);
+          }
+          openCluster.querySelector('.asst-tool-cluster__chips').appendChild(makeToolChip(ev));
+          lastTextStreamer = null;
+        } else if (ev.state === 'active') {
+          // The currently-running tool — keep its chip in memory only, no
+          // DOM yet. When onToolResult fires on the live stream it either
+          // reveals it into the active cluster (success) or drops it (error).
+          pendingChipEl = makeToolChip(ev);
+          lastTextStreamer = null;
+        }
+        // error / cancelled — not shown in feed
       }
-      lbl.textContent = base;
     }
-
-    row.appendChild(lbl);
-    return row;
-  }
-
-  // Chevron shows whenever any tool fired in this turn — the header always
-  // says a generic "Запрос выполнен успешно" / etc., so even a single tool
-  // benefits from being expandable to see what specifically happened.
-  function updateChevronVisibility() {
-    if (!currentTurn) return;
-    var evs = currentTurn.events;
-    if (evs.length >= 1) {
-      currentTurn.el.classList.add('has-events');
+    block.activeTypewriter = lastTextStreamer;
+    block.activeCluster = openCluster;
+    block.pendingChip = pendingChipEl;
+    // Drive the status-tail.
+    if (currentPendingAsk) {
+      setStatusTail(block, 'Задаю вопрос…', 'asking');
+    } else if (events.length === 0) {
+      setStatusTail(block, 'Думаю…', 'thinking');
     } else {
-      currentTurn.el.classList.remove('has-events');
-      currentTurn.el.classList.remove('expanded');
+      var lastTool = null;
+      for (var k = events.length - 1; k >= 0; k--) {
+        if (events[k].kind === 'tool') { lastTool = events[k]; break; }
+      }
+      if (lastTool && lastTool.state === 'active') {
+        setStatusTail(block, lastTool.activeLabel || 'Работаю…', 'working');
+      } else {
+        setStatusTail(block, 'Работаю…', 'thinking');
+      }
     }
-  }
-
-  function finalizeTurn() {
-    if (!currentTurn) return;
-    var thisTurn = currentTurn;
-    thisTurn.el.classList.remove('live');
-    thisTurn.el.classList.add('finalized');
-    renderBody();
-    // Marker swap (Lottie → final SVG icon) waits for the current state's
-    // _exit segment to finish playing — visually graceful close. If no
-    // animation is running, closeGracefully fires the cb synchronously.
-    if (Waiting) {
-      Waiting.closeGracefully(function () {
-        Waiting.detach();
-        setHeaderFinal(thisTurn);
-      });
-    } else {
-      setHeaderFinal(thisTurn);
-    }
-  }
-
-  // Build a status-line that's already final — used by rerenderFromStore
-  // for historical turns. Skips Lottie entirely (no "Думаю…" flash, no
-  // graceful exit), since these turns are frozen state, not live processes.
-  function renderFinalizedTurn(events) {
-    var el = document.createElement('div');
-    el.className = 'status-line finalized';
-
-    var head = document.createElement('div');
-    head.className = 'status-line__head';
-
-    var marker = document.createElement('span');
-    marker.className = 'status-marker';
-
-    var txt = document.createElement('span');
-    txt.className = 'status-text';
-
-    var chev = document.createElement('span');
-    chev.className = 'status-chevron';
-    chev.innerHTML =
-      '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
-        '<polyline points="6 9 12 15 18 9"/>' +
-      '</svg>';
-
-    head.appendChild(marker);
-    head.appendChild(txt);
-    head.appendChild(chev);
-
-    var body = document.createElement('div');
-    body.className = 'status-line__body';
-
-    el.appendChild(head);
-    el.appendChild(body);
-    head.addEventListener('click', function () {
-      if (el.classList.contains('has-events')) el.classList.toggle('expanded');
-    });
-
-    els.messages.appendChild(el);
-
-    var turn = {
-      el: el, headerEl: head, bodyEl: body, markerEl: marker, textEl: txt,
-      events: (events || []).slice(),
-      persisted: true
-    };
-
-    // renderBody / updateChevronVisibility read currentTurn — temporary swap.
-    var saved = currentTurn;
-    currentTurn = turn;
-    renderBody();
-    updateChevronVisibility();
-    currentTurn = saved;
-    setHeaderFinal(turn);
-
-    return turn;
+    return block;
   }
 
   function extractToolResultText(content) {
@@ -1273,9 +1457,7 @@
   function rerenderFromStore() {
     if (!els.messages) return;
     els.messages.innerHTML = '';
-    // Reset orphan refs — their DOM was just wiped.
-    currentTurn = null;
-    currentAssistantBubble = null;
+    currentBlock = null;
 
     var chat = Store.getActive();
     if (!chat || chat.messages.length === 0) {
@@ -1283,10 +1465,8 @@
       return;
     }
 
-    // If we're entering the chat that the CLI is currently processing, the
-    // last 'turn' message in the chain represents an OPEN turn — render it
-    // as live (Lottie + setHeaderLive), not finalized. Compute its index
-    // up-front so the forEach below can branch on it.
+    // If we're entering the chat the CLI is currently processing, the last
+    // 'turn' is OPEN — rebuild as live so stream deltas continue into it.
     var openTurnIdx = -1;
     if (sending && processingChatId === chat.id) {
       for (var i = chat.messages.length - 1; i >= 0; i--) {
@@ -1298,36 +1478,35 @@
     chat.messages.forEach(function (m, idx) {
       if (m.role === 'user') {
         addUserBubble(m.text || '', m.attachments || []);
-      } else if (m.role === 'asst') {
-        var row = addAssistantBubble(m.text || '');
-        if (m.error) markBubbleError(row);
       } else if (m.role === 'interrupt') {
         addInterruptRow(m.text);
       } else if (m.role === 'ask') {
-        // Asks are transient UI surface (live above composer). They don't
-        // get replayed into the scrolling history — the chat just continues
-        // on whatever Claude did with the answer.
+        // Transient UI — not replayed into history scroll.
       } else if (m.role === 'turn') {
         var events = (m.events || []).map(function (ev) {
+          if (ev.kind === 'text') {
+            return { kind: 'text', text: ev.text || '', error: !!ev.error };
+          }
           return {
+            kind: 'tool',
             toolName:     ev.toolName,
             args:         ev.args,
             state:        ev.state || 'done',
             activeLabel:  ev.activeLabel || '',
             doneLabel:    ev.doneLabel   || ev.activeLabel || '',
-            errorText:    ev.errorText   || null,
-            indexInGroup: ev.indexInGroup || 0
+            errorText:    ev.errorText   || null
           };
         });
         if (idx === openTurnIdx) {
-          rebuildLiveTurn(events);
+          currentBlock = rebuildLiveBlock(events);
         } else {
-          renderFinalizedTurn(events);
+          renderFinalizedBlock(events);
         }
       } else if (m.role === 'status') {
         // Legacy single-row status format from older chat history.
         if (m.state === 'done' || m.state === 'error') {
-          renderFinalizedTurn([{
+          renderFinalizedBlock([{
+            kind: 'tool',
             toolName: 'legacy',
             args: null,
             state: m.state,
@@ -1335,67 +1514,11 @@
             doneLabel:   m.label || (m.state === 'done' ? 'Готово' : 'Ошибка'),
             errorText:   m.errorDetails || null
           }]);
-        } else {
-          // Active legacy status from a previous session — show as cancelled.
-          renderFinalizedTurn([{
-            toolName: '_user_cancel',
-            args: null,
-            state: 'cancelled',
-            activeLabel: 'Процесс прерван',
-            doneLabel:   'Процесс прерван',
-            errorText:   null
-          }]);
         }
       }
     });
 
-    // If Claude was mid-text-streaming when the user switched chats and is
-    // back now, hook the most recent asst bubble so subsequent onText
-    // deltas extend it instead of creating a new one.
-    if (sending && processingChatId === chat.id) {
-      var lastMsg = chat.messages[chat.messages.length - 1];
-      if (lastMsg && lastMsg.role === 'asst') {
-        var bubbles = els.messages.querySelectorAll('.bubble.asst');
-        var lastBubble = bubbles[bubbles.length - 1];
-        if (lastBubble) {
-          currentAssistantBubble = lastBubble.closest('.row') || lastBubble;
-        }
-      }
-    }
-
     scrollToBottom();
-  }
-
-  // Build a live (in-progress) status-line from stored events. Mirrors the
-  // shape createTurn produces but seeds events from history and drives the
-  // header label off the events' state, so rejoining a running turn shows
-  // the correct "Думаю…" / "Работаю…" / per-tool active label + Lottie.
-  function rebuildLiveTurn(events) {
-    var label;
-    if (currentPendingAsk) {
-      label = 'Задаю вопрос…';
-    } else if (events.length === 0) {
-      label = 'Думаю…';
-    } else {
-      var last = events[events.length - 1];
-      if (last.state === 'active') {
-        label = (last.indexInGroup > 1)
-          ? decorateLabelWithIndex(last.activeLabel, last.indexInGroup)
-          : last.activeLabel;
-      } else {
-        label = 'Работаю…';
-      }
-    }
-    currentTurn = createTurn(label);
-    currentTurn.persisted = true;
-    currentTurn.events = events;
-    if (Waiting) {
-      var lottieState = currentPendingAsk ? 'asking'
-                      : (events.length === 0) ? 'thinking'
-                      : 'working';
-      Waiting.setState(lottieState);
-    }
-    renderBody();
   }
 
 
@@ -1458,8 +1581,7 @@
     userAborted = true;
     Cli.abort();
     setSending(false);
-    currentAssistantBubble = null;
-    currentTurn = null;
+    currentBlock = null;
     processingChatId = null;
     if (askAwayTimer) { clearTimeout(askAwayTimer); askAwayTimer = null; }
     if (currentPendingAsk) {

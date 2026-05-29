@@ -21,10 +21,15 @@
 
   // Marker name -> [startFrame, endFrame].
   var segments = {};
+  var fps = 60;                   // frame rate from the Lottie JSON (data.fr)
 
   var currentVisit = null;        // state currently rendering
   var pendingState = undefined;   // see header comment for meanings
   var currentSegment = null;      // 'thinking_enter' etc.
+  // Wall-clock timing of the currently-playing segment, so we can estimate
+  // how long remains before a graceful close finishes (loop tail + exit).
+  var segStartTs = 0;             // Date.now() when the current segment began
+  var segDurMs = 0;               // duration of the current segment in ms
 
   // One-shot callback, fired when an _exit segment completes. Used by
   // chat.js to swap the marker from Lottie to a final SVG icon ONLY after
@@ -54,6 +59,7 @@
         return r.json();
       })
       .then(function (data) {
+        if (data && typeof data.fr === 'number' && data.fr > 0) fps = data.fr;
         var markers = (data && data.markers) || [];
         for (var i = 0; i < markers.length; i++) {
           var m = markers[i];
@@ -132,8 +138,33 @@
       return;
     }
     currentSegment = name;
+    segStartTs = Date.now();
+    segDurMs = _segMs(name);
     _log('playSegment', name, range);
     anim.playSegments(range, true);
+  }
+
+  function _segMs(name) {
+    var r = segments[name];
+    if (!r) return 0;
+    return (r[1] - r[0]) / fps * 1000;
+  }
+
+  // Best-effort estimate (ms) of how long until a graceful close
+  // (setState(null) → exit → exitDoneCb) will finish, measured from NOW.
+  // Walks the remaining stages: rest of current segment + any loop/exit
+  // segments still to play before the exit completes. Used by chat.js to
+  // pace the status-word erase so it lands right as the tail disappears.
+  function estimateCloseMs() {
+    if (!loaded || !currentVisit || !currentSegment) return 0;
+    var stage = currentSegment.split('_').pop();
+    var remainingCur = Math.max(0, segDurMs - (Date.now() - segStartTs));
+    var loopMs = _segMs(currentVisit + '_loop');
+    var exitMs = _segMs(currentVisit + '_exit');
+    if (stage === 'exit')  return remainingCur;                  // already exiting
+    if (stage === 'loop')  return remainingCur + exitMs;         // finish loop, then exit
+    if (stage === 'enter') return remainingCur + loopMs + exitMs; // enter → one loop → exit
+    return exitMs;
   }
 
   // Public: request a state transition. Compared against currentVisit only.
@@ -205,6 +236,7 @@
     init:             init,
     setState:         setState,
     closeGracefully:  closeGracefully,
+    estimateCloseMs:  estimateCloseMs,
     attachTo:         attachTo,
     detach:           detach,
     reset:            reset
