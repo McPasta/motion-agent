@@ -357,6 +357,10 @@
       chat = Store.createChat();
     }
 
+    // Remember the chat we last messaged so the empty-state "return to last
+    // session" button can jump straight back to it (persists across reload).
+    if (global.AEAgentSettings) global.AEAgentSettings.set('lastActiveChatId', chat.id);
+
     clearEmptyState();
     // Per-message id, also used as the folder name on disk:
     //   <PLUGIN_DATA_DIR>/attachments/<chatId>/<msgId>/<filename>
@@ -1523,43 +1527,190 @@
 
 
   // ── Empty state ───────────────────────────────────────
+  // Quick-action buttons are user-editable (title + the prompt they insert)
+  // and persisted in Settings under 'quickActions'. Defaults seed the first run.
+  var DEFAULT_QUICK_ACTIONS = [
+    { title: 'Создать солид',     prompt: 'Создай красный солид «TEST»' },
+    { title: 'Обзор проекта',     prompt: 'Расскажи, что находится в моём проекте' },
+    { title: 'Wiggle на позицию', prompt: 'Применить выражение wiggle на позицию активного слоя' }
+  ];
+  // Pencil from assets/SVG-ico/SideBar-Chats/pencil-2.svg (fill-based, tinted
+  // via currentColor) — same glyph the sidebar uses for "rename".
+  var QA_PENCIL_SVG =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">' +
+      '<path d="M22.987,5.451c-.028-.177-1.767-1.464-2.928-1.157-1.132-2.753-1.412-2.931-1.44-.237-.039-.479,.011-.682,.137-.118,.073-2.954,1.849-8.712,7.566C3.135,14.807,1.545,17.213,1.48,17.312c-.091,.14-.146,.301-.159,.467l-.319,4.071c-.022,.292,.083,.578,.29,.785,.188,.188,.443,.293,.708,.293,.025,0,.051,0,.077-.003l4.101-.316c.165-.013,.324-.066,.463-.155,.1-.064,2.523-1.643,8.585-7.662,5.759-5.718,7.548-8.535,7.622-8.652,.128-.205,.178-.45,.14-.689Zm-9.17,7.922c-4.93,4.895-7.394,6.78-8.064,7.263l-2.665,.206,.206-2.632c.492-.672,2.393-3.119,7.312-8.004,1.523-1.512,2.836-2.741,3.942-3.729,.01,.002,.02,.004,.031,.006,.012,.002,1.237,.214,2.021,.98,.772,.755,.989,1.93,.995,1.959,0,.004,.002,.007,.002,.011-.999,1.103-2.245,2.416-3.78,3.94Zm5.309-5.684c-.239-.534-.597-1.138-1.127-1.656-.524-.513-1.134-.861-1.674-1.093,1.139-.95,1.908-1.516,2.309-1.797,.419,.124,1.049,.377,1.481,.8,.453,.456,.695,1.081,.81,1.469-.285,.4-.851,1.159-1.798,2.278Z"/>' +
+    '</svg>';
+
+  function getQuickActions() {
+    var qa = global.AEAgentSettings ? global.AEAgentSettings.get('quickActions', null) : null;
+    if (Array.isArray(qa) && qa.length) {
+      return qa.map(function (x) {
+        return { title: String((x && x.title) || ''), prompt: String((x && x.prompt) || '') };
+      });
+    }
+    return DEFAULT_QUICK_ACTIONS.map(function (x) { return { title: x.title, prompt: x.prompt }; });
+  }
+  function saveQuickActions(arr) {
+    if (global.AEAgentSettings) global.AEAgentSettings.set('quickActions', arr);
+  }
+
+  // The chat we last messaged (tracked in send()), if it still exists, has
+  // messages, and isn't the chat we're already in. Null → no button shown.
+  function getLastSessionChat() {
+    if (!global.AEAgentSettings) return null;
+    var id = global.AEAgentSettings.get('lastActiveChatId', null);
+    if (!id) return null;
+    var act = Store.getActive();
+    if (act && act.id === id) return null;
+    var chat = Store.getChat(id);
+    if (!chat || !chat.messages || chat.messages.length === 0) return null;
+    return chat;
+  }
+
+  function insertPromptIntoComposer(text) {
+    if (!els.input) return;
+    els.input.textContent = text;
+    els.input.dispatchEvent(new Event('input'));
+    els.input.focus();
+    var range = document.createRange();
+    range.selectNodeContents(els.input);
+    range.collapse(false);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  // Small modal: edit one quick-action's title + prompt. Self-contained
+  // (own shade + card appended to body), saves to Settings, re-renders.
+  function openQuickActionEditor(index) {
+    var actions = getQuickActions();
+    var item = actions[index] || { title: '', prompt: '' };
+
+    var shade = document.createElement('div');
+    shade.className = 'qa-edit-shade';
+    var card = document.createElement('div');
+    card.className = 'qa-edit';
+    card.innerHTML =
+      '<div class="qa-edit__head">Быстрое действие</div>' +
+      '<label class="qa-edit__label">Название</label>' +
+      '<input class="qa-edit__name" type="text" maxlength="80">' +
+      '<label class="qa-edit__label">Запрос</label>' +
+      '<textarea class="qa-edit__prompt" rows="4" maxlength="4000"></textarea>' +
+      '<div class="qa-edit__actions">' +
+        '<button class="qa-edit__btn qa-edit__cancel" type="button">Отмена</button>' +
+        '<button class="qa-edit__btn qa-edit__save" type="button">Сохранить</button>' +
+      '</div>';
+    document.body.appendChild(shade);
+    document.body.appendChild(card);
+
+    var nameEl   = card.querySelector('.qa-edit__name');
+    var promptEl = card.querySelector('.qa-edit__prompt');
+    nameEl.value   = item.title  || '';
+    promptEl.value = item.prompt || '';
+    setTimeout(function () { nameEl.focus(); nameEl.select(); }, 0);
+
+    // Grow the prompt field with its content up to a cap, then scroll — same
+    // feel as the chat composer (no drag-resize handle).
+    function autoGrowPrompt() {
+      promptEl.style.height = 'auto';
+      promptEl.style.height = Math.min(promptEl.scrollHeight, 160) + 'px';
+    }
+    promptEl.addEventListener('input', autoGrowPrompt);
+    autoGrowPrompt();
+
+    function close() {
+      try { shade.remove(); } catch (e) {}
+      try { card.remove(); } catch (e) {}
+      document.removeEventListener('keydown', onKey, true);
+    }
+    function save() {
+      var title  = nameEl.value.trim();
+      var prompt = promptEl.value.trim();
+      if (!title && !prompt) { close(); return; }   // both blank → leave as-is
+      if (!title)  title  = prompt;                  // fall back so neither is empty
+      if (!prompt) prompt = title;
+      var arr = getQuickActions();
+      while (arr.length <= index) arr.push({ title: '', prompt: '' });
+      arr[index] = { title: title, prompt: prompt };
+      saveQuickActions(arr);
+      close();
+      refreshEmptyState();
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+    }
+    shade.addEventListener('click', close);
+    card.querySelector('.qa-edit__cancel').addEventListener('click', close);
+    card.querySelector('.qa-edit__save').addEventListener('click', save);
+    document.addEventListener('keydown', onKey, true);
+  }
+
+  // Re-render the empty state in place (after editing a quick action).
+  function refreshEmptyState() {
+    if (!els.messages) return;
+    var existing = els.messages.querySelector('.empty');
+    if (!existing) return;
+    existing.remove();
+    renderEmptyState();
+  }
+
   function renderEmptyState() {
     if (!els.messages) return;
     if (els.messages.querySelector('.empty')) return;
-    var html =
-      '<div class="empty">' +
-        '<div class="empty-ic">' +
-          '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">' +
-            '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>' +
-          '</svg>' +
-        '</div>' +
-        '<h2 class="empty-h">Добро пожаловать</h2>' +
-        '<p class="empty-sub">Спросите что-нибудь о вашем проекте</p>' +
-        '<div class="chips">' +
-          '<button class="chip" data-prompt="Создай красный солид «TEST»">Создай красный солид «TEST»</button>' +
-          '<button class="chip" data-prompt="Расскажи что в моём проекте">Расскажи что в моём проекте</button>' +
-          '<button class="chip" data-prompt="Применить wiggle на позицию активного слоя">Применить wiggle на позицию активного слоя</button>' +
-        '</div>' +
-      '</div>';
-    var wrap = document.createElement('div');
-    wrap.innerHTML = html;
-    var emptyEl = wrap.firstChild;
-    els.messages.appendChild(emptyEl);
 
-    emptyEl.querySelectorAll('.chip').forEach(function (chip) {
+    var emptyEl = document.createElement('div');
+    emptyEl.className = 'empty';
+    emptyEl.innerHTML =
+      '<div class="empty-ic">' +
+        '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>' +
+        '</svg>' +
+      '</div>' +
+      '<h2 class="empty-h">Добро пожаловать</h2>' +
+      '<p class="empty-sub">Спросите что-нибудь о вашем проекте</p>' +
+      '<div class="chips"></div>';
+    var chipsEl = emptyEl.querySelector('.chips');
+
+    getQuickActions().forEach(function (act, i) {
+      var chip = document.createElement('div');
+      chip.className = 'chip';
+      chip.dataset.prompt = act.prompt;
+
+      var label = document.createElement('span');
+      label.className = 'chip-label';
+      label.textContent = act.title || act.prompt;
+      chip.appendChild(label);
+
+      var edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'chip-edit';
+      edit.setAttribute('aria-label', 'Редактировать');
+      edit.innerHTML = '<span class="chip-edit__ic" aria-hidden="true"></span>';
+      chip.appendChild(edit);
+
       chip.addEventListener('click', function () {
-        els.input.textContent = chip.dataset.prompt;
-        els.input.dispatchEvent(new Event('input'));
-        els.input.focus();
-        // Place caret at end of inserted text.
-        var range = document.createRange();
-        range.selectNodeContents(els.input);
-        range.collapse(false);
-        var sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
+        insertPromptIntoComposer(chip.dataset.prompt);
       });
+      edit.addEventListener('click', function (e) {
+        e.stopPropagation();
+        openQuickActionEditor(i);
+      });
+      chipsEl.appendChild(chip);
     });
+
+    // 4th, accent button — jump back to the last messaged chat.
+    var last = getLastSessionChat();
+    if (last) {
+      var back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'chip chip--accent';
+      back.textContent = 'Вернуться к последней сессии';
+      back.addEventListener('click', function () { switchChat(last.id); });
+      chipsEl.appendChild(back);
+    }
+
+    els.messages.appendChild(emptyEl);
   }
 
   function clearEmptyState() {

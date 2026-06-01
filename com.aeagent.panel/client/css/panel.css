@@ -253,14 +253,115 @@ button { font-family: inherit; }
 .empty-sub { font-size: var(--fs-13); color: var(--text-secondary); margin: 0 0 var(--sp-5); }
 .chips     { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .chip {
-  padding: var(--sp-3) var(--sp-4);
+  display: flex; align-items: stretch;   /* label + edit section both full height */
   background: var(--surface-2); border: 1px solid var(--border);
   border-radius: 999px;
+  overflow: hidden;                       /* round the children to the pill */
   font-size: var(--fs-12); color: var(--text-primary);
   cursor: pointer; text-align: left;
   transition: background var(--dur-base) var(--ease), border-color var(--dur-base) var(--ease);
 }
 .chip:hover { background: var(--surface-3); border-color: var(--border-strong); }
+/* Padding lives on the label (the chip itself has none) so the edit section
+   can be a clean full-height block on the right. */
+.chip-label {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center;
+  padding: var(--sp-3) var(--sp-4);
+  overflow-wrap: anywhere;
+}
+/* Edit affordance — a fixed-width full-height section split off by a thin
+   divider, pencil centered. Fixed width = the icon can't get squeezed. */
+.chip-edit {
+  flex: none;
+  box-sizing: border-box;
+  width: 38px;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; border-left: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted); cursor: pointer;
+  transition: background var(--dur-base) var(--ease), color var(--dur-base) var(--ease);
+}
+.chip-edit:hover { background: var(--surface-4); color: var(--text-primary); }
+/* Pencil via CSS mask of the actual file, tinted with currentColor. A plain
+   sized span can't collapse like an inline SVG does in this engine. If the
+   mask file fails to load you'd see a solid square (a useful signal) rather
+   than an invisible element. */
+.chip-edit__ic {
+  display: block; flex: none;
+  width: 16px; height: 16px;
+  transform: translate(-2px, 1px);   /* optical-center the diagonal pencil glyph */
+  background: currentColor;
+  -webkit-mask: url('../assets/SVG-ico/SideBar-Chats/pencil-2.svg') no-repeat center / contain;
+          mask: url('../assets/SVG-ico/SideBar-Chats/pencil-2.svg') no-repeat center / contain;
+}
+/* 4th, accent button — "return to last session". Same footprint as a chip. */
+.chip--accent {
+  align-items: center; justify-content: center;
+  padding: var(--sp-3) var(--sp-4);
+  text-align: center; font-weight: 600;
+  margin-top: 4px;
+  background: var(--accent); border-color: var(--accent); color: var(--accent-fg);
+}
+.chip--accent:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+/* Quick-action editor — small centered modal (title + prompt fields). */
+.qa-edit-shade {
+  position: fixed; inset: 0; z-index: 200;
+  background: rgba(0, 0, 0, 0.45);
+  animation: fade-in var(--dur-base) var(--ease);
+}
+.qa-edit {
+  position: fixed; z-index: 201;
+  top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: min(320px, calc(100vw - 32px));
+  box-sizing: border-box;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-popover);
+  padding: 16px;
+  display: flex; flex-direction: column;
+}
+.qa-edit__head {
+  font-size: var(--fs-11); font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--text-muted);
+  margin-bottom: 6px;
+}
+.qa-edit__label {
+  font-size: var(--fs-11); color: var(--text-secondary);
+  margin: 8px 0 3px;
+}
+.qa-edit__name, .qa-edit__prompt {
+  width: 100%; box-sizing: border-box;
+  background: var(--surface-3); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 7px 9px;
+  font-size: var(--fs-12); font-family: inherit;
+  outline: none;
+}
+.qa-edit__name:focus, .qa-edit__prompt:focus { border-color: var(--accent); }
+.qa-edit__prompt {
+  resize: none;                 /* no drag handle — grows with content instead */
+  min-height: 76px; max-height: 160px;
+  overflow-y: auto; line-height: 1.4;
+}
+.qa-edit__actions {
+  display: flex; justify-content: flex-end; gap: 8px;
+  margin-top: 14px;
+}
+.qa-edit__btn {
+  padding: 6px 14px; border-radius: var(--r-sm);
+  font-size: var(--fs-12); font-family: inherit; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface-3); color: var(--text-primary);
+  transition: background var(--dur-base) var(--ease), border-color var(--dur-base) var(--ease);
+}
+.qa-edit__cancel:hover { background: var(--surface-4); }
+.qa-edit__save {
+  background: var(--accent); border-color: var(--accent); color: var(--accent-fg);
+  font-weight: 600;
+}
+.qa-edit__save:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 
 /* Bubbles */
 .msg-row { display: flex; max-width: 100%; }
@@ -1367,15 +1468,15 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
    minmax(0, 1fr) instead of plain 1fr is critical — without it, grid auto-min
    = min-content of the chat list (sum of all rows), and the row would expand
    to fit all rows, defeating overflow:auto on the child. */
-/* drawer-body holds independent blocks. Two rows: account section (auto),
-   chats block (1fr — takes remaining space). padding-bottom: 90px = the
-   buffer below the chats block, reserved for future blocks. */
+/* drawer-body holds independent blocks in THREE rows: account section (auto),
+   chats block (minmax(0,1fr) — takes the remaining space), footer links (auto,
+   pinned at the bottom). Only the chats block scrolls. */
 .drawer-body {
   flex: 1;
   overflow: hidden;
-  padding: 12px 12px 90px;
+  padding: 12px 12px 12px;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   row-gap: 16px;
   min-height: 0;
 }
@@ -1392,21 +1493,39 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   position: relative;
 }
 
-/* Full-width divider line attached to drawer-sidebar so it spans the
-   sidebar's full width, not just drawer-body's padded content area. Sits
-   ~5px below the chats-block's bottom edge (block ends at 90px from sidebar
-   bottom; line at 85px) — gives the line a touch of breathing room below
-   the fading list. */
-.drawer-sidebar::before {
+/* Footer links — bottom row of drawer-body's grid. Full-width top divider
+   bleeds past drawer-body's 12px side padding so it spans the whole sidebar
+   (same trick the old fixed divider used), sitting right above the links. */
+.drawer-footer {
+  position: relative;
+  display: flex; flex-direction: column;
+  gap: 4px;
+  padding: 14px 0 0 26px;   /* left indent for the links; divider below stays full-width */
+}
+.drawer-footer::before {
   content: '';
   position: absolute;
-  left: 0; right: 0;
-  bottom: 85px;
+  left: -12px; right: -12px; top: 0;
   height: 1px;
   background: var(--border);
-  pointer-events: none;
-  z-index: 2;
 }
+.drawer-link {
+  display: inline-flex; align-items: center;
+  align-self: flex-start;          /* hug content so the link area is text-wide, not full-row */
+  gap: 8px;
+  padding: 5px 4px;
+  border-radius: var(--r-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color var(--dur-base) var(--ease);
+}
+.drawer-link svg { flex: none; opacity: 0.85; }
+.drawer-link span { text-underline-offset: 2px; }
+.drawer-link:hover { color: var(--accent); }
+.drawer-link:hover span { text-decoration: underline; }
 
 /* Click-blocker over the fade zone — invisible ::after that catches pointer
    events so chats visually-faded by the mask aren't clickable/hoverable. */
@@ -1459,7 +1578,14 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   color: var(--text-primary);
   background: var(--surface-2);
 }
-.sb-section-body { display: flex; flex-direction: column; gap: 6px; }
+.sb-section-body {
+  display: flex; flex-direction: column; gap: 6px;
+  /* Buffer below the last chat so it can scroll clear of the 28px fade +
+     click-blocker zone (otherwise the bottom row stays faded/unclickable).
+     On the content (not the scroll container) so scrollHeight always counts
+     it, even on older Chromium that ignored scroll-container padding-bottom. */
+  padding-bottom: 34px;
+}
 
 .ver-pill {
   font-size: 9px; padding: 1px 5px; border-radius: 999px;
@@ -1866,7 +1992,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 /* Chat-row settings menu — positioned via inline top/right relative to viewport. */
 .chat-menu-popover {
   position: fixed; z-index: 50;
-  min-width: 160px;
+  min-width: 140px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
@@ -1877,8 +2003,8 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .chat-menu-popover .pop-row {
   padding: 5px 7px;
   font-size: var(--fs-11);
-  font-weight: 500;
-  letter-spacing: 0.03em;
+  font-weight: 400;
+  letter-spacing: 0.02em;
   gap: 8px;
 }
 .chat-menu-popover .pop-row-ic { width: 16px; height: 16px; }
@@ -1886,7 +2012,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .chat-menu-popover .pop-divider { margin: 3px 0; }
 .chat-menu-popover .pop-row.danger {
   color: var(--error);
-  font-weight: 700;
+  font-weight: 650;
 }
 .chat-menu-popover .pop-row.danger .pop-row-ic { color: var(--error); }
 .chat-menu-popover .pop-row.danger:hover { background: var(--error-soft); }

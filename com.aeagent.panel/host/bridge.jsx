@@ -629,8 +629,8 @@ function _autoReturnLastExpr(code) {
 }
 
 // Run arbitrary JSX. Escape hatch for cases not covered by bounded tools.
-// args: { code, undoGroupName? }
-// Note: undoGroupName is informational — actual beginUndoGroup is in aeagent_call.
+// args: { code }
+// Note: undo grouping is handled by aeagent_call (mutation flag), not here.
 //
 // User code is wrapped in an IIFE so explicit `return` works at the top level.
 // If the last statement is a plain expression without `return`, we auto-prepend
@@ -651,8 +651,7 @@ AEAgent.evalRaw = function (args) {
     throw new Error('evalRaw failed: ' + msg);
   }
   return _okStr(_stringify({
-    result: (result === undefined ? null : String(result)),
-    undoGroupName: args.undoGroupName || ('AE-AI-Agent: evalRaw')
+    result: (result === undefined ? null : String(result))
   }));
 };
 
@@ -2458,7 +2457,13 @@ function aeagent_call(method, argsJson, isMutation) {
   // entry, propagated through mcp_server.js → cs.js → here. true → wrap in
   // beginUndoGroup so a single Ctrl+Z reverts the whole tool call.
   isMutation = (isMutation === true);
-  if (isMutation) app.beginUndoGroup('AE-AI-Agent: ' + method);
+  // ae_eval_jsx escape hatch: if the agent's own script already opens an undo
+  // group, skip ours — AE can't nest undo groups and throws a "Undo group
+  // mismatch" warning on a double-wrap. Detect the call in the raw args and
+  // let the agent's own grouping stand.
+  var selfWrapped = (method === 'evalRaw' && argsJson && /beginUndoGroup\s*\(/.test(argsJson));
+  var doWrap = isMutation && !selfWrapped;
+  if (doWrap) app.beginUndoGroup('AE-AI-Agent: ' + method);
   var result;
   try {
     if (!AEAgent || typeof AEAgent !== 'object') { result = _errStr('AEAgent missing'); }
@@ -2481,7 +2486,7 @@ function aeagent_call(method, argsJson, isMutation) {
   } catch (eOuter) {
     result = _errStr('outer: ' + (eOuter && eOuter.message || String(eOuter)));
   } finally {
-    if (isMutation) {
+    if (doWrap) {
       try { app.endUndoGroup(); } catch (eEnd) {}
       // If the method explicitly requested rollback (atomic-batch failure
       // with partial state applied), undo the group we just closed.
@@ -2493,4 +2498,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v37'; }
+function aeagent_loaded() { return 'aeagent_bridge_v38'; }

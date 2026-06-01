@@ -42,6 +42,9 @@
   // Same glyph as ICON_LOGOUT mirrored: arrow points INTO the box (login).
   var ICON_LOGIN   = svg('<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/>', 14);
   var ICON_X       = svg('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>');
+  // Footer link glyphs: speech-bubble (feedback) + heart (support the project).
+  var ICON_FEEDBACK = svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', 15);
+  var ICON_HEART    = svg('<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>', 15);
 
   // Logged-in: avatar + email + "Выйти". Logged-out: single CTA-button "Войти
   // через Claude". onLogin / onLogout callbacks are wired through Sidebar.init.
@@ -142,6 +145,16 @@
           '<div class="chat-scroll">' +
             renderChats() +
           '</div>' +
+        '</div>' +
+        // Footer links — placeholders for now (no navigation yet):
+        // feedback form + "support the project" / donation page.
+        '<div class="drawer-footer">' +
+          '<a class="drawer-link" data-action="feedback">' +
+            ICON_FEEDBACK + '<span>Отправить фидбэк о плагине</span>' +
+          '</a>' +
+          '<a class="drawer-link" data-action="support">' +
+            ICON_HEART + '<span>Помочь развитию проекта</span>' +
+          '</a>' +
         '</div>' +
       '</div>';
     bindEvents();

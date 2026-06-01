@@ -19,7 +19,7 @@
   ];
 
   // Levels per model, per Claude API docs (researched 2026-04-30):
-  //   Opus 4.7   — full range incl. xhigh and max.
+  //   Opus 4.8   — full range incl. xhigh and max.
   //   Sonnet 4.6 — same minus xhigh.
   //   Haiku 4.5  — has thinking on/off but no level configuration. Single
   //                placeholder effort 'medium' sent when toggle is on.
@@ -30,7 +30,7 @@
   // none of them gets the "active" highlight (Haiku has thinking on/off
   // but no real level choice).
   var MODELS = [
-    { label: 'Opus 4.7',   id: 'claude-opus-4-7',
+    { label: 'Opus 4.8',   id: 'claude-opus-4-8',
       efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
       levelsActive: true,
       iconSize: 12, iconColor: '#E8A332', iconGlow: true },
@@ -1357,7 +1357,7 @@
 
     var qLabel = document.createElement('div');
     qLabel.className = 'pop-label';
-    qLabel.textContent = 'Качество рендера';
+    qLabel.textContent = 'Качество зрения';
     head.appendChild(qLabel);
 
     var qCustom = document.createElement('input');
