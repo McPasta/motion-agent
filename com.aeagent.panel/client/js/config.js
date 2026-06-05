@@ -30,6 +30,9 @@
     // Источник для bootstrap-скачивания
     CLAUDE_INSTALL_PS1_URL: 'https://claude.ai/install.ps1',
 
+    // Куда ведёт кнопка «Улучшить план» (оверлей при недоступной подписке).
+    CLAUDE_UPGRADE_URL: 'https://claude.ai/settings/billing',
+
     // Probe-порядок: индекс null означает «зарезолвить через `where claude` в рантайме».
     PROBE_PATHS: [
       BUNDLED_CLAUDE,

@@ -227,6 +227,17 @@ button { font-family: inherit; }
 .chat-lock__btn:hover { background: var(--accent-hover); }
 .chat-lock__btn:active { transform: scale(0.97); }
 
+/* Ephemeral in-chat notice shown when the plan can't run the agent (no overlay,
+   so old chats stay browsable). Lives in the message flow; not persisted. */
+.sub-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.sub-notice__msg { font-size: var(--fs-13); color: var(--text-secondary); line-height: var(--lh-base); }
+.sub-notice__actions { display: flex; gap: 8px; }
+/* Scoped tweaks for the upgrade button only (don't touch the shared .btn):
+   label nudged up 1px via asymmetric padding (height unchanged), and ONLY the
+   fill dimmed (text stays bright) via the theme's darker accent shade. */
+.sub-notice__btn { padding-top: 5px; padding-bottom: 7px; background: var(--accent-press); }
+.sub-notice__btn:hover { background: var(--accent); }
+
 .messages {
   overflow-y: auto; overflow-x: hidden;
   padding: 16px 16px 8px;
@@ -240,6 +251,10 @@ button { font-family: inherit; }
   text-align: center;
   padding: var(--sp-8) var(--sp-7);
   margin: auto;
+  /* width:100% so the column (and the full-width chips inside) keep a stable
+     size — without it the column shrink-wraps to the longest line, so editing
+     the heading/subtitle text would resize the chip buttons. */
+  width: 100%;
   max-width: 360px;
 }
 .empty-ic {
@@ -247,17 +262,21 @@ button { font-family: inherit; }
   border-radius: 14px;
   background: var(--accent-soft); color: var(--accent);
   display: inline-flex; align-items: center; justify-content: center;
-  margin-bottom: var(--sp-4);
+  margin-bottom: var(--sp-3);
 }
-.empty-h   { font-size: var(--fs-20); font-weight: 600; color: var(--text-primary); margin: 0 0 4px; letter-spacing: -0.01em; }
+.empty-h   { font-size: 19px; font-weight: 600; color: var(--text-primary); margin: 0 0 10px; letter-spacing: -0.01em; }
 .empty-sub { font-size: var(--fs-13); color: var(--text-secondary); margin: 0 0 var(--sp-5); }
-.chips     { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.chips     { display: flex; flex-direction: column; gap: 6px; width: calc(100% - 20px); }
 .chip {
   display: flex; align-items: stretch;   /* label + edit section both full height */
   background: var(--surface-2); border: 1px solid var(--border);
   border-radius: 999px;
   overflow: hidden;                       /* round the children to the pill */
-  font-size: var(--fs-12); color: var(--text-primary);
+  /* Integer line-height (not the inherited fractional 1.45 → 18.85px): a
+     fractional line box rounds to 18 or 19px depending on the glyphs in the
+     label (descenders like р/ц/g), which made chips differ by 1px in height.
+     Pinning it makes every chip exactly the same height regardless of text. */
+  font-size: var(--fs-13); line-height: 19px; color: var(--text-primary);
   cursor: pointer; text-align: left;
   transition: background var(--dur-base) var(--ease), border-color var(--dur-base) var(--ease);
 }
@@ -266,9 +285,11 @@ button { font-family: inherit; }
    can be a clean full-height block on the right. */
 .chip-label {
   flex: 1; min-width: 0;
-  display: flex; align-items: center;
   padding: var(--sp-3) var(--sp-4);
-  overflow-wrap: anywhere;
+  /* One line, clipped with an ellipsis — long text must NOT grow the pill. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* Edit affordance — a fixed-width full-height section split off by a thin
    divider, pencil centered. Fixed width = the icon can't get squeezed. */
@@ -295,15 +316,16 @@ button { font-family: inherit; }
   -webkit-mask: url('../assets/SVG-ico/SideBar-Chats/pencil-2.svg') no-repeat center / contain;
           mask: url('../assets/SVG-ico/SideBar-Chats/pencil-2.svg') no-repeat center / contain;
 }
-/* 4th, accent button — "return to last session". Same footprint as a chip. */
+/* 4th button — "return to last session". Same footprint as a chip; muted
+   grey-purple fill with the standard chip border (not the bright accent). */
 .chip--accent {
   align-items: center; justify-content: center;
   padding: var(--sp-3) var(--sp-4);
-  text-align: center; font-weight: 600;
-  margin-top: 4px;
-  background: var(--accent); border-color: var(--accent); color: var(--accent-fg);
+  text-align: center;
+  /* Border a hair lighter than the other chips' --border (#3a3a3a). */
+  background: #4f4280; border-color: #414141; color: var(--text-primary);
 }
-.chip--accent:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.chip--accent:hover { background: #5b4d92; border-color: #4a4a4a; }
 
 /* Quick-action editor — small centered modal (title + prompt fields). */
 .qa-edit-shade {
@@ -439,6 +461,33 @@ button { font-family: inherit; }
   background: rgba(255, 255, 255, 1);
   transform: translateZ(0) scale(1.08);
 }
+/* /usage — subscription limits, rendered inside the shared modal window. */
+.usage-card {
+  display: flex; flex-direction: column; gap: 13px;
+  /* Modal body is monospace by default — restore the normal UI font for this
+     window only (other modals keep mono). */
+  font-family: var(--font-sans);
+  letter-spacing: normal;
+  font-size: var(--fs-13);
+  color: var(--text-primary);
+}
+.usage-section {
+  margin-top: 7px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.usage-row__head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font-size: var(--fs-12);
+}
+.usage-row__pct { color: var(--text-secondary); }
+.usage-bar {
+  margin-top: 5px; height: 5px; border-radius: 999px;
+  background: var(--surface-3); overflow: hidden;
+}
+.usage-bar__fill { height: 100%; background: var(--accent); border-radius: 999px; }
+.usage-row__reset { margin-top: 4px; font-size: var(--fs-10); color: var(--text-muted); }
 /* ───────── Markdown rendering (assistant timeline text-steps) ───────── */
 .asst-step__content > :first-child { margin-top: 0; }
 .asst-step__content > :last-child  { margin-bottom: 0; }
@@ -650,7 +699,7 @@ button { font-family: inherit; }
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
-  line-height: 1.35;               /* room for descenders (у, р, д); chip's line-height:1 was clipping them under overflow:hidden */
+  line-height: var(--lh-control);  /* integer line box (was fractional 1.35 → 1px snapping); still leaves room for descenders */
   /* The body font reserves extra ascent (Cyrillic accents й/ё), so capitals
      sit low in their line box and flex centering can't align them with the
      icon. On this engine there is NO pure-geometric fix — so we use ONE
@@ -807,7 +856,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .asst-status-tail__text {
   flex: 1;
   min-width: 0;
-  color: #c1c1c1;                 /* midpoint between --text-primary (#e8e8e8) and --text-secondary (#9a9a9a) */
+  color: #c2c2c2;                 /* midpoint between --text-primary (#e8e8e8) and --text-secondary (#9a9a9a) */
   font-family: 'Advent Pro', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 15px;
   font-weight: 600;
@@ -1219,6 +1268,10 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   width: 16px; height: 16px;
   display: inline-flex; align-items: center; justify-content: center;
   color: var(--text-muted);
+  /* Optical centering: text's visual mass sits below the line-box center, so a
+     math-centered icon reads slightly high — nudge it down to the eye's center. */
+  position: relative;
+  top: 0.5px;
 }
 .mention-picker .mp-icon svg { display: block; width: 12px; height: 12px; }
 .mention-picker .mp-active-tag {
@@ -1510,19 +1563,23 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   background: var(--border);
 }
 .drawer-link {
+  position: relative; top: -1px;   /* nudge the link line up 1px (both shift equally → gap unchanged) */
   display: inline-flex; align-items: center;
   align-self: flex-start;          /* hug content so the link area is text-wide, not full-row */
   gap: 8px;
   padding: 5px 4px;
   border-radius: var(--r-sm);
-  color: var(--text-secondary);
+  color: #c1c1c1;                   /* midpoint between --text-primary and --text-secondary */
   font-size: var(--fs-12);
+  font-weight: 400;
   white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
   transition: color var(--dur-base) var(--ease);
 }
-.drawer-link svg { flex: none; opacity: 0.85; }
+/* stroke-width:3 here overrides the svg() helper's baked-in 2 — scoped to the
+   footer link icons (heart + speech-bubble) only. */
+.drawer-link svg { flex: none; opacity: 0.85; stroke-width: 3; }
 .drawer-link span { text-underline-offset: 2px; }
 .drawer-link:hover { color: var(--accent); }
 .drawer-link:hover span { text-decoration: underline; }
@@ -1616,7 +1673,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   font-size: var(--fs-12); color: var(--text-primary);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.account-logout-row { display: flex; justify-content: flex-end; }
+.account-logout-row { display: flex; justify-content: flex-end; margin-top: 2px; }
 .account-logout {
   display: inline-flex; align-items: center; gap: 4px;
   background: transparent; border: 0; cursor: pointer;
@@ -1627,6 +1684,41 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   transition: background var(--dur-base) var(--ease), color var(--dur-base) var(--ease);
 }
 .account-logout:hover { background: var(--error-soft); color: var(--error); }
+
+/* Subscription tier badge — top-right of the account row. */
+.account-plan {
+  flex: none; align-self: center;
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-12); font-weight: 700;
+  white-space: nowrap;
+}
+/* Free tier — muted grey, no accent (nothing to highlight). */
+.account-plan--free { background: var(--surface-3); color: var(--text-secondary); }
+
+/* Mini usage bars (session + weekly), between account info and the logout row. */
+.account-usage { display: flex; flex-direction: column; gap: 7px; }
+/* tt-wrap defaults to inline-flex; the bar rows need to fill the card width. */
+.account-usage-row.tt-wrap { display: flex; flex-direction: column; }
+.account-usage-row.no-tip .tt { display: none; }
+.account-usage-head { display: flex; justify-content: space-between; align-items: baseline; }
+.account-usage-label { font-size: var(--fs-11); color: var(--text-secondary); }
+.account-usage-pct {
+  font-size: var(--fs-10); color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.account-usage-bar {
+  margin-top: 4px; height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--surface-3); overflow: hidden;
+}
+.account-usage-fill {
+  height: 100%; width: 0;
+  background: var(--accent); border-radius: var(--r-pill);
+  transition: width var(--dur-base) var(--ease);
+}
 
 /* Logged-out variant — a single CTA button takes the whole card.
    Visually de-emphasized vs the topbar Войти-кнопка (state-loggedout uses big
@@ -1665,7 +1757,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .sb-row-ic { color: var(--text-secondary); display: inline-flex; flex: none; }
 
 .empty-pill {
-  font-size: var(--fs-11); color: var(--text-muted);
+  font-size: var(--fs-13); color: var(--text-muted);
   padding: 8px 10px;
   background: var(--surface-2);
   border: 1px dashed var(--border);
@@ -1699,6 +1791,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 }
 .chat-row-title {
   font-size: var(--fs-13);
+  line-height: var(--lh-control);   /* integer line box → rows can't vary by 1px */
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   display: block;
   /* As a flex child of .chat-row-main (inline-flex), the default min-width is
@@ -1785,7 +1878,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 }
 .pop-row-ic svg { display: block; vertical-align: middle; }
 /* Icon slot holding a literal "@" glyph instead of an SVG (mention shortcut). */
-.pop-row-ic.at-glyph { font-size: 17px; font-weight: 400; line-height: 1; }
+.pop-row-ic.at-glyph { font-size: 15px; font-weight: 400; line-height: 1; }
 /* Destructive row in the "/" menu (Clear chat) — red icon + label. */
 .plus-popover .pop-row.danger,
 .plus-popover .pop-row.danger .pop-row-ic { color: var(--error); }
@@ -1880,6 +1973,9 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
               background var(--dur-slow) var(--ease),
               box-shadow var(--dur-slow) var(--ease);
 }
+/* Top level (max) shows its signature pink even when inactive — but only for
+   Opus, the model whose top tier this marks. Other models keep the muted dot. */
+.effort-slider[data-model="opus"] .effort-tick-marker[data-level="max"] { background: #C44867; }
 .effort-tick:hover:not(.active) .effort-tick-marker {
   background: var(--text-primary);
 }
@@ -2036,6 +2132,9 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-popover);
   display: flex; flex-direction: column;
+  /* Clip children to the rounded corners — otherwise the body's darker bg
+     (square corners) pokes past the radius and shows as a dark wedge. */
+  overflow: hidden;
   animation: modal-in var(--dur-slow) var(--ease);
 }
 .modal[hidden] { display: none; }

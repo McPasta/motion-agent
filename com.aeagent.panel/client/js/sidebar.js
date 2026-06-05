@@ -65,6 +65,11 @@
           '<div class="account-line">Вошли как</div>' +
           '<div class="account-email" title="' + email + '">' + email + '</div>' +
         '</div>' +
+        '<span class="account-plan" hidden></span>' +
+      '</div>' +
+      '<div class="account-usage">' +
+        usageMiniRow('Сессия', 'session') +
+        usageMiniRow('Неделя', 'week') +
       '</div>' +
       '<div class="account-logout-row">' +
         tt(
@@ -76,6 +81,90 @@
         ) +
       '</div>' +
     '</div>';
+  }
+
+  // One mini usage bar in the account card (session / weekly). Values are
+  // filled in async by hydrateAccount() once the network responds.
+  function usageMiniRow(label, key) {
+    // tt-wrap + .tt = the app's hover-tooltip; text is filled in by setBar once
+    // the reset time arrives. no-tip suppresses an empty bubble until then.
+    return '<div class="account-usage-row tt-wrap tt-bottom no-tip" data-usage="' + key + '">' +
+      '<div class="account-usage-head">' +
+        '<span class="account-usage-label">' + label + '</span>' +
+        '<span class="account-usage-pct">…</span>' +
+      '</div>' +
+      '<div class="account-usage-bar"><div class="account-usage-fill"></div></div>' +
+      '<span class="tt account-usage-tip"></span>' +
+    '</div>';
+  }
+
+  // Map the profile payload to a short tier badge.
+  function planLabel(p) {
+    var a = p && p.account, o = p && p.organization;
+    if (!a) return '';
+    if (a.has_claude_max) {
+      var t = (o && o.rate_limit_tier) || '';
+      if (t.indexOf('20x') !== -1) return 'Max x20';
+      if (t.indexOf('5x')  !== -1) return 'Max x5';
+      return 'Max';
+    }
+    if (a.has_claude_pro) return 'Pro';
+    return 'Free';
+  }
+
+  function accountCardEl() {
+    return els.drawer && els.drawer.querySelector('.account-card');
+  }
+
+  function applyPlan(p) {
+    var card = accountCardEl();
+    if (!card) return;
+    var el = card.querySelector('.account-plan');
+    if (!el) return;
+    var label = planLabel(p);
+    if (!label) { el.hidden = true; return; }
+    el.textContent = label;
+    el.classList.toggle('account-plan--free', label === 'Free');
+    el.hidden = false;
+  }
+
+  // fmtReset: AEAgentUsage.fmtResetIn (session) or fmtResetWeekly (weekly).
+  function setBar(card, key, seg, fmtReset) {
+    var row = card.querySelector('[data-usage="' + key + '"]');
+    if (!row) return;
+    var pctEl = row.querySelector('.account-usage-pct');
+    var fill  = row.querySelector('.account-usage-fill');
+    var tip   = row.querySelector('.account-usage-tip');
+    if (!seg || typeof seg.utilization !== 'number') {
+      pctEl.textContent = '—'; fill.style.width = '0%';
+      if (tip) tip.textContent = '';
+      row.classList.add('no-tip');
+      return;
+    }
+    var pct = Math.max(0, Math.min(100, Math.round(seg.utilization)));
+    pctEl.textContent = pct + '%';
+    fill.style.width  = pct + '%';
+    var resetTxt = seg.resets_at ? fmtReset(seg.resets_at) : '';
+    if (tip) tip.textContent = resetTxt;
+    row.classList.toggle('no-tip', !resetTxt);
+  }
+
+  function applyUsage(u) {
+    var card = accountCardEl();
+    if (!card || !u) return;
+    var U = global.AEAgentUsage;
+    setBar(card, 'session', u.five_hour, U && U.fmtResetIn);
+    setBar(card, 'week',    u.seven_day, U && U.fmtResetWeekly);   // all models, NOT the sonnet-only bucket
+  }
+
+  // Fill plan badge + usage bars. `force` bypasses the usage cache (used on
+  // sidebar open and the 1-min poll); plan is never forced — it doesn't change.
+  function hydrateAccount(force) {
+    if (!state.email) return;
+    var U = global.AEAgentUsage;
+    if (!U) return;
+    U.profile().then(applyPlan).catch(function () {});
+    U.fetch(force).then(applyUsage).catch(function () {});
   }
 
   function escapeHtml(s) {
@@ -94,7 +183,7 @@
     });
     var active = Store.getActive();
     if (chats.length === 0) {
-      return '<div class="empty-pill">Пока пусто. Напишите первое сообщение.</div>';
+      return '<div class="empty-pill">У вас пока нету чатов</div>';
     }
     return '<div class="sb-section-body">' + chats.map(function (c) {
       var isActive = active && c.id === active.id;
@@ -158,6 +247,7 @@
         '</div>' +
       '</div>';
     bindEvents();
+    hydrateAccount(false);   // paint plan + bars from cache (or first fetch)
   }
 
   function bindEvents() {
@@ -306,10 +396,27 @@
     input.addEventListener('blur', function () { finish(true); });
   }
 
+  // Refresh the usage bars once a minute while the drawer is open. Closed →
+  // no polling, no network at all (limits aren't visible, so don't fetch).
+  var usageTimer = null;
+  function startUsagePoll() {
+    stopUsagePoll();
+    usageTimer = setInterval(function () {
+      if (!isOpen) { stopUsagePoll(); return; }
+      var U = global.AEAgentUsage;
+      if (U) U.fetch(true).then(applyUsage).catch(function () {});
+    }, 60000);
+  }
+  function stopUsagePoll() {
+    if (usageTimer) { clearInterval(usageTimer); usageTimer = null; }
+  }
+
   function open() {
     if (isOpen) return;
     isOpen = true;
-    render();
+    render();                // paints from cache for an instant first frame
+    hydrateAccount(true);    // force a fresh pull on open
+    startUsagePoll();
     els.backdrop.hidden = false;
     els.drawer.hidden = false;
   }
@@ -317,6 +424,7 @@
   function close() {
     if (!isOpen) return;
     isOpen = false;
+    stopUsagePoll();
     els.backdrop.hidden = true;
     els.drawer.hidden = true;
   }

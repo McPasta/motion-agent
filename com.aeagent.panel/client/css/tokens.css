@@ -64,6 +64,7 @@
                "Liberation Mono", monospace;
 
   /* Base scale */
+  --fs-10:  10px;   /* badges, fine meta (reset times, token counts) */
   --fs-11:  11px;   /* uppercase section labels */
   --fs-12:  12px;   /* mono, secondary meta */
   --fs-13:  13px;   /* base body */
@@ -75,6 +76,11 @@
   --lh-tight: 1.25;
   --lh-base:  1.45;
   --lh-loose: 1.6;
+  /* Single-line UI controls (chips, list rows, pills): use this instead of the
+     ratios above. An INTEGER px line-height keeps the line box a whole number
+     of pixels, so stacked/grouped controls can't differ by 1px from fractional
+     pixel-snapping. Fits any control text up to 14px. */
+  --lh-control: 18px;
 
   --fw-regular: 400;
   --fw-medium:  500;

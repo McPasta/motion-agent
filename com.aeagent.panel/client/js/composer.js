@@ -334,6 +334,9 @@
 
       var sliderWrap = document.createElement('div');
       sliderWrap.className = 'effort-slider';
+      // Marks Opus so CSS can give its top level (max) the pink dot — that tier
+      // is an Opus thing; other models keep the muted dot.
+      if (state.modelId.indexOf('opus') !== -1) sliderWrap.setAttribute('data-model', 'opus');
       if (!state.thinkingEnabled || !levelsActive) sliderWrap.classList.add('disabled');
 
       efforts.forEach(function (e) {
@@ -1189,6 +1192,14 @@
         '</span>' +
         '<span>Диагностика</span>' +
       '</button>' +
+      '<button class="pop-row" data-action="usage">' +
+        '<span class="pop-row-ic">' +
+          '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="8"/><line x1="18" y1="20" x2="18" y2="11"/>' +
+          '</svg>' +
+        '</span>' +
+        '<span>Лимиты</span>' +
+      '</button>' +
       '<button class="pop-row" data-action="context">' +
         '<span class="pop-row-ic">' +
           '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
@@ -1222,6 +1233,12 @@
     pop.querySelector('[data-action="diag"]').addEventListener('click', function () {
       closeSlashMenu();
       openDiagModal();
+    });
+    pop.querySelector('[data-action="usage"]').addEventListener('click', function () {
+      closeSlashMenu();
+      if (global.AEAgentChat && typeof global.AEAgentChat.showUsage === 'function') {
+        global.AEAgentChat.showUsage();
+      }
     });
   }
 

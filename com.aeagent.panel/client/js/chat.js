@@ -328,6 +328,106 @@
     overlay.hidden = !locked;
   }
 
+  // Whether the signed-in plan can run the agent. Claude Code needs Pro/Max;
+  // on anything else a turn would just fail with a raw error, so we don't spawn
+  // it — see blockSendNoPlan / finalizeMaybeSubscription below.
+  var agentUnavailable = false;
+
+  function openUpgrade() {
+    var url = (global.AEAgentConfig && global.AEAgentConfig.CLAUDE_UPGRADE_URL) ||
+              'https://claude.ai/settings/billing';
+    if (Cs && Cs.csInterface && url) Cs.csInterface.openURLInDefaultBrowser(url);
+  }
+
+  // Re-evaluated on every entry into the chat state (per login). Force-fetches
+  // the profile (bypasses the cache) so a re-login with a different account
+  // isn't judged by the previous user's plan. Fail-open: the flag stays false
+  // unless the profile EXPLICITLY reports no Pro AND no Max, so a transient
+  // profile error never blocks a paying user.
+  function refreshSubscriptionGate() {
+    var U = global.AEAgentUsage;
+    if (!U || !U.profile) return;
+    U.profile(true).then(function (p) {
+      var a = p && p.account;
+      agentUnavailable = !!(a && a.has_claude_pro === false && a.has_claude_max === false);
+    }).catch(function () {
+      agentUnavailable = false;            // fail-open
+    });
+  }
+
+  // Persisted in place of a real turn when the plan can't run the agent. On
+  // reopen renderFinalizedBlock turns it into a "✕ Запрос был отменён" row.
+  function subscriptionCancelMarker() {
+    return {
+      kind: 'tool', toolName: '_subscription_cancel', state: 'cancelled',
+      activeLabel: 'Запрос был отменён', doneLabel: 'Запрос был отменён', errorText: null
+    };
+  }
+
+  // The in-chat upgrade notice. EPHEMERAL: lives only in the open chat's DOM,
+  // is never written to the store, and is never sent to Claude. On reopen the
+  // chat rebuilds from the store, where the cancel marker above renders as
+  // "✕ Запрос был отменён" in its place.
+  function renderSubscriptionNotice() {
+    if (!els.messages) return;
+    var el = document.createElement('div');
+    el.className = 'sub-notice';
+    var msg = document.createElement('div');
+    msg.className = 'sub-notice__msg';
+    msg.textContent = 'Для использования этого агента с подпиской Anthropic нужен план не ниже чем Pro';
+    var actions = document.createElement('div');
+    actions.className = 'sub-notice__actions';
+    var upgrade = document.createElement('button');
+    upgrade.type = 'button';
+    upgrade.className = 'btn btn--primary sub-notice__btn';
+    upgrade.textContent = 'Улучшить план';
+    upgrade.addEventListener('click', openUpgrade);
+    actions.appendChild(upgrade);
+    // FUTURE: when other backends are added (e.g. OpenAI, or Claude via a raw
+    // API key instead of the subscription), add a second button here next to
+    // "Улучшить план" — "Сменить провайдера" — so the user can switch backend
+    // instead of upgrading.
+    el.appendChild(msg);
+    el.appendChild(actions);
+    els.messages.appendChild(el);
+    scrollToBottom();
+  }
+
+  // Send attempted on a plan that can't run the agent. The user message is
+  // already saved; we do NOT spawn the CLI (so Claude never sees this turn).
+  // Persist the cancel marker and show the ephemeral upgrade notice.
+  function blockSendNoPlan(chat) {
+    Store.startTurn(chat.id, subscriptionCancelMarker());
+    renderSubscriptionNotice();
+  }
+
+  function proceedOrBlock(chat, structuredText, pendingAttachments, hasMentions) {
+    if (agentUnavailable) { blockSendNoPlan(chat); return; }
+    _continueSend(chat, structuredText, pendingAttachments, hasMentions);
+  }
+
+  // Reactive guard: a turn failed. Re-check the plan (force-fresh) to tell a
+  // lapsed subscription apart from a genuine error. Plan gone → finalize quietly
+  // (no red) + persist the cancel marker + show the ephemeral notice. Otherwise
+  // run onRed() (the caller's normal red-error finalize). Callers wrap in
+  // withTypewriterDone; this does not.
+  function finalizeMaybeSubscription(block, chatId, onRed) {
+    var U = global.AEAgentUsage;
+    if (!U || !U.profile) { onRed(); return; }
+    U.profile(true).then(function (p) {
+      var a = p && p.account;
+      var noPlan = !!(a && a.has_claude_pro === false && a.has_claude_max === false);
+      if (noPlan) {
+        agentUnavailable = true;
+        finalizeBlock(block);
+        if (chatId) Store.addEventToLastTurn(chatId, subscriptionCancelMarker());
+        renderSubscriptionNotice();
+      } else {
+        onRed();
+      }
+    }).catch(onRed);
+  }
+
   function send() {
     // Two flavors of the user's input:
     //   displayText   — what the user sees, with @-mention chips kept as
@@ -343,6 +443,16 @@
     var structuredText = (typeof Composer.getStructuredText === 'function')
       ? Composer.getStructuredText().trim()
       : displayText;
+
+    // Local command: "/usage" shows subscription limits in-panel instead of
+    // sending anything to Claude. Handled entirely client-side.
+    if (displayText.toLowerCase() === '/usage') {
+      Composer.clearText();
+      if (typeof Composer.clearAttachments === 'function') Composer.clearAttachments();
+      showUsage();
+      return;
+    }
+
     // Read BEFORE Composer.clearText() — chips are gone from the DOM after.
     var hasMentions = (typeof Composer.hasMentions === 'function')
       ? Composer.hasMentions() : false;
@@ -380,7 +490,7 @@
       addUserBubble(displayText, metaArr);
       Composer.clearText();
       if (typeof Composer.clearAttachments === 'function') Composer.clearAttachments();
-      _continueSend(chat, structuredText, pendingAttachments, hasMentions);
+      proceedOrBlock(chat, structuredText, pendingAttachments, hasMentions);
     }).catch(function (e) {
       console.warn('[chat] attachments persist failed:', e && e.message);
       // Continue anyway — message goes through without persisted thumbnails.
@@ -388,7 +498,7 @@
       addUserBubble(displayText, []);
       Composer.clearText();
       if (typeof Composer.clearAttachments === 'function') Composer.clearAttachments();
-      _continueSend(chat, structuredText, pendingAttachments, hasMentions);
+      proceedOrBlock(chat, structuredText, pendingAttachments, hasMentions);
     });
   }
 
@@ -481,6 +591,10 @@
             removePendingToolStep(currentBlock);
           } else {
             revealPendingToolStep(currentBlock);
+            // Tool done — drop its label and return to the "thinking" phase, so
+            // the status reflects the gap before the next action rather than the
+            // action that just finished.
+            setStatusTail(currentBlock, 'Думаю…', 'thinking');
           }
         },
         onAssistantDone: function () {},
@@ -540,13 +654,14 @@
           var errText = cliError ? ('Ошибка: ' + (evt.result || 'unknown'))
                       : (failed ? (lastErr || 'Не удалось выполнить запрос') : null);
           withTypewriterDone(block, function () {
-            finalizeBlock(block, errText ? { forceErrorChip: errText } : undefined);
+            if (errText) finalizeMaybeSubscription(block, chat.id, function () {
+              finalizeBlock(block, { forceErrorChip: errText });
+            });
+            else finalizeBlock(block);
           });
         },
         onError: function (err) {
           if (userAborted) return;
-          var msg = '\n\n[ошибка: ' + (err.message || err) + ']';
-          Store.appendTextToLastTurn(chat.id, msg, { forceNew: true, error: true });
           var storeEvents = getOpenTurnEvents(chat.id);
           if (lastEventIsActiveTool(storeEvents)) {
             Store.updateLastEventInLastTurn(chat.id, {
@@ -555,11 +670,18 @@
           }
           if (!isViewingProcessingChat()) return;
           if (!currentBlock) currentBlock = addAssistantBlock();
-          appendTextStepDelta(currentBlock, msg, { forceNew: true, error: true });
-          var blockForErrFinalize = currentBlock;
+          var blk = currentBlock;
           var errMsg = err.message || String(err);
-          withTypewriterDone(blockForErrFinalize, function () {
-            finalizeBlock(blockForErrFinalize, { forceErrorChip: errMsg });
+          // Red path is deferred into a callback so a subscription lapse
+          // (detected async) doesn't leave an "[ошибка…]" line behind.
+          var showRed = function () {
+            var msg = '\n\n[ошибка: ' + errMsg + ']';
+            Store.appendTextToLastTurn(chat.id, msg, { forceNew: true, error: true });
+            appendTextStepDelta(blk, msg, { forceNew: true, error: true });
+            finalizeBlock(blk, { forceErrorChip: errMsg });
+          };
+          withTypewriterDone(blk, function () {
+            finalizeMaybeSubscription(blk, chat.id, showRed);
           });
         },
         onExit: function () {
@@ -631,6 +753,92 @@
     requestAnimationFrame(function () { maybeCollapseBubble(b); });
     scrollToBottom();
     return row;
+  }
+
+  // ── /usage — subscription limits, shown as a floating modal over the chat.
+  // Reuses the shared #modal/#modalBackdrop window (same as Контекст/Диагностика).
+  function showUsage() {
+    var backdrop = document.getElementById('modalBackdrop');
+    var modal    = document.getElementById('modal');
+    if (!backdrop || !modal) return;
+
+    modal.innerHTML =
+      '<div class="modal-head">' +
+        '<span class="modal-title">Лимиты Claude</span>' +
+        '<button class="icon-btn sm" data-action="close" aria-label="Закрыть">' +
+          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>' +
+          '</svg>' +
+        '</button>' +
+      '</div>' +
+      '<div class="modal-body"><div class="usage-card" id="usageBody">Загружаю лимиты…</div></div>';
+
+    function closeUsage() { backdrop.hidden = true; modal.hidden = true; }
+    modal.querySelector('[data-action="close"]').addEventListener('click', closeUsage);
+    backdrop.addEventListener('click', closeUsage, { once: true });
+    backdrop.hidden = false;
+    modal.hidden = false;
+
+    var body = modal.querySelector('#usageBody');
+    if (!global.AEAgentUsage) { body.textContent = 'Модуль usage не подключён.'; return; }
+    global.AEAgentUsage.fetch().then(function (u) {
+      renderUsageInto(body, u);
+    }).catch(function (e) {
+      body.textContent = 'Лимиты не получить: ' + (e && e.message || e);
+    });
+  }
+
+  function hasSeg(seg) { return seg && typeof seg.utilization === 'number'; }
+
+  function renderUsageInto(card, u) {
+    card.textContent = '';
+    if (!u) { card.textContent = 'Данных по лимитам нет.'; return; }
+    var added = false;
+
+    // Current session (5h) — reset shown to the minute.
+    if (hasSeg(u.five_hour)) {
+      card.appendChild(usageRow('Текущая сессия', u.five_hour, global.AEAgentUsage.fmtResetIn));
+      added = true;
+    }
+
+    // Weekly limits — grouped under a sub-header.
+    var weekly = [];
+    if (hasSeg(u.seven_day))        weekly.push(['Все модели',    u.seven_day]);
+    if (hasSeg(u.seven_day_sonnet)) weekly.push(['Только Sonnet', u.seven_day_sonnet]);
+    if (weekly.length) {
+      var hdr = document.createElement('div');
+      hdr.className = 'usage-section';
+      hdr.textContent = 'Недельные лимиты';
+      card.appendChild(hdr);
+      for (var i = 0; i < weekly.length; i++) {
+        card.appendChild(usageRow(weekly[i][0], weekly[i][1], global.AEAgentUsage.fmtResetWeekly));
+        added = true;
+      }
+    }
+
+    if (!added) card.textContent = 'Данных по лимитам нет.';
+  }
+
+  function usageRow(label, seg, fmtReset) {
+    var pct = Math.max(0, Math.min(100, Math.round(seg.utilization)));
+    var wrap = document.createElement('div');
+    wrap.className = 'usage-row';
+    var head = document.createElement('div');
+    head.className = 'usage-row__head';
+    var l = document.createElement('span'); l.textContent = label;
+    var v = document.createElement('span'); v.className = 'usage-row__pct'; v.textContent = pct + '%';
+    head.appendChild(l); head.appendChild(v);
+    var bar = document.createElement('div'); bar.className = 'usage-bar';
+    var fill = document.createElement('div'); fill.className = 'usage-bar__fill';
+    fill.style.width = pct + '%';
+    bar.appendChild(fill);
+    wrap.appendChild(head); wrap.appendChild(bar);
+    if (seg.resets_at) {
+      var r = document.createElement('div'); r.className = 'usage-row__reset';
+      r.textContent = fmtReset(seg.resets_at);
+      wrap.appendChild(r);
+    }
+    return wrap;
   }
 
   // If the text inside a user bubble exceeds 6 lines, clamp it and append a
@@ -723,26 +931,36 @@
   //   persisted, finalized
   // }
 
-  function addAssistantBlock() {
+  // live (default true) builds the live status tail and binds the shared
+  // Lottie player. Finalized/history blocks pass live=false: they're static,
+  // so they get no tail and must NOT touch the singleton player — doing so
+  // used to leave its state machine on a stray frame that the next live block
+  // inherited (the "frozen circle").
+  function addAssistantBlock(live) {
+    if (live === undefined) live = true;
     var el = document.createElement('div');
     el.className = 'asst-block';
     var steps = document.createElement('div');
     steps.className = 'asst-steps';
     el.appendChild(steps);
 
-    var tail = document.createElement('div');
-    tail.className = 'asst-status-tail';
-    var tailIcon = document.createElement('span');
-    tailIcon.className = 'asst-status-tail__icon';
-    var tailText = document.createElement('span');
-    tailText.className = 'asst-status-tail__text';
-    tail.appendChild(tailIcon);
-    tail.appendChild(tailText);
-    el.appendChild(tail);
+    var tail = null, tailIcon = null, tailText = null, statusTyper = null;
+    if (live) {
+      tail = document.createElement('div');
+      tail.className = 'asst-status-tail';
+      tailIcon = document.createElement('span');
+      tailIcon.className = 'asst-status-tail__icon';
+      tailText = document.createElement('span');
+      tailText.className = 'asst-status-tail__text';
+      tail.appendChild(tailIcon);
+      tail.appendChild(tailText);
+      el.appendChild(tail);
 
-    if (Waiting) {
-      Waiting.attachTo(tailIcon);
-      Waiting.setState('thinking');
+      if (Waiting) {
+        Waiting.attachTo(tailIcon);
+        Waiting.setState('thinking');
+      }
+      statusTyper = createStatusTyper(tailText);
     }
 
     els.messages.appendChild(el);
@@ -753,14 +971,14 @@
       statusTailEl: tail,
       statusTailIconEl: tailIcon,
       statusTailTextEl: tailText,
-      statusTyper: createStatusTyper(tailText),
+      statusTyper: statusTyper,
       activeCluster: null,
       pendingChip: null,
       activeTypewriter: null,
       persisted: false,
       finalized: false
     };
-    block.statusTyper.setText(normalizeTailText('Думаю…'));
+    if (statusTyper) statusTyper.setText(normalizeTailText('Думаю…'));
     return block;
   }
 
@@ -1078,7 +1296,7 @@
     chip.className = 'asst-tool-chip';
     var icon = document.createElement('span');
     icon.className = 'asst-tool-chip__icon ' + kind;
-    icon.innerHTML = (kind === 'error') ? CROSS_SVG : CHECK_SVG;
+    icon.innerHTML = (kind === 'error' || kind === 'cancelled') ? CROSS_SVG : CHECK_SVG;
     var label = document.createElement('span');
     label.className = 'asst-tool-chip__label';
     label.textContent = text;
@@ -1315,17 +1533,11 @@
   // accumulate into a single tool-cluster (one marker + chip list); then
   // collapseClusters folds clusters with 2+ chips behind a summary toggle.
   function renderFinalizedBlock(events) {
-    var block = addAssistantBlock();
-    if (Waiting) Waiting.detach();
-    if (block.statusTailEl) {
-      try { block.statusTailEl.remove(); } catch (e) {}
-      block.statusTailEl = null;
-      block.statusTailIconEl = null;
-      block.statusTailTextEl = null;
-    }
+    var block = addAssistantBlock(false);   // static — no live tail, no player
     var openCluster = null;
     var hadAttempt = false;
     var anyDone = false;
+    var cancelledLabel = null;
     for (var i = 0; i < events.length; i++) {
       var ev = events[i];
       if (ev.kind === 'text') {
@@ -1351,12 +1563,16 @@
             block.stepsEl.appendChild(openCluster);
           }
           openCluster.querySelector('.asst-tool-cluster__chips').appendChild(makeToolChip(ev));
+        } else if (ev.state === 'cancelled') {
+          cancelledLabel = ev.doneLabel || ev.activeLabel || 'Запрос был отменён';
         }
-        // failed / cancelled — not rendered (per design)
+        // failed (error) — not rendered (per design)
       }
     }
     collapseClusters(block.stepsEl);
-    if (hadAttempt && !anyDone) {
+    if (cancelledLabel) {
+      block.stepsEl.appendChild(makeEndChip('cancelled', cancelledLabel, null));
+    } else if (hadAttempt && !anyDone) {
       block.stepsEl.appendChild(makeEndChip('error', 'Не удалось выполнить запрос', null));
     }
     block.finalized = true;
@@ -1438,7 +1654,7 @@
       if (lastTool && lastTool.state === 'active') {
         setStatusTail(block, lastTool.activeLabel || 'Работаю…', 'working');
       } else {
-        setStatusTail(block, 'Работаю…', 'thinking');
+        setStatusTail(block, 'Думаю…', 'thinking');
       }
     }
     return block;
@@ -1667,8 +1883,7 @@
           '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>' +
         '</svg>' +
       '</div>' +
-      '<h2 class="empty-h">Добро пожаловать</h2>' +
-      '<p class="empty-sub">Спросите что-нибудь о вашем проекте</p>' +
+      '<h2 class="empty-h">Жду ваших указаний</h2>' +
       '<div class="chips"></div>';
     var chipsEl = emptyEl.querySelector('.chips');
 
@@ -1811,6 +2026,8 @@
     deleteChat: deleteChat,
     renameChat: renameChat,
     clearCurrentChat: clearCurrentChat,
+    showUsage: showUsage,
+    refreshSubscriptionGate: refreshSubscriptionGate,
     // Back-compat shim used by main.js logout flow.
     resetChat: function () { startNewChat(); }
   };
