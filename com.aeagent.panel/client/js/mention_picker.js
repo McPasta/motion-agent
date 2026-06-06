@@ -195,7 +195,7 @@
         key:        key,
         depth:      depth,
         type:       'group',
-        label:      'Весь проект',
+        label:      AEAgentL10n.t('mention.other_comps_label'),
         hasChildren: true,
         expanded:   isExpanded(key, false),
         selectable: false
@@ -374,11 +374,11 @@
     list.className = 'mp-list';
     var empty = document.createElement('div');
     empty.className = 'mp-empty';
-    empty.textContent = 'Ничего не найдено';
+    empty.textContent = AEAgentL10n.t('empty.no_results');
     empty.hidden = true;
     var loading = document.createElement('div');
     loading.className = 'mp-loading';
-    loading.textContent = 'Загрузка структуры…';
+    loading.textContent = AEAgentL10n.t('status.loading_structure');
     loading.hidden = true;
     p.appendChild(loading);
     p.appendChild(list);
@@ -473,7 +473,7 @@
     if (row.type === 'comp' && row.isActive) {
       var tag = document.createElement('span');
       tag.className = 'mp-active-tag';
-      tag.textContent = 'Активная композиция';
+      tag.textContent = AEAgentL10n.t('mention.active_comp_tag');
       div.appendChild(tag);
     }
 
@@ -637,7 +637,7 @@
       els.list.hidden = false;
       rebuild();
     }).catch(function (e) {
-      els.loading.textContent = 'Ошибка: ' + (e && e.message || e);
+      els.loading.textContent = AEAgentL10n.t('errors.error_prefix') + (e && e.message || e);
     });
     if (state.tree) rebuild();
   }

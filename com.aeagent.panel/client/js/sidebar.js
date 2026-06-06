@@ -49,7 +49,7 @@
     if (!state.email) {
       return '<div class="account-card account-card--out">' +
         '<button class="account-login" data-action="login">' +
-          ICON_LOGIN + '<span>Войти через Claude</span>' +
+          ICON_LOGIN + '<span>' + AEAgentL10n.t('auth.login_button') + '</span>' +
         '</button>' +
       '</div>';
     }
@@ -59,21 +59,21 @@
       '<div class="account-row">' +
         '<div class="avatar">' + initial + '</div>' +
         '<div class="account-text">' +
-          '<div class="account-line">Вошли как</div>' +
+          '<div class="account-line">' + AEAgentL10n.t('auth.logged_in_as') + '</div>' +
           '<div class="account-email" title="' + email + '">' + email + '</div>' +
         '</div>' +
         '<span class="account-plan" hidden></span>' +
       '</div>' +
       '<div class="account-usage">' +
-        usageMiniRow('Сессия', 'session') +
-        usageMiniRow('Неделя', 'week') +
+        usageMiniRow(AEAgentL10n.t('usage.session'), 'session') +
+        usageMiniRow(AEAgentL10n.t('usage.week'), 'week') +
       '</div>' +
       '<div class="account-logout-row">' +
         tt(
           '<button class="account-logout" data-action="logout">' +
-            ICON_LOGOUT + '<span>Выйти</span>' +
+            ICON_LOGOUT + '<span>' + AEAgentL10n.t('auth.logout_button') + '</span>' +
           '</button>',
-          'Выйти из аккаунта',
+          AEAgentL10n.t('auth.logout_tooltip'),
           'bottom'
         ) +
       '</div>' +
@@ -177,7 +177,7 @@
     });
     var active = Store.getActive();
     if (chats.length === 0) {
-      return '<div class="empty-pill">У вас пока нету чатов</div>';
+      return '<div class="empty-pill">' + AEAgentL10n.t('empty.no_chats') + '</div>';
     }
     return '<div class="sb-section-body">' + chats.map(function (c) {
       var isActive = active && c.id === active.id;
@@ -186,42 +186,57 @@
           '<span class="chat-row-title">' + escapeHtml(c.title) + '</span>' +
         '</button>' +
         tt(
-          '<button class="chat-row-menu" data-action="menu" aria-label="Настройки">' +
+          '<button class="chat-row-menu" data-action="menu" aria-label="' + AEAgentL10n.t('sidebar.chat_settings') + '">' +
             ICON_MENU +
           '</button>',
-          'Настройки',
+          AEAgentL10n.t('sidebar.chat_settings_tooltip'),
           'bottom'
         ) +
       '</div>';
     }).join('') + '</div>';
   }
 
+  // Segmented RU|EN switch, sits on its own right-aligned row atop the drawer
+  // body. The sliding highlight is a separate element animated via CSS;
+  // data-lang on the container drives it.
+  function langToggle() {
+    var lang = AEAgentL10n.getLang();
+    return '<div class="lang-toggle" data-lang="' + lang + '">' +
+      '<button type="button" class="lang-opt" data-action="lang" data-lang-set="ru"' +
+        (lang === 'ru' ? ' aria-pressed="true"' : '') + '>RU</button>' +
+      '<button type="button" class="lang-opt" data-action="lang" data-lang-set="en"' +
+        (lang === 'en' ? ' aria-pressed="true"' : '') + '>EN</button>' +
+      '<span class="lang-toggle__slider" aria-hidden="true"></span>' +
+    '</div>';
+  }
+
   function render() {
     if (!els.drawer) return;
     els.drawer.innerHTML =
       '<div class="drawer-head">' +
-        '<span class="sb-label">Меню</span>' +
+        '<span class="sb-label">' + AEAgentL10n.t('sidebar.menu_header') + '</span>' +
         tt(
-          '<button class="icon-btn" data-action="close" aria-label="Закрыть">' + ICON_X + '</button>',
-          'Закрыть меню',
+          '<button class="icon-btn" data-action="close" aria-label="' + AEAgentL10n.t('sidebar.close_button') + '">' + ICON_X + '</button>',
+          AEAgentL10n.t('sidebar.close_menu_tooltip'),
           'left'
         ) +
       '</div>' +
       '<div class="drawer-body">' +
+        '<div class="drawer-lang">' + langToggle() + '</div>' +
         '<section class="sb-section">' +
           renderAccountCard() +
         '</section>' +
         '<div class="chats-block">' +
           '<div class="sb-section-head">' +
-            '<div class="sb-label">Чаты</div>' +
+            '<div class="sb-label">' + AEAgentL10n.t('sidebar.chats_header') + '</div>' +
             tt(
-              '<button class="sb-add" data-action="new-chat" aria-label="Новый чат">' +
+              '<button class="sb-add" data-action="new-chat" aria-label="' + AEAgentL10n.t('sidebar.new_chat_button') + '">' +
                 '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
                   '<line x1="12" y1="5" x2="12" y2="19"/>' +
                   '<line x1="5" y1="12" x2="19" y2="12"/>' +
                 '</svg>' +
               '</button>',
-              'Новый чат',
+              AEAgentL10n.t('sidebar.new_chat_tooltip'),
               'left'
             ) +
           '</div>' +
@@ -232,10 +247,10 @@
         // Footer links — no navigation wired yet (feedback + support).
         '<div class="drawer-footer">' +
           '<a class="drawer-link" data-action="feedback">' +
-            ICON_FEEDBACK + '<span>Отправить фидбэк о плагине</span>' +
+            ICON_FEEDBACK + '<span>' + AEAgentL10n.t('sidebar.feedback_link') + '</span>' +
           '</a>' +
           '<a class="drawer-link" data-action="support">' +
-            ICON_HEART + '<span>Помочь развитию проекта</span>' +
+            ICON_HEART + '<span>' + AEAgentL10n.t('sidebar.support_link') + '</span>' +
           '</a>' +
         '</div>' +
       '</div>';
@@ -247,6 +262,26 @@
     els.drawer.querySelectorAll('[data-action]').forEach(function (btn) {
       btn.addEventListener('click', function (ev) {
         var act = btn.dataset.action;
+        if (act === 'lang') {
+          ev.stopPropagation();
+          var set = btn.getAttribute('data-lang-set');
+          if (!set || set === AEAgentL10n.getLang()) return;
+          // Slide the knob on the EXISTING element first — a fresh render would
+          // start already in the end position (no animation). Then switch the
+          // language and rebuild the drawer once the slide (~--dur-base) is done.
+          var box = btn.parentNode;
+          box.setAttribute('data-lang', set);
+          var opts = box.querySelectorAll('.lang-opt');
+          for (var oi = 0; oi < opts.length; oi++) {
+            if (opts[oi].getAttribute('data-lang-set') === set) opts[oi].setAttribute('aria-pressed', 'true');
+            else opts[oi].removeAttribute('aria-pressed');
+          }
+          setTimeout(function () {
+            AEAgentL10n.setLang(set);   // fires onChange → static UI + empty state
+            render();                    // refresh drawer text in the new language
+          }, 170);
+          return;
+        }
         if (act === 'close')      close();
         if (act === 'logout')     { close(); if (state.onLogout)  state.onLogout(); }
         if (act === 'login')      { close(); if (state.onLogin)   state.onLogin();  }
@@ -279,12 +314,12 @@
     pop.innerHTML =
       '<button class="pop-row" data-action="rename">' +
         '<span class="pop-row-ic">' + ICON_PENCIL + '</span>' +
-        '<span>Переименовать</span>' +
+        '<span>' + AEAgentL10n.t('sidebar.rename_chat') + '</span>' +
       '</button>' +
       '<div class="pop-divider"></div>' +
       '<button class="pop-row danger" data-action="delete">' +
         '<span class="pop-row-ic">' + ICON_TRASH + '</span>' +
-        '<span>Удалить</span>' +
+        '<span>' + AEAgentL10n.t('sidebar.delete_chat') + '</span>' +
       '</button>';
     document.body.appendChild(pop);
 

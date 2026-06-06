@@ -40,8 +40,8 @@
                    'and footage exist in the project. Read-only.',
       inputSchema: function () { return {}; },
       labels: {
-        active: function () { return 'Изучаю проект…'; },
-        done:   function () { return 'Изучен проект'; }
+        active: function () { return AEAgentL10n.t('status.active_get_project_summary'); },
+        done:   function () { return AEAgentL10n.t('status.done_get_project_summary'); }
       }
     },
     {
@@ -68,8 +68,8 @@
         includeValues: z.boolean().optional().describe('Include current values for leaf properties. Default false.')
       }; },
       labels: {
-        active: function () { return 'Изучаю подробности…'; },
-        done:   function () { return 'Подробности изучены'; }
+        active: function () { return AEAgentL10n.t('status.active_dump_property_tree'); },
+        done:   function () { return AEAgentL10n.t('status.done_dump_property_tree'); }
       }
     },
     {
@@ -85,8 +85,8 @@
                    'mean. Returns {comp:{id,name}, selectedCount, selectedLayers:[{index,name,kind}]}.',
       inputSchema: function () { return {}; },
       labels: {
-        active: function () { return 'Смотрю что выделено…'; },
-        done:   function () { return 'Получено выделение'; }
+        active: function () { return AEAgentL10n.t('status.active_get_selection'); },
+        done:   function () { return AEAgentL10n.t('status.done_get_selection'); }
       }
     },
     {
@@ -112,8 +112,8 @@
         compName:  z.string().optional().describe('Comp name. Alternative to compIndex.')
       }; },
       labels: {
-        active: function () { return 'Изучаю композицию…'; },
-        done:   function () { return 'Композиция изучена'; }
+        active: function () { return AEAgentL10n.t('status.active_get_comp_info'); },
+        done:   function () { return AEAgentL10n.t('status.done_get_comp_info'); }
       }
     },
     {
@@ -155,8 +155,8 @@
         }).optional().describe('Scope flags. Omit for lightweight base info.')
       }; },
       labels: {
-        active: function () { return 'Изучаю слой…'; },
-        done:   function () { return 'Изучен слой'; }
+        active: function () { return AEAgentL10n.t('status.active_get_layer_info'); },
+        done:   function () { return AEAgentL10n.t('status.done_get_layer_info'); }
       }
     },
 
@@ -196,11 +196,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Меняю свойства (' + n + ')…' : 'Меняю свойство…';
+          return n > 1 ? AEAgentL10n.t('status.active_set_property_multi', { count: n }) : AEAgentL10n.t('status.active_set_property_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Изменено свойств: ' + n : 'Изменено свойство';
+          return n > 1 ? AEAgentL10n.t('status.done_set_property_multi', { count: n }) : AEAgentL10n.t('status.done_set_property_one');
         }
       }
     },
@@ -233,11 +233,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Применяю выражения (' + n + ')…' : 'Применяю выражение…';
+          return n > 1 ? AEAgentL10n.t('status.active_set_expression_multi', { count: n }) : AEAgentL10n.t('status.active_set_expression_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Применено выражений: ' + n : 'Применено выражение';
+          return n > 1 ? AEAgentL10n.t('status.done_set_expression_multi', { count: n }) : AEAgentL10n.t('status.done_set_expression_one');
         }
       }
     },
@@ -259,8 +259,8 @@
         code: z.string().describe('ExtendScript code body. Last expression is returned.')
       }; },
       labels: {
-        active: function () { return 'Выполняю скрипт…'; },
-        done:   function () { return 'Выполнен скрипт'; }
+        active: function () { return AEAgentL10n.t('status.active_eval_jsx'); },
+        done:   function () { return AEAgentL10n.t('status.done_eval_jsx'); }
       }
     },
 
@@ -293,11 +293,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создаю тексты (' + n + ')…' : 'Создаю текст…';
+          return n > 1 ? AEAgentL10n.t('status.active_create_text_multi', { count: n }) : AEAgentL10n.t('status.active_create_text_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создано текстов: ' + n : 'Создан текст';
+          return n > 1 ? AEAgentL10n.t('status.done_create_text_multi', { count: n }) : AEAgentL10n.t('status.done_create_text_one');
         }
       }
     },
@@ -331,11 +331,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создаю shape\'ы (' + n + ')…' : 'Создаю shape…';
+          return n > 1 ? AEAgentL10n.t('status.active_create_shape_multi', { count: n }) : AEAgentL10n.t('status.active_create_shape_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создано shape\'ов: ' + n : 'Создан shape';
+          return n > 1 ? AEAgentL10n.t('status.done_create_shape_multi', { count: n }) : AEAgentL10n.t('status.done_create_shape_one');
         }
       }
     },
@@ -365,11 +365,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создаю камеры (' + n + ')…' : 'Создаю камеру…';
+          return n > 1 ? AEAgentL10n.t('status.active_create_camera_multi', { count: n }) : AEAgentL10n.t('status.active_create_camera_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создано камер: ' + n : 'Создана камера';
+          return n > 1 ? AEAgentL10n.t('status.done_create_camera_multi', { count: n }) : AEAgentL10n.t('status.done_create_camera_one');
         }
       }
     },
@@ -399,11 +399,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создаю свет (' + n + ')…' : 'Создаю свет…';
+          return n > 1 ? AEAgentL10n.t('status.active_create_light_multi', { count: n }) : AEAgentL10n.t('status.active_create_light_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создано источников света: ' + n : 'Создан свет';
+          return n > 1 ? AEAgentL10n.t('status.done_create_light_multi', { count: n }) : AEAgentL10n.t('status.done_create_light_one');
         }
       }
     },
@@ -459,8 +459,8 @@
           for (var i = 0; i < ops.length; i++) {
             if (ops[i].value !== undefined) { anyValue = true; break; }
           }
-          if (anyValue) return n > 1 ? 'Ставлю keyframes (' + n + ')…' : 'Ставлю keyframe…';
-          return n > 1 ? 'Настраиваю keyframes (' + n + ')…' : 'Настраиваю keyframe…';
+          if (anyValue) return n > 1 ? AEAgentL10n.t('status.active_set_keyframe_value_multi', { count: n }) : AEAgentL10n.t('status.active_set_keyframe_value_one');
+          return n > 1 ? AEAgentL10n.t('status.active_set_keyframe_ease_multi', { count: n }) : AEAgentL10n.t('status.active_set_keyframe_ease_one');
         },
         done: function (a) {
           var ops = (a && a.operations) || [];
@@ -469,8 +469,8 @@
           for (var i = 0; i < ops.length; i++) {
             if (ops[i].value !== undefined) { anyValue = true; break; }
           }
-          if (anyValue) return n > 1 ? 'Поставлено keyframes: ' + n : 'Поставлен keyframe';
-          return n > 1 ? 'Настроено keyframes: ' + n : 'Настроен keyframe';
+          if (anyValue) return n > 1 ? AEAgentL10n.t('status.done_set_keyframe_value_multi', { count: n }) : AEAgentL10n.t('status.done_set_keyframe_value_one');
+          return n > 1 ? AEAgentL10n.t('status.done_set_keyframe_ease_multi', { count: n }) : AEAgentL10n.t('status.done_set_keyframe_ease_one');
         }
       }
     },
@@ -505,15 +505,15 @@
       labels: {
         active: function (a) {
           var ops = (a && a.operations) || [];
-          if (ops.length > 1) return 'Применяю эффекты (' + ops.length + ')…';
+          if (ops.length > 1) return AEAgentL10n.t('status.active_apply_effect_multi', { count: ops.length });
           var n = effectFriendlyName(ops[0] || {});
-          return 'Применяю эффект' + (n ? ' «' + n + '»' : '') + '…';
+          return n ? AEAgentL10n.t('status.active_apply_effect_one', { name: n }) : AEAgentL10n.t('status.active_apply_effect_noname');
         },
         done: function (a) {
           var ops = (a && a.operations) || [];
-          if (ops.length > 1) return 'Применено эффектов: ' + ops.length;
+          if (ops.length > 1) return AEAgentL10n.t('status.done_apply_effect_multi', { count: ops.length });
           var n = effectFriendlyName(ops[0] || {});
-          return 'Применён эффект' + (n ? ' «' + n + '»' : '');
+          return n ? AEAgentL10n.t('status.done_apply_effect_one', { name: n }) : AEAgentL10n.t('status.done_apply_effect_noname');
         }
       }
     },
@@ -546,11 +546,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Меняю свойства эффектов (' + n + ')…' : 'Меняю свойство эффекта…';
+          return n > 1 ? AEAgentL10n.t('status.active_set_effect_property_multi', { count: n }) : AEAgentL10n.t('status.active_set_effect_property_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Изменено свойств эффектов: ' + n : 'Изменено свойство эффекта';
+          return n > 1 ? AEAgentL10n.t('status.done_set_effect_property_multi', { count: n }) : AEAgentL10n.t('status.done_set_effect_property_one');
         }
       }
     },
@@ -569,8 +569,8 @@
         maxResults: z.number().int().positive().optional().describe('Default 500.')
       }; },
       labels: {
-        active: function () { return 'Изучаю каталог эффектов…'; },
-        done:   function () { return 'Изучен каталог эффектов'; }
+        active: function () { return AEAgentL10n.t('status.active_list_available_effects'); },
+        done:   function () { return AEAgentL10n.t('status.done_list_available_effects'); }
       }
     },
 
@@ -611,11 +611,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создаю маски (' + n + ')…' : 'Создаю маску…';
+          return n > 1 ? AEAgentL10n.t('status.active_create_mask_multi', { count: n }) : AEAgentL10n.t('status.active_create_mask_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Создано масок: ' + n : 'Создана маска';
+          return n > 1 ? AEAgentL10n.t('status.done_create_mask_multi', { count: n }) : AEAgentL10n.t('status.done_create_mask_one');
         }
       }
     },
@@ -648,11 +648,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Меняю path масок (' + n + ')…' : 'Меняю path маски…';
+          return n > 1 ? AEAgentL10n.t('status.active_modify_mask_path_multi', { count: n }) : AEAgentL10n.t('status.active_modify_mask_path_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Изменено path масок: ' + n : 'Изменён path маски';
+          return n > 1 ? AEAgentL10n.t('status.done_modify_mask_path_multi', { count: n }) : AEAgentL10n.t('status.done_modify_mask_path_one');
         }
       }
     },
@@ -688,11 +688,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Меняю path shape\'ов (' + n + ')…' : 'Меняю path shape\'а…';
+          return n > 1 ? AEAgentL10n.t('status.active_set_shape_path_multi', { count: n }) : AEAgentL10n.t('status.active_set_shape_path_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Изменено path shape\'ов: ' + n : 'Изменён path shape\'а';
+          return n > 1 ? AEAgentL10n.t('status.done_set_shape_path_multi', { count: n }) : AEAgentL10n.t('status.done_set_shape_path_one');
         }
       }
     },
@@ -724,11 +724,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Настраиваю маски (' + n + ')…' : 'Настраиваю маску…';
+          return n > 1 ? AEAgentL10n.t('status.active_set_mask_properties_multi', { count: n }) : AEAgentL10n.t('status.active_set_mask_properties_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Настроено масок: ' + n : 'Настроена маска';
+          return n > 1 ? AEAgentL10n.t('status.done_set_mask_properties_multi', { count: n }) : AEAgentL10n.t('status.done_set_mask_properties_one');
         }
       }
     },
@@ -751,8 +751,8 @@
         compIndex:  z.number().int().positive().optional()
       }; },
       labels: {
-        active: function () { return 'Читаю маску…'; },
-        done:   function () { return 'Прочитана маска'; }
+        active: function () { return AEAgentL10n.t('status.active_get_mask_info'); },
+        done:   function () { return AEAgentL10n.t('status.done_get_mask_info'); }
       }
     },
 
@@ -793,11 +793,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Добавляю text animators (' + n + ')…' : 'Добавляю text animator…';
+          return n > 1 ? AEAgentL10n.t('status.active_add_text_animator_multi', { count: n }) : AEAgentL10n.t('status.active_add_text_animator_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Добавлено text animators: ' + n : 'Добавлен text animator';
+          return n > 1 ? AEAgentL10n.t('status.done_add_text_animator_multi', { count: n }) : AEAgentL10n.t('status.done_add_text_animator_one');
         }
       }
     },
@@ -847,11 +847,11 @@
       labels: {
         active: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Анимирую time remap (' + n + ')…' : 'Анимирую time remap…';
+          return n > 1 ? AEAgentL10n.t('status.active_animate_time_remap_multi', { count: n }) : AEAgentL10n.t('status.active_animate_time_remap_one');
         },
         done: function (a) {
           var n = (a && a.operations && a.operations.length) || 0;
-          return n > 1 ? 'Анимировано time remap: ' + n : 'Анимирован time remap';
+          return n > 1 ? AEAgentL10n.t('status.done_animate_time_remap_multi', { count: n }) : AEAgentL10n.t('status.done_animate_time_remap_one');
         }
       }
     },
@@ -880,12 +880,12 @@
       labels: {
         active: function (a) {
           var n = (a && a.times && a.times.length) || 0;
-          return n > 1 ? 'Смотрю кадры (' + n + ')…' : 'Смотрю кадр…';
+          return n > 1 ? AEAgentL10n.t('status.active_render_comp_frames_multi', { count: n }) : AEAgentL10n.t('status.active_render_comp_frames_one');
         },
         done: function (a) {
           var n = (a && a.times && a.times.length) || 0;
-          if (n > 1) return 'Посмотрел кадров: ' + n;
-          return 'Посмотрел кадр';
+          if (n > 1) return AEAgentL10n.t('status.done_render_comp_frames_multi', { count: n });
+          return AEAgentL10n.t('status.done_render_comp_frames_single');
         }
       }
     },
@@ -933,8 +933,8 @@
         ).min(1).max(3)
       }; },
       labels: {
-        active: function () { return 'Задаю вопрос…'; },
-        done:   function () { return 'Получил ответ'; }
+        active: function () { return AEAgentL10n.t('status.active_ask_user'); },
+        done:   function () { return AEAgentL10n.t('status.done_ask_user'); }
       }
     }
   ];

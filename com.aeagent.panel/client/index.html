@@ -12,14 +12,14 @@
     <!-- ─── TOP BAR ─────────────────────────────────────── -->
     <header class="topbar">
       <span class="tt-wrap tt-bottom-right">
-        <button id="sidebarToggle" class="icon-btn" aria-label="Меню">
+        <button id="sidebarToggle" class="icon-btn" aria-label="Меню" data-i18n-aria="sidebar.toggle_button">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="3" y1="6"  x2="21" y2="6"/>
             <line x1="3" y1="12" x2="21" y2="12"/>
             <line x1="3" y1="18" x2="21" y2="18"/>
           </svg>
         </button>
-        <span class="tt">Меню</span>
+        <span class="tt" data-i18n="sidebar.toggle_tooltip">Меню</span>
       </span>
       <div class="logo-lock">
         <svg class="logo-mark" viewBox="0 0 32 32">
@@ -32,13 +32,13 @@
       <span class="ver tabular">v1.1.2</span>
       <div style="flex:1"></div>
       <span class="tt-wrap tt-left" hidden id="newChatTip" style="margin-right: 3px;">
-        <button id="newChatBtn" class="icon-btn" type="button" aria-label="Новый чат">
+        <button id="newChatBtn" class="icon-btn" type="button" aria-label="Новый чат" data-i18n-aria="composer.new_chat_button">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="12" y1="5" x2="12" y2="19"/>
             <line x1="5" y1="12" x2="19" y2="12"/>
           </svg>
         </button>
-        <span class="tt">Новый чат</span>
+        <span class="tt" data-i18n="composer.new_chat_tooltip">Новый чат</span>
       </span>
     </header>
 
@@ -48,52 +48,52 @@
       <!-- Bootstrap / boot states -->
       <div id="state-probing" class="state state--bootstrap" hidden>
         <div class="spinner"></div>
-        <p class="state__msg">Поиск Claude Code…</p>
+        <p class="state__msg" data-i18n="status.probing_message">Поиск Claude Code…</p>
       </div>
 
       <div id="state-downloading" class="state state--bootstrap" hidden>
         <div class="spinner"></div>
-        <p class="state__msg">Подготовка движка Claude…</p>
-        <p class="state__sub">Это занимает 1–2 минуты при первом запуске.</p>
+        <p class="state__msg" data-i18n="status.downloading_message">Подготовка движка Claude…</p>
+        <p class="state__sub" data-i18n="status.downloading_note">Это занимает 1–2 минуты при первом запуске.</p>
         <pre id="downloadLog" class="download-log"></pre>
       </div>
 
       <div id="state-bootfailed" class="state state--bootstrap" hidden>
-        <div class="badge badge--err">⚠ Ошибка</div>
-        <p class="state__msg">Не удалось подготовить Claude Code.</p>
+        <div class="badge badge--err">⚠ <span data-i18n="errors.error_badge">Ошибка</span></div>
+        <p class="state__msg" data-i18n="errors.boot_failed_message">Не удалось подготовить Claude Code.</p>
         <pre id="bootFailMsg" class="download-log"></pre>
-        <button id="bootRetryBtn" class="btn btn--primary">Попробовать ещё раз</button>
+        <button id="bootRetryBtn" class="btn btn--primary" data-i18n="confirm.retry_button">Попробовать ещё раз</button>
         <p class="state__sub state__sub--dim">
-          Можно установить вручную: <code>irm https://claude.ai/install.ps1 | iex</code>
+          <span data-i18n="errors.manual_install_note">Можно установить вручную:</span> <code>irm https://claude.ai/install.ps1 | iex</code>
         </p>
       </div>
 
       <!-- Auth states -->
       <div id="state-authchecking" class="state" hidden>
         <div class="spinner"></div>
-        <p class="state__msg">Проверка авторизации…</p>
+        <p class="state__msg" data-i18n="auth.checking_auth">Проверка авторизации…</p>
       </div>
 
       <div id="state-loggedout" class="state" hidden>
-        <p class="state__msg">Войдите в свой аккаунт Claude, чтобы начать.</p>
-        <p class="state__sub">Откроется браузер со страницей Anthropic — авторизуйтесь и вернитесь сюда.</p>
-        <button id="loginBtn" class="btn btn--primary btn--lg">Войти через Claude</button>
-        <p class="state__sub state__sub--dim">
+        <p class="state__msg" data-i18n="auth.login_prompt">Войдите в свой аккаунт Claude, чтобы начать.</p>
+        <p class="state__sub" data-i18n="auth.browser_login_instruction">Откроется браузер со страницей Anthropic — авторизуйтесь и вернитесь сюда.</p>
+        <button id="loginBtn" class="btn btn--primary btn--lg" data-i18n="auth.login_button">Войти через Claude</button>
+        <p class="state__sub state__sub--dim" data-i18n="auth.subscription_note">
           Используется ваша подписка Claude Pro/Max — отдельный API-ключ не нужен.
         </p>
       </div>
 
       <div id="state-loggingin" class="state" hidden>
         <div class="spinner"></div>
-        <p class="state__msg">Браузер открыт. Авторизуйтесь в нём.</p>
-        <p class="state__sub">Окно вернётся сюда автоматически после входа. Таймаут — 3 минуты.</p>
-        <button id="loginCancelBtn" class="btn btn--ghost">Отмена</button>
+        <p class="state__msg" data-i18n="auth.browser_open_message">Браузер открыт. Авторизуйтесь в нём.</p>
+        <p class="state__sub" data-i18n="auth.timeout_note">Окно вернётся сюда автоматически после входа. Таймаут — 3 минуты.</p>
+        <button id="loginCancelBtn" class="btn btn--ghost" data-i18n="confirm.cancel_button">Отмена</button>
       </div>
 
       <div id="state-loginfailed" class="state" hidden>
-        <div class="badge badge--err">⚠ Не удалось войти</div>
+        <div class="badge badge--err">⚠ <span data-i18n="errors.login_failed_badge">Не удалось войти</span></div>
         <p class="state__msg" id="loginFailMsg">…</p>
-        <button id="loginRetryBtn" class="btn btn--primary">Попробовать ещё раз</button>
+        <button id="loginRetryBtn" class="btn btn--primary" data-i18n="confirm.retry_login_button">Попробовать ещё раз</button>
       </div>
 
       <!-- Chat (main state) -->
@@ -106,54 +106,54 @@
           <div id="composerAttachments" class="composer-attachments" hidden></div>
           <div class="composer-input-row">
             <div class="composer-ta-wrap">
-              <div id="composerPlaceholder" class="composer-placeholder" aria-hidden="true">
+              <div id="composerPlaceholder" class="composer-placeholder" aria-hidden="true" data-i18n="composer.input_placeholder">
                 Опишите задачу или задайте вопрос
               </div>
-              <div id="chatInput" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Сообщение"></div>
+              <div id="chatInput" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Сообщение" data-i18n-aria="composer.message_input_label"></div>
             </div>
             <span class="tt-wrap tt-left send-tt">
-              <button id="sendBtn" class="send-btn-inline" disabled aria-label="Отправить">
+              <button id="sendBtn" class="send-btn-inline" disabled aria-label="Отправить" data-i18n-aria="composer.send_aria">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
                   <line x1="12" y1="19" x2="12" y2="5"/>
                   <polyline points="5 12 12 5 19 12"/>
                 </svg>
               </button>
-              <span class="tt" id="sendBtnTip">Отправить (Enter)</span>
+              <span class="tt" id="sendBtnTip" data-i18n="composer.send_tooltip">Отправить (Enter)</span>
             </span>
           </div>
           <div id="composerDropOverlay" class="composer-drop" hidden>
-            <div class="composer-drop__msg">Отпустите чтобы прикрепить</div>
+            <div class="composer-drop__msg" data-i18n="attachments.drop_message">Отпустите чтобы прикрепить</div>
           </div>
           <div class="composer-bar">
             <div class="composer-left">
               <span class="tt-wrap tt-right">
-                <button id="composerAttachBtn" class="icon-btn sm" type="button" aria-label="Прикрепить файл">
+                <button id="composerAttachBtn" class="icon-btn sm" type="button" aria-label="Прикрепить файл" data-i18n-aria="attachments.attach_button_label">
                   <!-- 1:1 grid, 2px bars on integer coords → crisp solid white. -->
                   <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <line x1="7" y1="2" x2="7" y2="12"/>
                     <line x1="2" y1="7" x2="12" y2="7"/>
                   </svg>
                 </button>
-                <span class="tt">Прикрепить файл</span>
+                <span class="tt" data-i18n="attachments.attach_tooltip">Прикрепить файл</span>
               </span>
               <span class="tt-wrap tt-right">
-                <button id="composerSlashBtn" class="icon-btn sm slash-btn" type="button" aria-label="Дополнительно">
+                <button id="composerSlashBtn" class="icon-btn sm slash-btn" type="button" aria-label="Дополнительно" data-i18n-aria="composer.more_options_label">
                   <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
                     <rect x="0.6" y="0.6" width="12.8" height="12.8" rx="2" ry="2"/>
                     <line x1="9" y1="3.5" x2="5" y2="10.5"/>
                   </svg>
                 </button>
-                <span class="tt">Дополнительно</span>
+                <span class="tt" data-i18n="composer.more_options_tooltip">Дополнительно</span>
               </span>
               <span class="composer-sep" aria-hidden="true"></span>
               <span class="tt-wrap tt-top-right">
-                <button id="composerVisionBtn" class="icon-btn sm vision-btn" type="button" aria-label="Зрение AI">
+                <button id="composerVisionBtn" class="icon-btn sm vision-btn" type="button" aria-label="Зрение AI" data-i18n-aria="composer.vision_button_label">
                   <svg class="vision-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/>
                     <circle cx="12" cy="12" r="3"/>
                   </svg>
                 </button>
-                <span class="tt tt-multiline">AI Зрение<br>ПКМ — настройки</span>
+                <span class="tt tt-multiline" data-i18n-html="composer.vision_tooltip">AI Зрение<br>ПКМ — настройки</span>
               </span>
               <input type="file" id="composerFileInput" hidden multiple
                      accept="image/*,text/*,application/json,application/pdf">
@@ -169,8 +169,8 @@
         <!-- Blocks interaction in any chat that isn't the one the CLI is processing. -->
         <div id="chatLockOverlay" class="chat-lock" hidden>
           <div class="chat-lock__panel">
-            <div class="chat-lock__msg">В другом чате идёт запрос. Дождитесь завершения или прервите его.</div>
-            <button id="chatLockGoActive" class="chat-lock__btn" type="button">Перейти к активному чату</button>
+            <div class="chat-lock__msg" data-i18n="status.chat_lock_message">В другом чате идёт запрос. Дождитесь завершения или прервите его.</div>
+            <button id="chatLockGoActive" class="chat-lock__btn" type="button" data-i18n="status.go_to_active_chat_button">Перейти к активному чату</button>
           </div>
         </div>
       </div>
@@ -179,7 +179,7 @@
 
     <!-- ─── DIAGNOSTICS — hidden, toggled via Ctrl+Shift+D ─── -->
     <details id="diagWrap" class="diag" hidden>
-      <summary>Диагностика</summary>
+      <summary data-i18n="sidebar.diagnostics_label">Диагностика</summary>
       <pre id="diag" class="panel__diag"></pre>
     </details>
   </div>
@@ -192,6 +192,7 @@
   <div id="modalBackdrop" class="modal-backdrop" hidden></div>
   <div id="modal" class="modal" hidden role="dialog" aria-modal="true"></div>
 
+  <script src="./js/localization.js"></script>
   <script src="./lib/CSInterface.js"></script>
   <script src="./lib/lottie.min.js"></script>
   <script src="./lib/marked.min.js"></script>

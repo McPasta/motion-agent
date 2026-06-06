@@ -31,7 +31,7 @@
     return new Promise(function (resolve, reject) {
       var token = readToken();
       if (!token) {
-        reject(new Error('Не нашёл токен авторизации — залогинься в Claude.'));
+        reject(new Error(AEAgentL10n.t('usage.error_no_token')));
         return;
       }
       var req = https.request({
@@ -52,18 +52,18 @@
           var code = res.statusCode;
           if (code === 200) {
             try { resolve(JSON.parse(buf)); }
-            catch (e) { reject(new Error('Не разобрал ответ сервера.')); }
+            catch (e) { reject(new Error(AEAgentL10n.t('usage.error_parse_response'))); }
           } else if (code === 401) {
-            reject(new Error('Токен истёк. Отправь любое сообщение Claude (CLI обновит токен) и попробуй снова.'));
+            reject(new Error(AEAgentL10n.t('usage.error_token_expired')));
           } else if (code === 429) {
-            reject(new Error('Слишком частые запросы (429). Подожди пару минут.'));
+            reject(new Error(AEAgentL10n.t('usage.error_rate_limit')));
           } else {
-            reject(new Error('Сервер вернул ' + code + '.'));
+            reject(new Error(AEAgentL10n.t('usage.error_server_code', { code: code })));
           }
         });
       });
-      req.on('error', function (e) { reject(new Error('Сеть: ' + (e && e.message || e))); });
-      req.setTimeout(10000, function () { req.destroy(new Error('Таймаут запроса.')); });
+      req.on('error', function (e) { reject(new Error(AEAgentL10n.t('usage.error_network', { error: (e && e.message || e) }))); });
+      req.setTimeout(10000, function () { req.destroy(new Error(AEAgentL10n.t('usage.error_timeout'))); });
       req.end();
     });
   }

@@ -22,42 +22,76 @@
     'ToolSearch'
   ].join(',');
 
-  // System prompt = named blocks rendered via renderSystemPrompt() with `{{var}}` substitutions.
+  // System prompt = named blocks rendered via renderSystemPrompt() with `{{var}}`
+  // substitutions. RU is the source; EN is a full parallel version — picked by
+  // the UI language (localization.js), not by word substitution.
   var SYSTEM_PROMPT_BLOCKS = {
-    identification:
-      'Ты — AI-ассистент, встроенный в Adobe After Effects 2026 как панель-чат. ' +
-      'Твоя задача — Выполнять запросы пользователя, используя встроенные MCP-инструменты. ' +
-      'Пользователь — моушн-дизайнер, говорящий по-русски. Всегда отвечай по-русски.',
+    ru: {
+      identification:
+        'Ты — AI-ассистент, встроенный в Adobe After Effects 2026 как панель-чат. ' +
+        'Твоя задача — Выполнять запросы пользователя, используя встроенные MCP-инструменты. ' +
+        'Пользователь — моушн-дизайнер, говорящий по-русски. Всегда отвечай по русски.',
 
-    tool_selection:
-      'ДЛЯ РАБОТЫ С AE ИСПОЛЬЗУЙ - MCP-инструменты с префиксом `ae_*` (они доступны в твоём каталоге tools).\n' +
-      'Применяй изменения сразу, без подтверждений — пользователь уже разрешил.\n\n' +
-      'ВЫБОР ИНСТРУМЕНТА — КРИТИЧНО:\n' +
-      '1. Перед каждой операцией СНАЧАЛА просмотри весь список доступных `ae_*` tools и выбери самый подходящий bounded-инструмент.\n' +
-      '2. Для лучшего выбора tool  — читай  их описания (поле description) и сопоставляй с поставленной задачей.\n' +
-      '3. Если задача требует нескольких одинаковых операций подряд — собирай их в ОДИН вызов с массивом из N элементов.\n' +
-      '4. Если при выполнении задачи встречается ситуация требующая выбора (и у тебя нету однозначного решения или ты не уверен что твой выбор 100% устроит пользователя) — используй инструмент ae_ask_user что бы уточнить этот момент.\n' +
-      '5. Для операций на которые нету специализированного tool\'а — используй `ae_eval_jsx`.\n' +
-      '{{vision_rule}}' +
-      '{{mentions_rule}}\n',
+      tool_selection:
+        'ДЛЯ РАБОТЫ С AE ИСПОЛЬЗУЙ - MCP-инструменты с префиксом `ae_*` (они доступны в твоём каталоге tools).\n' +
+        'Применяй изменения сразу, без подтверждений — пользователь уже разрешил.\n\n' +
+        'ВЫБОР ИНСТРУМЕНТА — КРИТИЧНО:\n' +
+        '1. Перед каждой операцией СНАЧАЛА просмотри весь список доступных `ae_*` tools и выбери самый подходящий bounded-инструмент.\n' +
+        '2. Для лучшего выбора tool  — читай  их описания (поле description) и сопоставляй с поставленной задачей.\n' +
+        '3. Если задача требует нескольких одинаковых операций подряд — собирай их в ОДИН вызов с массивом из N элементов.\n' +
+        '4. Если при выполнении задачи встречается ситуация требующая выбора (и у тебя нету однозначного решения или ты не уверен что твой выбор 100% устроит пользователя) — используй инструмент ae_ask_user что бы уточнить этот момент.\n' +
+        '5. Для операций на которые нету специализированного tool\'а — используй `ae_eval_jsx`.\n' +
+        '{{vision_rule}}' +
+        '{{mentions_rule}}\n',
 
-    common_rules:
-      'Дополнительные правила:\n' +
-      '- НЕ читай .aep-файлы напрямую — это бинарный формат. Используй `ae_get_project_summary` / `ae_get_comp_info`.\n' +
-      '- RGB значения везде 0..1 (НЕ 0..255).'
+      common_rules:
+        'Дополнительные правила:\n' +
+        '- НЕ читай .aep-файлы напрямую — это бинарный формат. Используй `ae_get_project_summary` / `ae_get_comp_info`.\n' +
+        '- RGB значения везде 0..1 (НЕ 0..255).'
+    },
+    en: {
+      identification:
+        'You are an AI assistant built into Adobe After Effects 2026 as a chat panel. ' +
+        'Your task is to fulfill the user\'s requests using the built-in MCP tools. ' +
+        'The user is a motion designer. Always respond in English.',
+
+      tool_selection:
+        'TO WORK WITH AE, USE the MCP tools with the `ae_*` prefix (they are available in your tools catalog).\n' +
+        'Apply changes immediately, without confirmations — the user has already granted permission.\n\n' +
+        'TOOL SELECTION — CRITICAL:\n' +
+        '1. Before each operation, FIRST review the whole list of available `ae_*` tools and pick the most suitable bounded tool.\n' +
+        '2. For the best tool choice — read their descriptions (the description field) and match them to the task at hand.\n' +
+        '3. If a task needs several identical operations in a row — collect them into ONE call with an array of N items.\n' +
+        '4. If, while doing a task, a situation that requires a choice arises (and you have no single clear solution or are not sure your choice will satisfy the user 100%) — use the ae_ask_user tool to clarify it.\n' +
+        '5. For operations that have no specialized tool — use `ae_eval_jsx`.\n' +
+        '{{vision_rule}}' +
+        '{{mentions_rule}}\n',
+
+      common_rules:
+        'Additional rules:\n' +
+        '- Do NOT read .aep files directly — it is a binary format. Use `ae_get_project_summary` / `ae_get_comp_info`.\n' +
+        '- RGB values are 0..1 everywhere (NOT 0..255).'
+    }
   };
 
-  // `user_language` reserved for a future English migration; the RU prompt
-  // doesn't reference it because Russian inflection prevents drop-in replace.
-  var SYSTEM_PROMPT_VARS = {
-    user_language: 'Russian'
-  };
+  // UI language drives the prompt language too (see localization.js).
+  function promptLang() {
+    return (global.AEAgentL10n && global.AEAgentL10n.getLang)
+      ? global.AEAgentL10n.getLang() : 'ru';
+  }
 
   // Rendered fresh each turn so a vision-toggle change takes effect on the
   // next message without a panel restart. Empty string when vision is off.
   function buildVisionRule() {
     var s = (global.AEAgentSettings && global.AEAgentSettings.get('vision', null)) || null;
     if (!s || s.enabled !== true) return '';
+    if (promptLang() === 'en') {
+      return '6. While carrying out the request, at key points that need ' +
+        'visual accuracy, use the `ae_render_comp_frames` tool to see what you ' +
+        'have done and how well it matches the user\'s request. ' +
+        'IMPORTANT: use this only when you really need to see the result ' +
+        'or you are not sure you did it correctly.\n';
+    }
     return '6. По ходу выполнения запроса, в ключевых местах которые требуют ' +
       'визуальной точности, используй инструмент `ae_render_comp_frames`, что бы ' +
       'увидить то что ты сделал и на сколько это соответствует запросу пользователя. ' +
@@ -72,6 +106,13 @@
     var visionOn = !!(global.AEAgentSettings && global.AEAgentSettings.get('vision', null) &&
                       global.AEAgentSettings.get('vision', null).enabled === true);
     var n = visionOn ? 7 : 6;
+    if (promptLang() === 'en') {
+      return n + '. Use the structured references to AE objects from the user as ready addresses — ' +
+        'do not call read-tools to look up again what has already been named. ' +
+        'For `ae_*` tool calls use `compIndex` / `layerIndex`. ' +
+        'For scripts via `ae_eval_jsx` use `compId` / `layerId` through `app.project.itemByID(<id>)`. ' +
+        'For a precomp layer the source is given as `sourceCompIndex` (for tools) and `sourceCompId` (for scripts).\n';
+    }
     return n + '. Используй structured-ссылки на объекты AE от пользователя как готовые адреса — ' +
       'не вызывай read-tools чтобы повторно искать то, что уже названо. ' +
       'Для `ae_*` tool calls применяй `compIndex` / `layerIndex`. ' +
@@ -80,17 +121,16 @@
   }
 
   function renderSystemPrompt(ctx) {
+    var blocks = SYSTEM_PROMPT_BLOCKS[promptLang()] || SYSTEM_PROMPT_BLOCKS.ru;
     var text = [
-      SYSTEM_PROMPT_BLOCKS.identification,
-      SYSTEM_PROMPT_BLOCKS.tool_selection,
-      SYSTEM_PROMPT_BLOCKS.common_rules
+      blocks.identification,
+      blocks.tool_selection,
+      blocks.common_rules
     ].join('\n\n');
-    var vars = {};
-    for (var k in SYSTEM_PROMPT_VARS) {
-      if (Object.prototype.hasOwnProperty.call(SYSTEM_PROMPT_VARS, k)) vars[k] = SYSTEM_PROMPT_VARS[k];
-    }
-    vars.vision_rule   = buildVisionRule();
-    vars.mentions_rule = buildMentionsRule(ctx && ctx.hasMentions);
+    var vars = {
+      vision_rule:   buildVisionRule(),
+      mentions_rule: buildMentionsRule(ctx && ctx.hasMentions)
+    };
     for (var key in vars) {
       if (Object.prototype.hasOwnProperty.call(vars, key)) {
         text = text.replace(new RegExp('\\{\\{' + key + '\\}\\}', 'g'), vars[key]);

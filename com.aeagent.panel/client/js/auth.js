@@ -156,9 +156,7 @@
 
       timeoutId = setTimeout(function () {
         settle(function () {
-          reject(new Error('Таймаут логина (' + (LOGIN_TIMEOUT_MS / 1000) + 'с). ' +
-                           'Если консольное окно не появилось или браузер не открылся — ' +
-                           'попробуйте ещё раз.'));
+          reject(new Error(AEAgentL10n.t('auth.login_timeout_error', { timeout_seconds: LOGIN_TIMEOUT_MS / 1000 })));
         });
       }, LOGIN_TIMEOUT_MS);
 
@@ -179,7 +177,7 @@
               var fb = spawnLoginConsoleFallback();
               if (onProgress) onProgress({ kind: 'spawned', pid: fb.pid, mode: 'console-fallback' });
             } catch (e2) {
-              settle(function () { reject(new Error('Фолбэк-спавн упал: ' + e2.message)); });
+              settle(function () { reject(new Error(AEAgentL10n.t('errors.fallback_spawn_failed') + e2.message)); });
             }
           }
           // Если успех — credentials появятся, watcher/recheck подхватит.
@@ -191,11 +189,11 @@
             var fb = spawnLoginConsoleFallback();
             if (onProgress) onProgress({ kind: 'spawned', pid: fb.pid, mode: 'console-fallback' });
           } catch (e2) {
-            settle(function () { reject(new Error('Не удалось запустить claude: ' + e2.message)); });
+            settle(function () { reject(new Error(AEAgentL10n.t('errors.failed_to_launch_claude') + e2.message)); });
           }
         });
       } catch (e) {
-        settle(function () { reject(new Error('Не удалось запустить claude: ' + e.message)); });
+        settle(function () { reject(new Error(AEAgentL10n.t('errors.failed_to_launch_claude') + e.message)); });
       }
     });
   }

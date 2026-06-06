@@ -49,7 +49,7 @@ Helper'ы стора:
 
 Главный поток собран в `_continueSend` и колбэках CLI ([chat.js:469](../com.aeagent.panel/client/js/chat.js#L469) и далее):
 - старт turn'а → `addAssistantBlock()` создаёт DOM-блок, `setStatusTail(block, 'Думаю…', 'thinking')` ([chat.js:919](../com.aeagent.panel/client/js/chat.js#L919)) запускает Lottie.
-- `onText(delta)` → store + `appendTextStepDelta(block, delta)` ([chat.js:1005](../com.aeagent.panel/client/js/chat.js#L1005)). Последний text-step получает дельту через свой typewriter (`activeTypewriter.push(delta)`). Если последний step — tool, открывается новый text-step с новым streamer'ом; открытый tool-кластер при этом закрывается.
+- `onText(delta)` → store + `appendTextStepDelta(block, delta)` ([chat.js:1005](../com.aeagent.panel/client/js/chat.js#L1005)). Последний text-step получает дельту через свой typewriter (`activeTypewriter.push(delta)`). Если последний step — tool, открывается новый text-step с новым streamer'ом; открытый tool-кластер при этом закрывается. Пока летит видимый текст, status-tail показывает «Печатаю…»; thinking-токены сюда не приходят, поэтому на старте, в паузах и во время обдумывания остаётся «Думаю…».
 - `onToolUse(tool)` → store + `addPendingToolStep(block, ev)` ([chat.js:1037](../com.aeagent.panel/client/js/chat.js#L1037)). Чип создаётся «в памяти» (orphan, ещё НЕ в DOM); параллельно `setStatusTailText` показывает active-label под лентой. Также закрывается `activeTypewriter` (`done()`).
 - `onToolResult(res)`:
   - success → `revealPendingToolStep(block)` ([chat.js:1046](../com.aeagent.panel/client/js/chat.js#L1046)) — чип впервые попадает в DOM (создаётся кластер, если нужно).

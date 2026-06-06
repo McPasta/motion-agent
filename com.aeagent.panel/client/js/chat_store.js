@@ -86,7 +86,7 @@
   function createChat(title) {
     var c = {
       id: genId(),
-      title: title || 'Новый чат',
+      title: title || AEAgentL10n.t('empty.default_chat_title'),
       titleFromUser: false,
       createdAt: Date.now(),
       sessionId: null,
@@ -147,7 +147,7 @@
     if (!c) return;
     c.messages = [];
     c.sessionId = null;
-    c.title = 'Новый чат';
+    c.title = AEAgentL10n.t('empty.default_chat_title');
     c.titleFromUser = false;
     save();
     notify();
@@ -326,7 +326,7 @@
       for (var ai = 0; ai < msgs.length; ai++) {
         var m = msgs[ai];
         if (m.role === 'ask' && !m.answer) {
-          m.answer = '[прервано закрытием плагина]';
+          m.answer = AEAgentL10n.t('status.ask_cancelled_by_plugin_close');
           changed = true;
         }
       }
@@ -347,8 +347,8 @@
             toolName: '_user_cancel',
             args: null,
             state: 'cancelled',
-            activeLabel: 'Процесс прерван',
-            doneLabel: 'Процесс прерван',
+            activeLabel: AEAgentL10n.t('status.process_interrupted'),
+            doneLabel: AEAgentL10n.t('status.process_interrupted'),
             errorText: null,
             indexInGroup: 1
           });

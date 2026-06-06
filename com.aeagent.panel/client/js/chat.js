@@ -235,7 +235,7 @@
     if (!els.messages) return;
     var row = document.createElement('div');
     row.className = 'chat-interrupt';
-    row.textContent = text || 'Процесс прерван';
+    row.textContent = text || AEAgentL10n.t('status.process_interrupted');
     els.messages.appendChild(row);
     scrollToBottom();
   }
@@ -330,7 +330,7 @@
   function subscriptionCancelMarker() {
     return {
       kind: 'tool', toolName: '_subscription_cancel', state: 'cancelled',
-      activeLabel: 'Запрос был отменён', doneLabel: 'Запрос был отменён', errorText: null
+      activeLabel: AEAgentL10n.t('status.request_cancelled_alt'), doneLabel: AEAgentL10n.t('status.request_cancelled_alt'), errorText: null
     };
   }
 
@@ -342,13 +342,13 @@
     el.className = 'sub-notice';
     var msg = document.createElement('div');
     msg.className = 'sub-notice__msg';
-    msg.textContent = 'Для использования этого агента с подпиской Anthropic нужен план не ниже чем Pro';
+    msg.textContent = AEAgentL10n.t('errors.subscription_required');
     var actions = document.createElement('div');
     actions.className = 'sub-notice__actions';
     var upgrade = document.createElement('button');
     upgrade.type = 'button';
     upgrade.className = 'btn btn--primary sub-notice__btn';
-    upgrade.textContent = 'Улучшить план';
+    upgrade.textContent = AEAgentL10n.t('status.upgrade_button');
     upgrade.addEventListener('click', openUpgrade);
     actions.appendChild(upgrade);
     el.appendChild(msg);
@@ -467,7 +467,7 @@
     // Immediate "Думаю…" indicator. Persist the empty turn now so switching
     // away and back can rebuild a live block; empty turns get pruned in onResult.
     currentBlock = addAssistantBlock();
-    setStatusTail(currentBlock, 'Думаю…', 'thinking');
+    setStatusTail(currentBlock, AEAgentL10n.t('status.thinking_label'), 'thinking');
     Store.startTurn(chat.id, null);
     currentBlock.persisted = true;
 
@@ -492,6 +492,9 @@
           if (Waiting) Waiting.setState('thinking');
           if (!currentBlock) currentBlock = addAssistantBlock();
           appendTextStepDelta(currentBlock, delta);
+          // Visible text is streaming → "Печатаю". Thinking tokens never reach
+          // onText, so the "Думаю" gaps (start, between tools) stay correct.
+          setStatusTailText(currentBlock, AEAgentL10n.t('status.typing_label'));
         },
         onToolUse: function (tool) {
           pendingTools[tool.id] = { name: tool.name, args: tool.input };
@@ -531,7 +534,7 @@
           }
           var storeEvents = getOpenTurnEvents(chat.id);
           if (!lastEventIsActiveTool(storeEvents)) return;
-          var errText = res.is_error ? (extractToolResultText(res.content) || 'Ошибка') : null;
+          var errText = res.is_error ? (extractToolResultText(res.content) || AEAgentL10n.t('errors.error_generic')) : null;
           Store.updateLastEventInLastTurn(chat.id, res.is_error
             ? { state: 'error', errorText: errText }
             : { state: 'done' });
@@ -543,7 +546,7 @@
             revealPendingToolStep(currentBlock);
             // Back to "thinking" so the status reflects the gap before the next
             // action, not the one that just finished.
-            setStatusTail(currentBlock, 'Думаю…', 'thinking');
+            setStatusTail(currentBlock, AEAgentL10n.t('status.thinking_label'), 'thinking');
           }
         },
         onAssistantDone: function () {},
@@ -562,8 +565,8 @@
           if (cliError) {
             var errEv = {
               kind: 'tool', toolName: 'cli', args: null, state: 'error',
-              activeLabel: 'Ошибка', doneLabel: 'Ошибка',
-              errorText: 'Ошибка: ' + (evt.result || 'unknown')
+              activeLabel: AEAgentL10n.t('errors.error_generic'), doneLabel: AEAgentL10n.t('errors.error_generic'),
+              errorText: AEAgentL10n.t('errors.error_prefix') + (evt.result || 'unknown')
             };
             if (storeEvents.length === 0) Store.startTurn(chat.id, errEv);
             else                           Store.addEventToLastTurn(chat.id, errEv);
@@ -598,8 +601,8 @@
 
           if (!currentBlock) currentBlock = addAssistantBlock();
           var block = currentBlock;
-          var errText = cliError ? ('Ошибка: ' + (evt.result || 'unknown'))
-                      : (failed ? (lastErr || 'Не удалось выполнить запрос') : null);
+          var errText = cliError ? (AEAgentL10n.t('errors.error_prefix') + (evt.result || 'unknown'))
+                      : (failed ? (lastErr || AEAgentL10n.t('errors.request_failed')) : null);
           withTypewriterDone(block, function () {
             if (errText) finalizeMaybeSubscription(block, chat.id, function () {
               finalizeBlock(block, { forceErrorChip: errText });
@@ -622,7 +625,7 @@
           // Defer the red path so an async-detected subscription lapse doesn't
           // leave an "[ошибка…]" line behind.
           var showRed = function () {
-            var msg = '\n\n[ошибка: ' + errMsg + ']';
+            var msg = '\n\n' + AEAgentL10n.t('errors.error_bracket_prefix') + errMsg + ']';
             Store.appendTextToLastTurn(chat.id, msg, { forceNew: true, error: true });
             appendTextStepDelta(blk, msg, { forceNew: true, error: true });
             finalizeBlock(blk, { forceErrorChip: errMsg });
@@ -645,7 +648,7 @@
       });
     } catch (e) {
       var failBlock = addAssistantBlock();
-      finalizeBlock(failBlock, { forceErrorChip: 'Ошибка спавна: ' + (e.message || e) });
+      finalizeBlock(failBlock, { forceErrorChip: AEAgentL10n.t('errors.spawn_error') + (e.message || e) });
       setSending(false);
       currentBlock = null;
     }
@@ -706,14 +709,14 @@
 
     modal.innerHTML =
       '<div class="modal-head">' +
-        '<span class="modal-title">Лимиты Claude</span>' +
-        '<button class="icon-btn sm" data-action="close" aria-label="Закрыть">' +
+        '<span class="modal-title">' + AEAgentL10n.t('status.limits_title') + '</span>' +
+        '<button class="icon-btn sm" data-action="close" aria-label="' + AEAgentL10n.t('status.close_button') + '">' +
           '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
             '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>' +
           '</svg>' +
         '</button>' +
       '</div>' +
-      '<div class="modal-body"><div class="usage-card" id="usageBody">Загружаю лимиты…</div></div>';
+      '<div class="modal-body"><div class="usage-card" id="usageBody">' + AEAgentL10n.t('status.loading_limits') + '</div></div>';
 
     function closeUsage() { backdrop.hidden = true; modal.hidden = true; }
     modal.querySelector('[data-action="close"]').addEventListener('click', closeUsage);
@@ -722,11 +725,11 @@
     modal.hidden = false;
 
     var body = modal.querySelector('#usageBody');
-    if (!global.AEAgentUsage) { body.textContent = 'Модуль usage не подключён.'; return; }
+    if (!global.AEAgentUsage) { body.textContent = AEAgentL10n.t('errors.usage_module_not_loaded'); return; }
     global.AEAgentUsage.fetch().then(function (u) {
       renderUsageInto(body, u);
     }).catch(function (e) {
-      body.textContent = 'Лимиты не получить: ' + (e && e.message || e);
+      body.textContent = AEAgentL10n.t('errors.usage_fetch_error') + (e && e.message || e);
     });
   }
 
@@ -734,21 +737,21 @@
 
   function renderUsageInto(card, u) {
     card.textContent = '';
-    if (!u) { card.textContent = 'Данных по лимитам нет.'; return; }
+    if (!u) { card.textContent = AEAgentL10n.t('status.no_usage_data'); return; }
     var added = false;
 
     if (hasSeg(u.five_hour)) {
-      card.appendChild(usageRow('Текущая сессия', u.five_hour, global.AEAgentUsage.fmtResetIn));
+      card.appendChild(usageRow(AEAgentL10n.t('status.current_session'), u.five_hour, global.AEAgentUsage.fmtResetIn));
       added = true;
     }
 
     var weekly = [];
-    if (hasSeg(u.seven_day))        weekly.push(['Все модели',    u.seven_day]);
-    if (hasSeg(u.seven_day_sonnet)) weekly.push(['Только Sonnet', u.seven_day_sonnet]);
+    if (hasSeg(u.seven_day))        weekly.push([AEAgentL10n.t('status.all_models'),    u.seven_day]);
+    if (hasSeg(u.seven_day_sonnet)) weekly.push([AEAgentL10n.t('status.sonnet_only'), u.seven_day_sonnet]);
     if (weekly.length) {
       var hdr = document.createElement('div');
       hdr.className = 'usage-section';
-      hdr.textContent = 'Недельные лимиты';
+      hdr.textContent = AEAgentL10n.t('status.weekly_limits');
       card.appendChild(hdr);
       for (var i = 0; i < weekly.length; i++) {
         card.appendChild(usageRow(weekly[i][0], weekly[i][1], global.AEAgentUsage.fmtResetWeekly));
@@ -756,7 +759,7 @@
       }
     }
 
-    if (!added) card.textContent = 'Данных по лимитам нет.';
+    if (!added) card.textContent = AEAgentL10n.t('status.no_usage_data');
   }
 
   function usageRow(label, seg, fmtReset) {
@@ -796,18 +799,18 @@
     var more = document.createElement('button');
     more.type = 'button';
     more.className = 'bubble__more';
-    more.textContent = 'Показать все';
+    more.textContent = AEAgentL10n.t('status.show_all');
     more.addEventListener('click', function () {
       if (bubble.classList.contains('collapsed')) {
         bubble.classList.remove('collapsed');
         bubble.classList.add('expanded');
         txt.style.maxHeight = '';
-        more.textContent = 'Скрыть все';
+        more.textContent = AEAgentL10n.t('status.hide_all');
       } else {
         bubble.classList.remove('expanded');
         bubble.classList.add('collapsed');
         txt.style.maxHeight = limit + 'px';
-        more.textContent = 'Показать все';
+        more.textContent = AEAgentL10n.t('status.show_all');
       }
     });
     bubble.appendChild(more);
@@ -907,7 +910,7 @@
       persisted: false,
       finalized: false
     };
-    if (statusTyper) statusTyper.setText(normalizeTailText('Думаю…'));
+    if (statusTyper) statusTyper.setText(normalizeTailText(AEAgentL10n.t('status.thinking_label')));
     return block;
   }
 
@@ -1109,9 +1112,9 @@
     collapseClusters(block.stepsEl);
 
     if (opts.cancelled) {
-      block.stepsEl.appendChild(makeEndChip('cancelled', 'Запрос остановлен', null));
+      block.stepsEl.appendChild(makeEndChip('cancelled', AEAgentL10n.t('status.request_cancelled'), null));
     } else if (opts.forceErrorChip) {
-      block.stepsEl.appendChild(makeEndChip('error', 'Не удалось выполнить запрос', opts.forceErrorChip));
+      block.stepsEl.appendChild(makeEndChip('error', AEAgentL10n.t('errors.request_failed'), opts.forceErrorChip));
     }
 
     // Let Lottie finish its _exit segment, then tear down the whole tail. Fires
@@ -1221,7 +1224,7 @@
       var reportBtn = document.createElement('button');
       reportBtn.type = 'button';
       reportBtn.className = 'asst-error-report';
-      reportBtn.textContent = 'Отправить репорт';
+      reportBtn.textContent = AEAgentL10n.t('status.send_report');
       reportBtn.addEventListener('click', function () {
         try { console.warn('[asst-block] report stub:', errorDetails || text); } catch (e) {}
       });
@@ -1239,13 +1242,12 @@
   }
 
   function formatDoneSummary(n) {
-    // RU plural: действие / действия / действий.
-    var mod10 = n % 10, mod100 = n % 100;
-    var word;
-    if (mod10 === 1 && mod100 !== 11) word = 'действие';
-    else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) word = 'действия';
-    else word = 'действий';
-    return 'Успешно выполнено ' + n + ' ' + word;
+    var word = AEAgentL10n.plural(n, {
+      one:  AEAgentL10n.t('status.action_one'),
+      few:  AEAgentL10n.t('status.action_few'),
+      many: AEAgentL10n.t('status.action_many')
+    });
+    return AEAgentL10n.t('status.actions_completed', { count: n, word: word });
   }
 
 
@@ -1289,7 +1291,7 @@
       submitted = true;
       var combined = perQuestionTexts.map(function (txt, idx) {
         var q = questions[idx];
-        return 'Вопрос ' + (idx + 1) + ' (' + (q.type || 'single') + ') «' +
+        return AEAgentL10n.t('ask.question_label') + (idx + 1) + ' (' + (q.type || 'single') + ') «' +
                (q.question || '') + '» → ' + txt;
       }).join('\n');
       if (askChatId) Store.updateAskAnswer(askChatId, msg.askId, combined);
@@ -1297,7 +1299,7 @@
       row.classList.add('is-submitted');
       setTimeout(function () { try { row.remove(); } catch (e) {} }, 180);
       if (isForced) {
-        var notice = 'Все вопросы были завершены по истечению времени';
+        var notice = AEAgentL10n.t('ask.ask_timeout');
         if (askChatId) Store.addMessage(askChatId, { role: 'interrupt', text: notice });
         var nowActive = Store.getActive();
         if (nowActive && askChatId && nowActive.id === askChatId) {
@@ -1326,7 +1328,7 @@
       askId: msg.askId,
       chatId: askChatId,
       forceClose: function () {
-        submitAll(questions.map(function () { return '[нет ответа]'; }), true);
+        submitAll(questions.map(function () { return AEAgentL10n.t('ask.no_answer'); }), true);
       },
       removeFromUI: removeAskFromUI
     };
@@ -1338,7 +1340,7 @@
       stop();
     }
     function answerToText(a, mappedOpts) {
-      if (!a) return '[пусто]';
+      if (!a) return AEAgentL10n.t('ask.empty');
       if (a.type === 'multi') {
         var parts = [];
         var ids = a.values || [];
@@ -1347,11 +1349,11 @@
             if (mappedOpts[j].id === ids[k]) { parts.push(mappedOpts[j]._origLabel); break; }
           }
         }
-        if (a.other) parts.push('Другое: ' + a.other);
-        return parts.length ? parts.join(' + ') : '[пусто]';
+        if (a.other) parts.push(AEAgentL10n.t('ask.other_option') + a.other);
+        return parts.length ? parts.join(' + ') : AEAgentL10n.t('ask.empty');
       }
       if (a.type === 'rank') {
-        if (a.other) return 'Другое: ' + a.other;
+        if (a.other) return AEAgentL10n.t('ask.other_option') + a.other;
         var ranked = [];
         var rids = a.values || [];
         for (var ri = 0; ri < rids.length; ri++) {
@@ -1362,15 +1364,15 @@
             }
           }
         }
-        return ranked.length ? ranked.join('; ') : '[пусто]';
+        return ranked.length ? ranked.join('; ') : AEAgentL10n.t('ask.empty');
       }
-      if (a.other) return 'Другое: ' + a.other;
+      if (a.other) return AEAgentL10n.t('ask.other_option') + a.other;
       if (a.value) {
         for (var i = 0; i < mappedOpts.length; i++) {
           if (mappedOpts[i].id === a.value) return mappedOpts[i]._origLabel;
         }
       }
-      return '[пусто]';
+      return AEAgentL10n.t('ask.empty');
     }
 
     if (typeof window.AEAgentAskBlock === 'undefined') {
@@ -1387,7 +1389,7 @@
         title: q.question || '',
         options: mapped,
         allowOther: true,
-        otherPlaceholder: 'Свой вариант',   // i18n
+        otherPlaceholder: AEAgentL10n.t('ask.custom_option'),
         onSubmit: function (a) { submitAll([answerToText(a, mapped)]); },
         onSkip:   function ()  { submitAll(['[skipped]']); },
         onClose:  function ()  { closeAsk(); }
@@ -1402,7 +1404,7 @@
         mappedByTabId[tabId] = m;
         return {
           id: tabId,
-          label: 'Вопрос ' + (idx + 1),   // i18n
+          label: AEAgentL10n.t('ask.question_label') + (idx + 1),
           type: q.type || 'single',
           title: q.question || '',
           options: m
@@ -1413,7 +1415,7 @@
         activeTab: tabsCfg[0].id,
         title: tabsCfg[0].title,
         allowOther: true,
-        otherPlaceholder: 'Свой вариант',   // i18n
+        otherPlaceholder: AEAgentL10n.t('ask.custom_option'),
         onSubmit: function (a) {
           // Batch payload: a.answers is [{tabId, answer:{value,other,type}}].
           if (!a || a.type !== 'batch' || !a.answers) return;
@@ -1466,7 +1468,7 @@
           }
           openCluster.querySelector('.asst-tool-cluster__chips').appendChild(makeToolChip(ev));
         } else if (ev.state === 'cancelled') {
-          cancelledLabel = ev.doneLabel || ev.activeLabel || 'Запрос был отменён';
+          cancelledLabel = ev.doneLabel || ev.activeLabel || AEAgentL10n.t('status.request_cancelled_alt');
         }
         // failed (error) — not rendered (per design)
       }
@@ -1475,7 +1477,7 @@
     if (cancelledLabel) {
       block.stepsEl.appendChild(makeEndChip('cancelled', cancelledLabel, null));
     } else if (hadAttempt && !anyDone) {
-      block.stepsEl.appendChild(makeEndChip('error', 'Не удалось выполнить запрос', null));
+      block.stepsEl.appendChild(makeEndChip('error', AEAgentL10n.t('errors.request_failed'), null));
     }
     block.finalized = true;
     return block;
@@ -1543,18 +1545,18 @@
     block.pendingChip = pendingChipEl;
     // Drive the status-tail.
     if (currentPendingAsk) {
-      setStatusTail(block, 'Задаю вопрос…', 'asking');
+      setStatusTail(block, AEAgentL10n.t('status.asking_label'), 'asking');
     } else if (events.length === 0) {
-      setStatusTail(block, 'Думаю…', 'thinking');
+      setStatusTail(block, AEAgentL10n.t('status.thinking_label'), 'thinking');
     } else {
       var lastTool = null;
       for (var k = events.length - 1; k >= 0; k--) {
         if (events[k].kind === 'tool') { lastTool = events[k]; break; }
       }
       if (lastTool && lastTool.state === 'active') {
-        setStatusTail(block, lastTool.activeLabel || 'Работаю…', 'working');
+        setStatusTail(block, lastTool.activeLabel || AEAgentL10n.t('status.working_label'), 'working');
       } else {
-        setStatusTail(block, 'Думаю…', 'thinking');
+        setStatusTail(block, AEAgentL10n.t('status.thinking_label'), 'thinking');
       }
     }
     return block;
@@ -1631,7 +1633,7 @@
             args: null,
             state: m.state,
             activeLabel: m.label || '',
-            doneLabel:   m.label || (m.state === 'done' ? 'Готово' : 'Ошибка'),
+            doneLabel:   m.label || (m.state === 'done' ? AEAgentL10n.t('status.done_label') : AEAgentL10n.t('errors.error_generic')),
             errorText:   m.errorDetails || null
           }]);
         }
@@ -1646,9 +1648,9 @@
   // Quick-action buttons (title + prompt) are user-editable, persisted in
   // Settings under 'quickActions'; defaults seed the first run.
   var DEFAULT_QUICK_ACTIONS = [
-    { title: 'Создать солид',     prompt: 'Создай красный солид «TEST»' },
-    { title: 'Обзор проекта',     prompt: 'Расскажи, что находится в моём проекте' },
-    { title: 'Wiggle на позицию', prompt: 'Применить выражение wiggle на позицию активного слоя' }
+    { title: AEAgentL10n.t('empty.quick_action_solid'),     prompt: AEAgentL10n.t('empty.quick_action_solid_prompt') },
+    { title: AEAgentL10n.t('empty.quick_action_overview'),     prompt: AEAgentL10n.t('empty.quick_action_overview_prompt') },
+    { title: AEAgentL10n.t('empty.quick_action_wiggle'), prompt: AEAgentL10n.t('empty.quick_action_wiggle_prompt') }
   ];
   // Pencil from assets/SVG-ico/SideBar-Chats/pencil-2.svg (fill, currentColor).
   var QA_PENCIL_SVG =
@@ -1705,14 +1707,14 @@
     var card = document.createElement('div');
     card.className = 'qa-edit';
     card.innerHTML =
-      '<div class="qa-edit__head">Быстрое действие</div>' +
-      '<label class="qa-edit__label">Название</label>' +
+      '<div class="qa-edit__head">' + AEAgentL10n.t('status.quick_action_title') + '</div>' +
+      '<label class="qa-edit__label">' + AEAgentL10n.t('status.title_label') + '</label>' +
       '<input class="qa-edit__name" type="text" maxlength="80">' +
-      '<label class="qa-edit__label">Запрос</label>' +
+      '<label class="qa-edit__label">' + AEAgentL10n.t('status.prompt_label') + '</label>' +
       '<textarea class="qa-edit__prompt" rows="4" maxlength="4000"></textarea>' +
       '<div class="qa-edit__actions">' +
-        '<button class="qa-edit__btn qa-edit__cancel" type="button">Отмена</button>' +
-        '<button class="qa-edit__btn qa-edit__save" type="button">Сохранить</button>' +
+        '<button class="qa-edit__btn qa-edit__cancel" type="button">' + AEAgentL10n.t('status.cancel_button') + '</button>' +
+        '<button class="qa-edit__btn qa-edit__save" type="button">' + AEAgentL10n.t('status.save_button') + '</button>' +
       '</div>';
     document.body.appendChild(shade);
     document.body.appendChild(card);
@@ -1780,7 +1782,7 @@
           '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>' +
         '</svg>' +
       '</div>' +
-      '<h2 class="empty-h">Жду ваших указаний</h2>' +
+      '<h2 class="empty-h">' + AEAgentL10n.t('empty.empty_state_title') + '</h2>' +
       '<div class="chips"></div>';
     var chipsEl = emptyEl.querySelector('.chips');
 
@@ -1797,7 +1799,7 @@
       var edit = document.createElement('button');
       edit.type = 'button';
       edit.className = 'chip-edit';
-      edit.setAttribute('aria-label', 'Редактировать');
+      edit.setAttribute('aria-label', AEAgentL10n.t('status.edit_label'));
       edit.innerHTML = '<span class="chip-edit__ic" aria-hidden="true"></span>';
       chip.appendChild(edit);
 
@@ -1816,7 +1818,7 @@
       var back = document.createElement('button');
       back.type = 'button';
       back.className = 'chip chip--accent';
-      back.textContent = 'Вернуться к последней сессии';
+      back.textContent = AEAgentL10n.t('empty.return_to_last_session');
       back.addEventListener('click', function () { switchChat(last.id); });
       chipsEl.appendChild(back);
     }
@@ -1877,8 +1879,8 @@
 
   function deleteChat(id) {
     var target = Store.getChat(id);
-    var label = (target && target.title) ? '«' + target.title + '»' : 'этот чат';
-    if (!window.confirm('Удалить ' + label + '?')) return;
+    var label = (target && target.title) ? '«' + target.title + '»' : AEAgentL10n.t('confirm.this_chat');
+    if (!window.confirm(AEAgentL10n.t('confirm.delete_chat_confirm') + label + '?')) return;
     if (sending && processingChatId === id) killCli();
     var wasActive = (Store.getActive() && Store.getActive().id === id);
     Store.deleteChat(id);
@@ -1896,7 +1898,7 @@
   function clearCurrentChat() {
     var chat = Store.getActive();
     if (!chat) return;
-    if (!window.confirm('Очистить текущий чат? Все сообщения будут удалены.')) return;
+    if (!window.confirm(AEAgentL10n.t('confirm.clear_chat_confirm'))) return;
     if (sending && processingChatId === chat.id) killCli();
     var clearedId = chat.id;
     Store.clearMessages(clearedId);
@@ -1921,6 +1923,8 @@
     clearCurrentChat: clearCurrentChat,
     showUsage: showUsage,
     refreshSubscriptionGate: refreshSubscriptionGate,
+    // Re-render the empty state in the active language (no-op if a chat is open).
+    refreshLang: refreshEmptyState,
     // Back-compat shim used by main.js logout flow.
     resetChat: function () { startNewChat(); }
   };

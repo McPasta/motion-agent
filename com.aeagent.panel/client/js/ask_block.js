@@ -158,7 +158,7 @@
       'class': 'ask-block__close',
       'type': 'button',
       // i18n: aria-label — нужно будет менять под язык юзера.
-      'aria-label': 'Закрыть'
+      'aria-label': AEAgentL10n.t('confirm.close_button')
     }, [iconClose()]);
     closeBtn.addEventListener('click', function () {
       if (cfg.onClose) cfg.onClose();
@@ -194,7 +194,7 @@
         'class': 'ask-other__input',
         'type': 'text',
         // i18n: placeholder text — нужно будет менять под язык юзера.
-        'placeholder': cfg.otherPlaceholder || 'Свой вариант'
+        'placeholder': cfg.otherPlaceholder || AEAgentL10n.t('ask.custom_option')
       });
       otherWrap = el('label', { 'class': 'ask-other' }, [
         el('span', { 'class': 'ask-other__icon' }, [iconPencil()]),
@@ -206,7 +206,7 @@
       'class': 'ask-skip',
       'type': 'button',
       'disabled': true,
-      text: 'Отправить'
+      text: AEAgentL10n.t('ask.send_button')
     });
 
     var footer = el('div', { 'class': 'ask-block__footer' },
@@ -282,10 +282,10 @@
           labelRowChildren.push(el('span', { 'class': 'tt-wrap tt-left' }, [
             el('span', {
               'class': 'ask-option__rec',
-              'aria-label': 'Рекомендовано',
+              'aria-label': AEAgentL10n.t('ask.recommended_aria'),
               text: '★'
             }),
-            el('span', { 'class': 'tt', text: 'Рекомендовано' })
+            el('span', { 'class': 'tt', text: AEAgentL10n.t('ask.recommended_tooltip') })
           ]));
         }
         var labelRow = el('span', { 'class': 'ask-option__labelrow' }, labelRowChildren);
@@ -384,10 +384,10 @@
           labelRowChildren.push(el('span', { 'class': 'tt-wrap tt-left' }, [
             el('span', {
               'class': 'ask-option__rec',
-              'aria-label': 'Рекомендовано',
+              'aria-label': AEAgentL10n.t('ask.recommended_aria'),
               text: '★'
             }),
-            el('span', { 'class': 'tt', text: 'Рекомендовано' })
+            el('span', { 'class': 'tt', text: AEAgentL10n.t('ask.recommended_tooltip') })
           ]));
         }
         var labelRow = el('span', { 'class': 'ask-option__labelrow' }, labelRowChildren);
@@ -652,7 +652,7 @@
   function populateEmpty(shell, cfg) {
     var msg = el('div', {
       'class': 'ask-block__empty',
-      text: 'Дизайн этого типа вопросов ещё не готов. Используйте поле ниже.'
+      text: AEAgentL10n.t('empty.unknown_type_placeholder')
     });
     shell.optionsSlot.appendChild(msg);
     // Until a real renderer ships, the only way to answer is via "Other" text.

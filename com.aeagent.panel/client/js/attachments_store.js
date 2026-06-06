@@ -136,7 +136,7 @@
   // Synchronous read of a persisted text file (used by the preview modal).
   function readTextFile(filePath) {
     try { return fs.readFileSync(filePath, 'utf8'); }
-    catch (e) { return '[не удалось прочитать файл: ' + (e && e.message || e) + ']'; }
+    catch (e) { return AEAgentL10n.t('errors.read_file_failed', { error: (e && e.message || e) }); }
   }
 
   // In-panel preview modal. Accepts either a composer-side attachment with a
@@ -176,7 +176,7 @@
 
     var closeBtn = document.createElement('button');
     closeBtn.className = 'att-preview__close';
-    closeBtn.setAttribute('aria-label', 'Закрыть');
+    closeBtn.setAttribute('aria-label', AEAgentL10n.t('ui.close_button'));
     closeBtn.innerHTML =
       '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
         '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>' +
@@ -209,12 +209,12 @@
       if (att.file) {
         var fr = new FileReader();
         fr.onload  = function () { body.textContent = fr.result; };
-        fr.onerror = function () { body.textContent = '[не удалось прочитать файл]'; };
+        fr.onerror = function () { body.textContent = AEAgentL10n.t('errors.read_file_failed_short'); };
         fr.readAsText(att.file);
       } else if (att.path) {
         body.textContent = readTextFile(att.path);
       } else {
-        body.textContent = '[файл недоступен]';
+        body.textContent = AEAgentL10n.t('errors.file_unavailable');
       }
     }
 

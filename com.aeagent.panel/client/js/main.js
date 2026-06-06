@@ -7,6 +7,7 @@
   var Chat      = window.AEAgentChat;
   var Mcp       = window.AEAgentMcp;
   var Sidebar   = window.AEAgentSidebar;
+  var L10n      = window.AEAgentL10n;
 
   var diagEl = document.getElementById('diag');
   var diagLines = [];
@@ -154,7 +155,7 @@
   }
 
   function confirmAndLogout() {
-    if (confirm('Выйти из аккаунта Claude? Понадобится войти заново.')) doLogout();
+    if (confirm(AEAgentL10n.t('confirm.logout_confirm'))) doLogout();
   }
 
   function newChat()       { if (Chat) Chat.startNewChat(); }
@@ -196,7 +197,7 @@
 
   if (typeof cep_node === 'undefined') {
     diag('FATAL: cep_node not available — check --enable-nodejs in manifest');
-    if (els.bootFailMsg) els.bootFailMsg.textContent = 'cep_node не доступен. Проверь манифест.';
+    if (els.bootFailMsg) els.bootFailMsg.textContent = AEAgentL10n.t('errors.cep_node_unavailable');
     showState('bootfailed');
     return;
   }
@@ -218,6 +219,16 @@
     onDeleteChat:  deleteChat,
     onRenameChat:  renameChat
   });
+
+  // Live language switch: re-fill static markup + re-render the empty state.
+  // The sidebar re-renders itself from its own toggle handler; chat history
+  // stays in whatever language it was written.
+  if (L10n && L10n.onChange) {
+    L10n.onChange(function () {
+      L10n.applyStatic(document);
+      if (Chat && Chat.refreshLang) Chat.refreshLang();
+    });
+  }
 
   if (els.bootRetryBtn)   els.bootRetryBtn.addEventListener('click', bootstrapStart);
   if (els.loginBtn)       els.loginBtn.addEventListener('click', startLogin);

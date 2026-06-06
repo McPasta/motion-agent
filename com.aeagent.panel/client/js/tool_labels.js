@@ -18,13 +18,13 @@
   function activeLabel(toolName, args) {
     var r = resolve(toolName);
     if (r.labels && typeof r.labels.active === 'function') return r.labels.active(args);
-    return 'Выполняю «' + r.key + '»…';
+    return AEAgentL10n.t('tools.active_label_default', { name: r.key });
   }
 
   function doneLabel(toolName, args) {
     var r = resolve(toolName);
     if (r.labels && typeof r.labels.done === 'function') return r.labels.done(args);
-    return 'Готово: ' + r.key;
+    return AEAgentL10n.t('tools.done_label_default', { name: r.key });
   }
 
   global.AEAgentToolLabels = {

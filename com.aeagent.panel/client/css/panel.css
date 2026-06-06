@@ -298,14 +298,14 @@ button { font-family: inherit; }
   -webkit-mask: url('../assets/SVG-ico/SideBar-Chats/pencil-2.svg') no-repeat center / contain;
           mask: url('../assets/SVG-ico/SideBar-Chats/pencil-2.svg') no-repeat center / contain;
 }
-/* "Return to last session" — chip footprint, muted grey-purple fill. */
+/* "Return to last session" — chip footprint, classic brand purple fill. */
 .chip--accent {
   align-items: center; justify-content: center;
   padding: var(--sp-3) var(--sp-4);
   text-align: center;
-  background: #4f4280; border-color: #414141; color: var(--text-primary);
+  background: var(--accent-purple-press); border-color: var(--accent-purple-press); color: var(--accent-fg);
 }
-.chip--accent:hover { background: #5b4d92; border-color: #4a4a4a; }
+.chip--accent:hover { background: var(--accent-purple); border-color: var(--accent-purple); }
 
 /* Quick-action editor — small centered modal (title + prompt fields). */
 .qa-edit-shade {
@@ -370,7 +370,10 @@ button { font-family: inherit; }
 .msg-row.user { justify-content: flex-end; }
 .bubble {
   font-size: var(--fs-13); line-height: 1.5;
-  padding: 8px 10px;
+  /* top 7 / bottom 9 (not 8/8): compensates Segoe UI's tall ascent so the
+     lowercase ink sits on the optical center, not the line-box center. Bubble
+     height is unchanged (7+9 = old 8+8). */
+  padding: 7px 10px 9px;
   border-radius: var(--r-lg);
   word-wrap: break-word;
 }
@@ -813,6 +816,9 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   font-size: 15px;
   font-weight: 600;
   letter-spacing: 0.04em;
+  /* Integer line box: inherited fractional --lh-base (21.75px) rounds down and,
+     with overflow:hidden, clips Advent Pro descenders (у/р/д/ц/щ). */
+  line-height: 22px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1438,6 +1444,43 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   border-bottom: 1px solid var(--border);
 }
 .drawer-head .sb-label { padding: 0; }
+
+/* RU|EN switch on its own right-aligned row at the top of the drawer body. */
+.drawer-lang { display: flex; justify-content: flex-end; }
+
+/* Segmented language switch. Equal halves via grid so the sliding knob lands
+   dead-center on each; the knob animates with transform. */
+.lang-toggle {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+}
+.lang-toggle__slider {
+  position: absolute;
+  top: 0; bottom: 0; left: 0;
+  width: 50%;
+  background: var(--accent);
+  border-radius: var(--r-pill);
+  transition: transform var(--dur-base) var(--ease);
+  pointer-events: none;
+  z-index: 0;
+}
+.lang-toggle[data-lang="en"] .lang-toggle__slider { transform: translateX(100%); }
+.lang-opt {
+  position: relative; z-index: 1;
+  padding: 3px 9px;
+  border: 0; background: transparent; cursor: pointer;
+  font-family: inherit; font-size: var(--fs-11);
+  font-weight: 600; letter-spacing: 0.04em; text-align: center;
+  color: var(--text-muted);
+  transition: color var(--dur-base) var(--ease);
+}
+.lang-opt:hover { color: var(--text-secondary); }
+.lang-opt[aria-pressed="true"] { color: var(--accent-fg); }
 /* THREE rows: account (auto), chats block (minmax(0,1fr) — remaining space),
    footer links (auto, pinned). Only the chats block scrolls.
    minmax(0,1fr) not plain 1fr is critical: otherwise grid auto-min = the chat
@@ -1447,10 +1490,11 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   overflow: hidden;
   padding: 12px 12px 12px;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;   /* lang row, account, chats, footer */
   row-gap: 16px;
   min-height: 0;
 }
+.drawer-body > .drawer-lang { margin-bottom: -8px; }   /* tighten gap to the account card */
 
 /* Chats block — hard-bounded rectangle. The bottom divider is drawn on
    drawer-sidebar (full width), not as a border here (which padding would inset). */
