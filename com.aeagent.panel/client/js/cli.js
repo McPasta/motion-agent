@@ -1,7 +1,5 @@
 // Спавн `claude -p` в headless-режиме со stream-json выводом.
-// Phase 3 (голый чат): без MCP, без permission_request, без --input-format.
-// Юзерский текст передаём позиционным аргументом -p "<text>".
-// Multi-turn: захватываем session_id из system/result, в следующем turn'е добавляем --resume.
+// Multi-turn: session_id из system/result переиспользуется через --resume.
 (function (global) {
   'use strict';
 
@@ -24,10 +22,7 @@
     'ToolSearch'
   ].join(',');
 
-  // System prompt is composed from named blocks and rendered via
-  // renderSystemPrompt() with `{{var}}` substitutions. New blocks
-  // (e.g. vision_block in stage 8, mode_block in 12a) are appended later
-  // without rewriting the whole prompt.
+  // System prompt = named blocks rendered via renderSystemPrompt() with `{{var}}` substitutions.
   var SYSTEM_PROMPT_BLOCKS = {
     identification:
       'Ты — AI-ассистент, встроенный в Adobe After Effects 2026 как панель-чат. ' +
@@ -52,16 +47,14 @@
       '- RGB значения везде 0..1 (НЕ 0..255).'
   };
 
-  // Template variables registered for substitution. New stages add their own.
-  // `user_language` reserved for the English migration (stage 1c) — RU prompt
+  // `user_language` reserved for a future English migration; the RU prompt
   // doesn't reference it because Russian inflection prevents drop-in replace.
   var SYSTEM_PROMPT_VARS = {
     user_language: 'Russian'
   };
 
-  // Rendered fresh each turn so vision toggle changes take effect immediately
-  // on the next user message — no panel restart needed. Returns rule #6 of
-  // the tool-selection rules list when vision is enabled, empty string otherwise.
+  // Rendered fresh each turn so a vision-toggle change takes effect on the
+  // next message without a panel restart. Empty string when vision is off.
   function buildVisionRule() {
     var s = (global.AEAgentSettings && global.AEAgentSettings.get('vision', null)) || null;
     if (!s || s.enabled !== true) return '';
@@ -72,10 +65,8 @@
       'или ты не уверен что сделал правильно.\n';
   }
 
-  // Inserted only when the current user message contains @-mention chips.
-  // Numbered after vision (so 6 if vision is off, 7 if on). Composer expands
-  // chips into strings carrying full addressing; this rule tells Claude to
-  // trust those identifiers and skip read-tool discovery.
+  // Inserted only when the user message has @-mention chips. Tells Claude to
+  // trust the addressing they carry and skip read-tool discovery.
   function buildMentionsRule(hasMentions) {
     if (!hasMentions) return '';
     var visionOn = !!(global.AEAgentSettings && global.AEAgentSettings.get('vision', null) &&
@@ -119,9 +110,8 @@
   // opts:      { userText, attachments?, mcpConfigPath?, model?, effort?, sessionId? }
   // callbacks: { onText, onToolUse, onToolResult, onAssistantDone, onResult, onError, onExit }
   //
-  // attachments — array of {kind, name, type, file} from composer. When present,
-  // we switch from `-p text` mode to `--input-format stream-json` and pipe a
-  // multimodal user message via stdin (content blocks built from the files).
+  // attachments — array of {kind, name, type, file}. When present we switch from
+  // `-p text` to `--input-format stream-json` and pipe a multimodal message via stdin.
   function runTurn(opts, callbacks) {
     if (currentChild) {
       throw new Error('cli busy: previous turn not finished');
@@ -147,16 +137,13 @@
       '--permission-mode', 'bypassPermissions'
     ];
     if (hasAttach) {
-      // Multimodal path — message is piped as a single JSON line via stdin.
-      args.unshift('-p', '');                    // -p with empty arg switches CLI to print mode
+      args.unshift('-p', '');                    // -p with empty arg switches CLI to print mode; message piped via stdin
       args.push('--input-format', 'stream-json');
     } else {
-      // Text-only fast path — message is passed as -p argument.
       args.unshift('-p', userText);
     }
     if (model) args.push('--model', model);
-    // null/undefined = thinking off OR model has no thinking; skip flag.
-    if (effort) args.push('--effort', effort);
+    if (effort) args.push('--effort', effort);   // omit when thinking off or model has none
     if (mcpConfigPath) {
       args.push('--mcp-config', mcpConfigPath);
       args.push('--strict-mcp-config');
@@ -165,15 +152,12 @@
 
     log('spawn', claudePath, args.join(' '));
 
-    // Pin cwd to PLUGIN_DATA_DIR. Claude CLI scopes session files by cwd, so
-    // letting it inherit AE's cwd (which varies — Support Files for shortcut
-    // launch, project folder for .aep double-click) scatters sessions across
-    // multiple ~/.claude/projects/<encoded-cwd>/ folders, and prior chats
-    // become unreachable on the next launch. Ensure the dir exists for first
-    // run before any other code creates it.
+    // Pin cwd to PLUGIN_DATA_DIR. Claude CLI scopes session files by cwd; AE's
+    // cwd varies (shortcut vs .aep double-click), which would scatter sessions
+    // across ~/.claude/projects/<cwd>/ folders and lose prior chats on relaunch.
     try { fs.mkdirSync(Config.PLUGIN_DATA_DIR, { recursive: true }); } catch (e) {}
 
-    // stdin = 'pipe' when we need to feed a multimodal user message, else 'ignore'.
+    // stdin = 'pipe' only to feed a multimodal message, else 'ignore'.
     var child = cp.spawn(claudePath, args, {
       shell: false,
       windowsHide: true,
@@ -182,7 +166,6 @@
     });
     currentChild = child;
 
-    // Build + write the user message (content blocks) when attachments exist.
     if (hasAttach && global.AEAgentAttachments) {
       global.AEAgentAttachments.buildContentBlocks(userText, attachments).then(function (content) {
         var userMsg = {
@@ -265,7 +248,7 @@
         break;
 
       case 'assistant':
-        // assistant.message.content[] может содержать блоки tool_use — извлекаем их.
+        // assistant.message.content[] может содержать блоки tool_use.
         var msg = evt.message || evt;
         var content = (msg && msg.content) || [];
         for (var i = 0; i < content.length; i++) {
@@ -282,7 +265,7 @@
         break;
 
       case 'user':
-        // user.message.content[] содержит tool_result-блоки (claude кормит себе результат tool'а).
+        // user.message.content[] содержит tool_result-блоки.
         var um = evt.message || evt;
         var uc = (um && um.content) || [];
         for (var j = 0; j < uc.length; j++) {
@@ -327,7 +310,7 @@
         break;
 
       default:
-        // permission_request — Phase 5+
+        // unhandled event types (e.g. permission_request)
         log('event:', evt.type);
     }
   }

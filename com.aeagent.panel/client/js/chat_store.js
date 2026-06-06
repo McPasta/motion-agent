@@ -1,7 +1,5 @@
-// Chat persistence layer. Stores list of chats in localStorage. Each chat
-// holds its message history, generated title, and the Claude CLI sessionId
-// (for `--resume`). Single global list — not per-project. Survives panel
-// reload and AE restart.
+// Chat persistence in localStorage. Each chat keeps message history, title,
+// and the Claude CLI sessionId (for `--resume`). Single global list.
 (function (global) {
   'use strict';
 
@@ -31,15 +29,9 @@
     } catch (e) {}
   }
 
-  // One-time migration of legacy chat format. Pre-1.1.2 stored assistant prose
-  // as standalone `'asst'` messages alongside `'turn'` messages with tool
-  // events — text and tools couldn't be interleaved chronologically. New
-  // schema folds everything into the turn's `events` array, where each event
-  // has `kind: 'text' | 'tool'`. Migration walks each chat and:
-  //   - tags every legacy turn event with `kind: 'tool'`
-  //   - appends every `'asst'` text as a `kind: 'text'` event onto the most
-  //     recent open turn (creating one if needed)
-  //   - drops the `'asst'` messages from the chain
+  // Migrate legacy format: standalone `'asst'` prose + tool-only `'turn'`s into
+  // one turn whose `events` interleave `kind:'text'` and `kind:'tool'`. Tags
+  // legacy turn events as 'tool', folds each 'asst' text into the open turn.
   function migrateMessages(messages) {
     var out = [];
     var lastTurn = null;
@@ -64,7 +56,6 @@
           }
           lastTurn.events.push({ kind: 'text', text: m.text, error: !!m.error });
         }
-        // legacy 'asst' message is dropped from the chain
       } else {
         out.push(m);
       }
@@ -166,7 +157,7 @@
     var c = getChat(id);
     if (!c) return;
     c.messages.push(msg);
-    // Generate title from first user message — capped to 40 chars.
+    // Title = first user message, capped to 40 chars.
     if (!c.titleFromUser && msg.role === 'user' && msg.text) {
       var t = String(msg.text).trim().replace(/\s+/g, ' ');
       c.title = t.length > 40 ? t.slice(0, 40) + '…' : t;
@@ -203,10 +194,9 @@
   }
 
   // ── Turn (multi-event status row) ─────────────────────────────────────────
-  // A turn message bundles every tool event Claude fires for one user message.
+  // Bundles every event Claude fires for one user message.
   // Shape: { role: 'turn', events: [ {toolName, args, state, activeLabel,
-  // doneLabel, errorText}, ... ] }. If a turn has zero events at completion
-  // (pure-text response), removeLastTurn drops it from storage.
+  // doneLabel, errorText}, ... ] }.
   function startTurn(id, firstEvent) {
     var c = getChat(id);
     if (!c) return;
@@ -226,9 +216,8 @@
     notify();
   }
 
-  // Patch the most recent TOOL event (skipping any trailing text-events that
-  // may have streamed in while the tool was active). Without the skip the
-  // patch would land on a text-event and corrupt the chronology display.
+  // Patch the most recent TOOL event, skipping trailing text-events that may
+  // have streamed in — patching a text-event would corrupt chronology.
   function updateLastEventInLastTurn(id, patch) {
     var c = getChat(id);
     if (!c) return;
@@ -265,10 +254,8 @@
   }
 
   function lastTurn(c) {
-    // Walk back to the most recent open turn. Stop at 'user' (new convo turn
-    // starts there). Don't stop at 'asst' — Claude often emits prose between
-    // tool calls inside the SAME turn, which used to orphan subsequent events
-    // from persistence.
+    // Walk back to the most recent open turn. Stop at 'user' (turn boundary).
+    // Don't stop at 'asst' — prose between tool calls is part of the SAME turn.
     for (var i = c.messages.length - 1; i >= 0; i--) {
       if (c.messages[i].role === 'turn') return c.messages[i];
       if (c.messages[i].role === 'user') return null;
@@ -277,10 +264,9 @@
   }
 
   // ── Ask block (диалог с юзером посреди задачи) ──────────────────────────
-  // Ask message shape:
-  //   { role: 'ask', askId, questions: [{type, question, options}, …], answer }
-  // One askId for the whole batch (the ae_ask_user tool call). `answer` is
-  // null while pending; set to a combined human-readable string after submit.
+  // Shape: { role:'ask', askId, questions:[{type,question,options}, …], answer }
+  // One askId per ae_ask_user call. `answer` is null while pending, a string
+  // after submit.
   function updateAskAnswer(id, askId, answer) {
     var c = getChat(id);
     if (!c) return;
@@ -295,12 +281,9 @@
     }
   }
 
-  // Append a streamed text chunk to the open turn. If the most recent event
-  // in that turn is already a text-event, extend it; otherwise start a new
-  // text-event so chronology is preserved (text → tool → text → tool → …).
-  // If no open turn exists yet (e.g. text arrives before startTurn() was
-  // called), create one — keeps behavior fail-safe but shouldn't happen in
-  // the normal stream.
+  // Append a streamed text chunk to the open turn: extend the trailing
+  // text-event, else start a new one so chronology stays (text→tool→text→…).
+  // Create a turn if none open (fail-safe; shouldn't happen normally).
   function appendTextToLastTurn(id, delta, opts) {
     var c = getChat(id);
     if (!c) return;
@@ -331,18 +314,15 @@
 
   function listAll() { return chats.slice(); }
 
-  // Called once at panel boot. The previous session may have ended abruptly
-  // (panel/AE closed while a tool was running, or while a ae_ask_user was
-  // pending). The CLI process is gone, so any "active" events in storage are
-  // orphans — flip them to cancelled and append a "Процесс прерван" marker
-  // so the turn renders as stopped, not as still-live.
+  // Called once at boot. If the previous session ended abruptly the CLI process
+  // is gone, so any "active" events in storage are orphans — flip them to
+  // cancelled and append a "Процесс прерван" marker so they don't render live.
   function cleanupActiveOnBoot() {
     var changed = false;
     for (var ci = 0; ci < chats.length; ci++) {
       var c = chats[ci];
       var msgs = c.messages || [];
 
-      // Mark any pending ask as answered (resolved by close).
       for (var ai = 0; ai < msgs.length; ai++) {
         var m = msgs[ai];
         if (m.role === 'ask' && !m.answer) {
@@ -351,7 +331,6 @@
         }
       }
 
-      // Cancel active events in the most recent open turn.
       var t = lastTurn(c);
       if (t && t.events) {
         var hasActive = false;
@@ -381,8 +360,8 @@
 
   load();
 
-  // Lazy-init usage accumulator on a chat. Old chats from before the field
-  // existed get zeroed totals on first access — no explicit migration needed.
+  // Lazy-init usage accumulator: old chats get zeroed totals on first access,
+  // so no explicit migration is needed.
   function getUsage(id) {
     var c = getChat(id);
     if (!c) return null;

@@ -1,7 +1,5 @@
-// Thin resolver — looks up Russian status-line labels in tools_catalog.js.
-// New tools should add their `labels` block to their catalog entry, NOT here.
-// This file only provides the public API consumed by chat.js and a fallback
-// for tools that ship without explicit labels.
+// Resolves Russian status-line labels from tools_catalog.js, with a fallback.
+// New tools add their `labels` block to their catalog entry, NOT here.
 (function (global) {
   'use strict';
 

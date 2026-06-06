@@ -1,8 +1,7 @@
 /* AE-AI-Agent — Design Tokens
  *
  * Dark-only. System fonts only. Native to After Effects 2026.
- * Three accent variants ship side-by-side; --accent points at orange by default.
- * Override --accent on a parent to switch palette without touching components.
+ * --accent points at orange by default; override on a parent to switch palette.
  */
 
 :root {
@@ -24,7 +23,6 @@
   --border-strong: #454545;
 
   /* ───────── Accents ───────── */
-  /* Default direction: warm orange. The two variants below ship for review. */
   --accent-orange:  #E8743C;
   --accent-orange-hover: #F0884F;
   --accent-orange-press: #C95E2A;
@@ -76,10 +74,9 @@
   --lh-tight: 1.25;
   --lh-base:  1.45;
   --lh-loose: 1.6;
-  /* Single-line UI controls (chips, list rows, pills): use this instead of the
-     ratios above. An INTEGER px line-height keeps the line box a whole number
-     of pixels, so stacked/grouped controls can't differ by 1px from fractional
-     pixel-snapping. Fits any control text up to 14px. */
+  /* Single-line controls (chips, rows, pills): integer px keeps the line box a
+     whole number of pixels, so grouped controls can't differ by 1px from
+     fractional pixel-snapping. Fits control text up to 14px. */
   --lh-control: 18px;
 
   --fw-regular: 400;

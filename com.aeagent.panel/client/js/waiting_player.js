@@ -1,14 +1,10 @@
 // Lottie state machine for the live status-row indicator.
 //
-// Model: at any moment one state's segment is rendering (`currentVisit`).
-// A pending change (`pendingState`) is set by setState() — the change is
-// applied at the boundary of the current segment, never mid-segment.
-//
-// Comparison rule (per spec): every setState() compares the new value
-// AGAINST currentVisit only (not against any queued/pending value). If
-// equal — pending is cleared, the loop just keeps going. If different —
-// pendingState is recorded; at the next loop boundary we play <currentVisit>_exit
-// and then <pendingState>_enter.
+// One state's segment renders at a time (`currentVisit`). A pending change
+// (`pendingState`) lands at the next segment boundary, never mid-segment.
+// setState() compares the new value against currentVisit ONLY (not against a
+// queued pending value): equal clears pending; different records pendingState,
+// and the next boundary plays <currentVisit>_exit then <pendingState>_enter.
 //
 // `pendingState === null` means "stop after exit, idle on neutral pose".
 // `pendingState === undefined` means "no transition pending".
@@ -26,14 +22,12 @@
   var currentVisit = null;        // state currently rendering
   var pendingState = undefined;   // see header comment for meanings
   var currentSegment = null;      // 'thinking_enter' etc.
-  // Wall-clock timing of the currently-playing segment, so we can estimate
-  // how long remains before a graceful close finishes (loop tail + exit).
-  var segStartTs = 0;             // Date.now() when the current segment began
-  var segDurMs = 0;               // duration of the current segment in ms
+  // Wall-clock timing of the current segment, for estimateCloseMs().
+  var segStartTs = 0;
+  var segDurMs = 0;
 
-  // One-shot callback, fired when an _exit segment completes. Used by
-  // chat.js to swap the marker from Lottie to a final SVG icon ONLY after
-  // the exit animation has played out (visually graceful close).
+  // One-shot, fired when an _exit segment completes. chat.js uses it to swap
+  // the marker Lottie -> final SVG icon only after exit has played out.
   var exitDoneCb = null;
 
   function _log() {
@@ -108,25 +102,21 @@
       if (pendingState !== undefined && pendingState !== currentVisit) {
         _playSegment(currentVisit + '_exit');
       } else {
-        // pendingState matches current OR no pending — just re-loop.
-        pendingState = undefined; // matched values are consumed
+        pendingState = undefined; // consume a matched pending value
         _playSegment(currentVisit + '_loop');
       }
     } else if (stage === 'exit') {
-      // Fire the one-shot exit-done callback first (chat.js uses this to
-      // swap the marker to a final SVG icon).
       if (exitDoneCb) {
         var cb = exitDoneCb;
         exitDoneCb = null;
         try { cb(); } catch (e) { console.error(e); }
       }
-      // Then move into the pending state (or idle if pending is null/unset).
       var next = pendingState;
       pendingState = undefined;
       currentSegment = null;
       currentVisit = (next === undefined) ? null : next;
       if (currentVisit) _playSegment(currentVisit + '_enter');
-      // else: animation pauses on the last frame of exit (= neutral pose).
+      // else: pauses on the last frame of exit (= neutral pose).
     }
   }
 
@@ -150,11 +140,9 @@
     return (r[1] - r[0]) / fps * 1000;
   }
 
-  // Best-effort estimate (ms) of how long until a graceful close
-  // (setState(null) → exit → exitDoneCb) will finish, measured from NOW.
-  // Walks the remaining stages: rest of current segment + any loop/exit
-  // segments still to play before the exit completes. Used by chat.js to
-  // pace the status-word erase so it lands right as the tail disappears.
+  // Best-effort estimate (ms) until a graceful close finishes, from NOW:
+  // rest of current segment + remaining loop/exit stages. chat.js uses it to
+  // pace the status-word erase so it lands as the tail disappears.
   function estimateCloseMs() {
     if (!loaded || !currentVisit || !currentSegment) return 0;
     var stage = currentSegment.split('_').pop();
@@ -167,24 +155,20 @@
     return exitMs;
   }
 
-  // Public: request a state transition. Compared against currentVisit only.
-  // Pass null to request a graceful stop (current loop ends, exit plays,
-  // animation idles on neutral). The transition lands at the next segment
-  // boundary, never interrupting mid-segment.
+  // Public: request a state transition (null = graceful stop, idle on neutral).
+  // Lands at the next segment boundary; compared against currentVisit only.
   function setState(state) {
     _log('setState', state, 'currentVisit=' + currentVisit);
 
     if (state === currentVisit) {
-      // No change. If something was pending, cancel it — caller has
-      // converged back to the current state.
+      // Converged back to current — cancel any pending change.
       pendingState = undefined;
       return;
     }
     pendingState = state;
 
-    // If nothing is rendering yet (just loaded, or fresh after a reset),
-    // start the new state immediately rather than waiting for a non-
-    // existent loop to finish.
+    // Nothing rendering yet (just loaded, or fresh after reset): start now,
+    // there's no loop boundary to wait for.
     if (loaded && !currentVisit && state !== null) {
       currentVisit = state;
       pendingState = undefined;
@@ -192,10 +176,8 @@
     }
   }
 
-  // Public: graceful close — exit current state, then fire cb. Used by
-  // chat.js finalize flow to delay the marker DOM swap (Lottie → final
-  // SVG icon) until the exit animation has played out. If nothing is
-  // currently rendering, cb fires immediately.
+  // Public: exit current state, then fire cb (chat.js delays the Lottie ->
+  // SVG marker swap until exit plays out). If nothing renders, cb fires now.
   function closeGracefully(cb) {
     if (!loaded || !currentVisit) {
       currentVisit = null;
@@ -218,10 +200,8 @@
     hostEl.parentNode.removeChild(hostEl);
   }
 
-  // Hard reset — used for "turn dropped without finalize" cases (user
-  // stopped before any tool fired, or pure-text turn vanished). Forcibly
-  // stops playback and clears all state. Different from setState(null),
-  // which exits gracefully.
+  // Hard reset for "turn dropped without finalize" cases: forcibly stop
+  // playback and clear all state. Unlike setState(null), no graceful exit.
   function reset() {
     currentVisit = null;
     pendingState = undefined;

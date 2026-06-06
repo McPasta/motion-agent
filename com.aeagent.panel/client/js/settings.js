@@ -1,6 +1,5 @@
 // Centralized settings store on top of localStorage['ae_settings_v1'].
-// Uses read-modify-write per key, so unrelated fields written by other parts
-// of the panel (vision, mode, etc. added in later stages) survive updates.
+// Read-modify-write per key so unrelated fields written elsewhere survive updates.
 (function (global) {
   'use strict';
 

@@ -1,12 +1,7 @@
-// Fetches Claude subscription data for the currently-authenticated account —
-// usage limits (the same numbers the interactive `/usage` shows) and the
-// account profile (plan tier). Uses the OAuth access token already on disk
-// (written by the Claude CLI), so it's automatically scoped to whoever is
-// logged in on this machine.
-//
-// NOTE: both endpoints are undocumented (they're the ones Claude Code itself
-// calls). They can change without notice — this is the only path for
-// subscription accounts (no public API for it).
+// Fetches Claude subscription data (usage limits + account profile) using the
+// OAuth access token on disk written by the Claude CLI, scoped to the logged-in
+// user. Both endpoints are undocumented (the ones Claude Code itself calls) and
+// can change without notice — no public API exists for subscription accounts.
 (function (global) {
   'use strict';
 
@@ -31,8 +26,7 @@
     return Config.TESTED_CLAUDE_VERSION || '2.0.0';
   }
 
-  // Bare GET against api.anthropic.com → parsed JSON (or a rejection with a
-  // human-readable message). Shared by both endpoints.
+  // GET against api.anthropic.com → parsed JSON, or rejection with a readable message.
   function request(path) {
     return new Promise(function (resolve, reject) {
       var token = readToken();
@@ -75,8 +69,7 @@
   }
 
   // Per-endpoint cache + in-flight coalescing. `force` bypasses the TTL but
-  // still rides an already-pending request (so a render-storm + a forced poll
-  // collapse to one network call).
+  // still rides a pending request, so concurrent calls collapse to one fetch.
   function makeSlot(path, ttl) {
     var data = null, ts = 0, pending = null;
     return function (force) {
@@ -94,10 +87,9 @@
   var fetchUsage   = makeSlot('/api/oauth/usage',   60000);
   var fetchProfile = makeSlot('/api/oauth/profile', 600000);
 
-  // ── Reset-time formatting (shared by the chat /usage modal and the sidebar
-  // card, so the two can never drift). resets_at carries a UTC offset; Date's
-  // getDay/getHours/getMinutes render it in the local machine's timezone, so
-  // each user sees their own local reset time automatically.
+  // ── Reset-time formatting (shared by the chat /usage modal and sidebar card).
+  // resets_at carries a UTC offset; Date renders it in the machine's local
+  // timezone, so each user sees their own local reset time.
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   function time12(d) {
     var h = d.getHours(), m = d.getMinutes();

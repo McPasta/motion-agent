@@ -1,5 +1,4 @@
-// Overlay-drawer sidebar. Always overlay (no inline mode).
-// Render content into #drawerSidebar, toggle via hamburger button + backdrop.
+// Overlay-drawer sidebar: renders into #drawerSidebar, toggled via hamburger + backdrop.
 (function (global) {
   'use strict';
 
@@ -28,7 +27,7 @@
   }
   var ICON_PLUS    = svg('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>');
 
-  // Wrap an inner HTML chunk with our custom-tooltip wrapper.
+  // Wrap inner HTML with the custom-tooltip wrapper.
   // pos: '' (default = above) | 'left' | 'right' | 'bottom'
   function tt(innerHtml, label, pos) {
     var cls = 'tt-wrap' + (pos ? ' tt-' + pos : '');
@@ -46,8 +45,6 @@
   var ICON_FEEDBACK = svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', 15);
   var ICON_HEART    = svg('<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>', 15);
 
-  // Logged-in: avatar + email + "Выйти". Logged-out: single CTA-button "Войти
-  // через Claude". onLogin / onLogout callbacks are wired through Sidebar.init.
   function renderAccountCard() {
     if (!state.email) {
       return '<div class="account-card account-card--out">' +
@@ -83,11 +80,9 @@
     '</div>';
   }
 
-  // One mini usage bar in the account card (session / weekly). Values are
-  // filled in async by hydrateAccount() once the network responds.
+  // One mini usage bar; values filled async by hydrateAccount/setBar once the
+  // network responds. no-tip suppresses an empty tooltip bubble until then.
   function usageMiniRow(label, key) {
-    // tt-wrap + .tt = the app's hover-tooltip; text is filled in by setBar once
-    // the reset time arrives. no-tip suppresses an empty bubble until then.
     return '<div class="account-usage-row tt-wrap tt-bottom no-tip" data-usage="' + key + '">' +
       '<div class="account-usage-head">' +
         '<span class="account-usage-label">' + label + '</span>' +
@@ -157,8 +152,8 @@
     setBar(card, 'week',    u.seven_day, U && U.fmtResetWeekly);   // all models, NOT the sonnet-only bucket
   }
 
-  // Fill plan badge + usage bars. `force` bypasses the usage cache (used on
-  // sidebar open and the 1-min poll); plan is never forced — it doesn't change.
+  // Fill plan badge + usage bars. `force` bypasses the usage cache (sidebar open
+  // + 1-min poll); plan is never forced, it doesn't change.
   function hydrateAccount(force) {
     if (!state.email) return;
     var U = global.AEAgentUsage;
@@ -176,8 +171,7 @@
   function renderChats() {
     var Store = window.AEAgentChatStore;
     if (!Store) return '<div class="empty-pill">—</div>';
-    // Show only chats that have at least one message — empty newly-created
-    // chats stay hidden until the user sends their first message.
+    // Only chats with at least one message — newly-created empty ones stay hidden.
     var chats = Store.listAll().filter(function (c) {
       return c.messages && c.messages.length > 0;
     });
@@ -235,8 +229,7 @@
             renderChats() +
           '</div>' +
         '</div>' +
-        // Footer links — placeholders for now (no navigation yet):
-        // feedback form + "support the project" / donation page.
+        // Footer links — no navigation wired yet (feedback + support).
         '<div class="drawer-footer">' +
           '<a class="drawer-link" data-action="feedback">' +
             ICON_FEEDBACK + '<span>Отправить фидбэк о плагине</span>' +
@@ -247,7 +240,7 @@
         '</div>' +
       '</div>';
     bindEvents();
-    hydrateAccount(false);   // paint plan + bars from cache (or first fetch)
+    hydrateAccount(false);
   }
 
   function bindEvents() {
@@ -295,12 +288,11 @@
       '</button>';
     document.body.appendChild(pop);
 
-    // Anchor follows the trigger button as the drawer scrolls. Picks a side
-    // (below vs above) based on space available — flips up if there isn't
-    // enough room below (last few rows in a long list).
+    // Anchor follows the trigger as the drawer scrolls; flips above when there's
+    // no room below (last rows in a long list).
     function reposition() {
       var rect = btnEl.getBoundingClientRect();
-      var popH = pop.offsetHeight;            // popup is in the DOM, height is real
+      var popH = pop.offsetHeight;            // already in the DOM, so height is real
       var drawerRect = els.drawer.getBoundingClientRect();
       var spaceBelow = drawerRect.bottom - rect.bottom;
       var spaceAbove = rect.top - drawerRect.top;
@@ -316,17 +308,14 @@
     }
     reposition();
 
-    // Outside-click closes. We use mousedown (not click) so the dismissal
-    // happens before any focus changes — matches OS popup behavior.
+    // mousedown (not click) so dismissal beats focus changes — matches OS popups.
     function onDocMouseDown(ev) {
       if (pop.contains(ev.target)) return;
       closeChatMenu();
     }
-    // Capture-phase scroll listener — catches scroll events on ANY ancestor
-    // (drawer-body, chat-list-wrap, etc) since scroll events don't bubble.
+    // Capture phase: scroll doesn't bubble, so catch it on ANY ancestor.
     function onAnyScroll() { reposition(); }
     window.addEventListener('scroll', onAnyScroll, { passive: true, capture: true });
-    // Capture phase on mousedown so we get it before the popup's own clicks.
     setTimeout(function () {
       document.addEventListener('mousedown', onDocMouseDown, true);
     }, 0);
@@ -396,8 +385,7 @@
     input.addEventListener('blur', function () { finish(true); });
   }
 
-  // Refresh the usage bars once a minute while the drawer is open. Closed →
-  // no polling, no network at all (limits aren't visible, so don't fetch).
+  // Poll usage bars once a minute while the drawer is open; closed = no network.
   var usageTimer = null;
   function startUsagePoll() {
     stopUsagePoll();
@@ -414,8 +402,8 @@
   function open() {
     if (isOpen) return;
     isOpen = true;
-    render();                // paints from cache for an instant first frame
-    hydrateAccount(true);    // force a fresh pull on open
+    render();                // instant first frame from cache
+    hydrateAccount(true);    // then force a fresh pull
     startUsagePoll();
     els.backdrop.hidden = false;
     els.drawer.hidden = false;
@@ -449,7 +437,6 @@
     if (els.toggle)   els.toggle.addEventListener('click', toggle);
     if (els.backdrop) els.backdrop.addEventListener('click', close);
 
-    // Re-render the chat list when the store updates and the drawer is open.
     if (window.AEAgentChatStore) {
       window.AEAgentChatStore.subscribe(function () {
         if (isOpen) render();

@@ -76,9 +76,7 @@
     Sidebar.setEmail(authInfo.email || '');
     showState('chat');
 
-    // Re-evaluate the subscription gate on every entry (handles re-login with a
-    // different account). Available before Chat.init — it only toggles the
-    // overlay + flag, which don't depend on chat wiring.
+    // Re-evaluate on every entry to handle re-login with a different account; safe before Chat.init.
     if (Chat && Chat.refreshSubscriptionGate) Chat.refreshSubscriptionGate();
 
     if (chatInited) {

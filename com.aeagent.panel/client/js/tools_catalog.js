@@ -1,56 +1,29 @@
 // Single source of truth for every panel-side aspect of an MCP tool.
 // Adding a new tool = ONE entry here + one JSX method in host/bridge.jsx.
 //
-// Each entry shape:
-//   {
-//     name:         string        — MCP tool name, must start with 'ae_'.
-//     mutation:     boolean       — true if the tool modifies the project (gets
-//                                    wrapped in app.beginUndoGroup so one Ctrl+Z
-//                                    reverts the whole call). false for read-only.
-//                                    REQUIRED — bridge.jsx uses this flag instead
-//                                    of a separate whitelist; forgetting it
-//                                    breaks undo for the new tool.
-//     jsxMethod:    string        — AEAgent.<method> in host/bridge.jsx.
-//     title:        string (RU)   — short title shown in MCP listings.
-//     description:  string (EN)   — tells the LLM how/when to use it.
-//     inputSchema:  fn(z) → obj   — returns a Zod shape. Built lazily when
-//                                   mcp_server.js has loaded the zod module.
-//     labels: {
-//       active:     fn(args) → str — Russian text shown WHILE the tool runs
-//                                    in the chat status-line. <= 30 chars.
-//       done:       fn(args) → str — text shown after success. <= 30 chars.
-//     }
-//     waitingState: string?       — optional. Lottie segment group name in
-//                                    plugin_loops.json that the live status
-//                                    indicator animates while this tool runs.
-//                                    Defaults to 'working'. Use 'vision' for
-//                                    ae_render_comp_frame, 'asking' for
-//                                    ae_ask_user, etc. The player resolves
-//                                    `<value>_enter` / `_loop` / `_exit`.
-//   }
+// Entry fields:
+//   mutation     — REQUIRED. true wraps the call in app.beginUndoGroup (one Ctrl+Z
+//                  reverts it); bridge.jsx keys undo off this flag, not a whitelist.
+//   inputSchema  — fn(z) → Zod shape, built lazily once mcp_server.js loads zod.
+//   labels       — active/done: Russian status-line text, <= 30 chars each.
+//   waitingState — Lottie segment group in plugin_loops.json for the live indicator;
+//                  defaults to 'working'. Player resolves `<value>_enter`/`_loop`/`_exit`.
 //
-// The resolver in tool_labels.js looks up entries here for status-line text.
-// Entries with no `labels` block fall back to generic "Выполняю «name»…" /
-// "Готово: name", but every shipping tool SHOULD define labels for good UX.
+// Entries with no `labels` fall back to generic "Выполняю «name»…" / "Готово: name".
 (function (global) {
   'use strict';
 
-  // Labels are deliberately laconic — verb + noun, no args / names / paths.
-  // The user reads them in the chat status row; values like names/paths
-  // would just clutter that row. If the user wants to see specifics, they
-  // can expand the chain or read Claude's text response.
-  //
-  // Effects are an exception — apply_effect can apply any of ~700 effects, so
-  // including the effect name in the label is genuinely informative. Cleanup
-  // turns "ADBE Gaussian Blur 2" → "Gaussian Blur" so the row reads naturally.
+  // Labels stay laconic (verb + noun, no args/paths) to keep the status row clean.
+  // Effects are the exception: the effect name is informative, so clean it up
+  // ("ADBE Gaussian Blur 2" → "Gaussian Blur") for the label.
   function effectFriendlyName(args) {
     if (!args) return '';
     var n = args.name || args.identifier || args.matchName || '';
     if (!n) return '';
     n = String(n)
-      .replace(/^ADBE\s+/, '')   // strip ADBE prefix
+      .replace(/^ADBE\s+/, '')
       .replace(/Custom$/, '')    // "CurvesCustom" → "Curves"
-      .replace(/\s+\d+$/, '');   // trailing version " 2" → drop
+      .replace(/\s+\d+$/, '');   // drop trailing version " 2"
     return n;
   }
 
@@ -187,7 +160,7 @@
       }
     },
 
-    // ── Phase 5 — base writes ───────────────────────────────────────────────
+    // ── Base writes ─────────────────────────────────────────────────────────
     {
       name: 'ae_set_property',
       mutation: true,
@@ -291,7 +264,7 @@
       }
     },
 
-    // ── 7.1 Layer creation ──────────────────────────────────────────────────
+    // ── Layer creation ──────────────────────────────────────────────────────
     {
       name: 'ae_create_text',
       mutation: true,
@@ -435,7 +408,7 @@
       }
     },
 
-    // ── 7.3 Keyframes ────────────────────────────────────────────────────────
+    // ── Keyframes ─────────────────────────────────────────────────────────────
     {
       name: 'ae_set_keyframe',
       mutation: true,
@@ -502,7 +475,7 @@
       }
     },
 
-    // ── 7.5 Effects ──────────────────────────────────────────────────────────
+    // ── Effects ───────────────────────────────────────────────────────────────
     {
       name: 'ae_apply_effect',
       mutation: true,
@@ -602,7 +575,7 @@
     },
 
 
-    // ── 7.8 Masks ────────────────────────────────────────────────────────────
+    // ── Masks ─────────────────────────────────────────────────────────────────
     {
       name: 'ae_create_mask',
       mutation: true,
@@ -783,7 +756,7 @@
       }
     },
 
-    // ── 7.9 Text Animator ────────────────────────────────────────────────────
+    // ── Text Animator ─────────────────────────────────────────────────────────
     {
       name: 'ae_add_text_animator',
       mutation: true,
@@ -830,7 +803,7 @@
     },
 
 
-    // ── 7.10 Time Remap ──────────────────────────────────────────────────────
+    // ── Time Remap ────────────────────────────────────────────────────────────
     {
       name: 'ae_animate_time_remap',
       mutation: true,
@@ -883,10 +856,9 @@
       }
     },
 
-    // ── Vision (зрение AI — рендер кадров комп'ы как картинки для Claude) ──
-    // Видим Claude'у только когда юзер включил глаз-toggle в композере (иначе
-    // отфильтрован при registerTools в mcp_server.js). Качество рендера —
-    // server-side из настроек юзера, в schema его нет, Claude его не контролирует.
+    // ── Vision (рендер кадров компа как картинки для Claude) ──
+    // Виден Claude'у только при включённом глаз-toggle (иначе отфильтрован в
+    // registerTools, mcp_server.js). Качество рендера — server-side, не в schema.
     {
       name: 'ae_render_comp_frames',
       mutation: false,
@@ -919,8 +891,8 @@
     },
 
     // ── Asking (диалог с юзером посреди задачи) ─────────────────────────────
-    // Один tool с массивом вопросов. Каждый вопрос — discriminated union по
-    // полю `type` (single/multi/rank). No jsxMethod — handler routes via AEAgentAskBus.
+    // Вопросы — discriminated union по `type` (single/multi/rank). No jsxMethod —
+    // handler routes via AEAgentAskBus.
     {
       name: 'ae_ask_user',
       mutation: false,

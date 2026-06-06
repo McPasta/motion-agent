@@ -1,6 +1,5 @@
 // Composer footer: textarea + send button + bottom bar with model pill.
 // Click pill → popover with Model and Thinking pickers.
-//
 // State stored locally; Cli.runTurn reads via getModel()/getThinking().
 (function (global) {
   'use strict';
@@ -19,16 +18,9 @@
   ];
 
   // Levels per model, per Claude API docs (researched 2026-04-30):
-  //   Opus 4.8   — full range incl. xhigh and max.
-  //   Sonnet 4.6 — same minus xhigh.
-  //   Haiku 4.5  — has thinking on/off but no level configuration. Single
-  //                placeholder effort 'medium' sent when toggle is on.
-  // All icons same size (12px). Distinct hue families per model:
-  //   Opus = warm amber (with subtle glow), Sonnet = teal, Haiku = soft coral.
-  // Haiku displays the same level list as Sonnet for visual consistency,
-  // but with `levelsActive: false` — every level row is non-clickable and
-  // none of them gets the "active" highlight (Haiku has thinking on/off
-  // but no real level choice).
+  //   Opus 4.8 — full range incl. xhigh/max. Sonnet 4.6 — same minus xhigh.
+  //   Haiku 4.5 — thinking on/off but no level config; levelsActive:false makes
+  //   its level rows non-clickable (list shown for visual parity only).
   var MODELS = [
     { label: 'Opus 4.8',   id: 'claude-opus-4-8',
       efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
@@ -66,36 +58,29 @@
     thinkingEnabled: false,      // GLOBAL — shared across all models
     effortLevel: 'medium',
     effortLabel: 'Medium',
-    // Per-model effort level — map { modelId: levelString }. The active
-    // effortLevel above mirrors the current model's slot; switching models
-    // reads/writes through this map. Toggle (thinkingEnabled) stays global.
+    // Per-model effort level — map { modelId: levelString }. effortLevel above
+    // mirrors the current model's slot; switching models reads/writes this map.
     modelStates: {},
     status: 'idle', // 'idle' | 'thinking' | 'streaming'
     onClearChat: null,
     // Pending attachments for the next message. Cleared after send. Each entry:
     //   { id, name, type, size, kind: 'image'|'text'|'pdf', file: File, thumb?: dataURL }
     attachments: [],
-    // Vision (Stage 8). Defaults: off, 50% render quality. No per-turn budget
-    // — model is trusted to call sparingly per its tool description. Persisted
-    // via AEAgentSettings under key 'vision'.
+    // Persisted under key 'vision'. No per-turn budget — model is trusted to
+    // call sparingly per its tool description.
     vision: { enabled: false, quality: 50 },
-    // Active @-mention being typed (Stage 9). null when no '@' in scope of
-    // the caret. Tracks the text node + offset of the leading '@' so the chip
-    // insertion can replace exactly [@..caret] with the chip element.
-    //   { textNode, atOffset }
+    // Active @-mention being typed; null when no '@' in scope of the caret.
+    // Tracks the leading '@'s { textNode, atOffset } so chip insertion can
+    // replace exactly [@..caret].
     activeMention: null,
-    // Set when user dismisses the picker via Esc on a particular @-query.
-    // Same shape as activeMention. While the caret is still inside this
-    // dismissed range, scanMentionTrigger refuses to re-open the picker —
-    // moving past it (deleting the @, typing whitespace, navigating away)
-    // clears the marker so a fresh @ reopens normally.
+    // Set (same shape) when user dismisses the picker via Esc on an @-query.
+    // While the caret stays inside this range, scanMentionTrigger refuses to
+    // re-open; moving past it clears the marker so a fresh @ reopens.
     dismissedMention: null
   };
 
-  // Persisted across panel reloads / AE restarts. Survives chat creation,
-  // chat deletion, anything — model choice and thinking config are global,
-  // not per-chat. Persisted via AEAgentSettings (settings.js) which preserves
-  // unrelated keys (vision/mode/etc added by later stages).
+  // Model choice + thinking config are global, not per-chat. AEAgentSettings
+  // (settings.js) merges, preserving unrelated keys (vision/mode/etc).
   function persistState() {
     state.modelStates[state.modelId] = state.effortLevel;
     global.AEAgentSettings.setMany({
@@ -105,10 +90,9 @@
     });
   }
 
-  // Sync state.effortLevel / effortLabel from the per-model map for the
-  // current modelId. If the stored level is no longer allowed for this model,
-  // falls back to its first allowed level. Does NOT touch thinkingEnabled —
-  // toggle is global, not per-model.
+  // Sync effortLevel/effortLabel from the per-model map for the current model.
+  // Falls back to the first allowed level if the stored one is now disallowed.
+  // Does NOT touch thinkingEnabled (global).
   function applyModelStateToActive() {
     var savedLevel = state.modelStates[state.modelId] || 'medium';
     var allowed = effortsForModel(state.modelId).map(function (e) { return e.level; });
@@ -126,27 +110,23 @@
       state.modelLabel = m.label;
     }
 
-    // Thinking on/off — global setting (shared across models).
     var savedThinking = global.AEAgentSettings.get('thinkingEnabled', null);
     if (typeof savedThinking === 'boolean') {
       state.thinkingEnabled = savedThinking;
     }
 
-    // Effort level — per-model map.
     var savedMap = global.AEAgentSettings.get('modelStates', null);
     if (savedMap && typeof savedMap === 'object') {
       state.modelStates = savedMap;
     } else {
       // Migration from old single-state schema (one global effortLevel).
-      // Seed only the current model's slot — other models start with default
-      // 'medium' the first time they're switched to.
+      // Seed only the current model's slot; others default to 'medium'.
       var oldLevel = global.AEAgentSettings.get('effortLevel', null);
       if (typeof oldLevel === 'string' && oldLevel) {
         state.modelStates[state.modelId] = oldLevel;
       }
     }
 
-    // Vision settings (Stage 8). Default off + 50% quality.
     var savedVision = global.AEAgentSettings.get('vision', null);
     if (savedVision && typeof savedVision === 'object') {
       state.vision.enabled = savedVision.enabled === true;
@@ -184,11 +164,9 @@
     refreshDotLevel();
   }
 
-  // The pill dot inherits its colour from the chosen effort level — gives the
-  // user an at-a-glance read of their current thinking config without opening
-  // the popover. Falls back to muted grey when thinking is off.
-  // Models with levelsActive=false (Haiku) lock the dot to 'medium' so it
-  // reflects the model's fixed effort, not whatever was last picked on Opus/Sonnet.
+  // Pill dot colour reflects the chosen effort level (muted grey when off).
+  // levelsActive=false (Haiku) locks it to 'medium' — its fixed effort, not
+  // whatever was last picked on Opus/Sonnet.
   function refreshDotLevel() {
     if (!els.dot) return;
     var lvl;
@@ -271,7 +249,6 @@
     var efforts = effortsForModel(state.modelId);
     var modelHasThinking = efforts.length > 0;
 
-    // Models section
     var modelSec = makeSection('Модель');
     MODELS.forEach(function (m) {
       var row = makeRow({
@@ -280,9 +257,7 @@
         leftIcon: sparkleIcon(m.iconSize, m.iconColor, m.iconGlow)
       });
       row.addEventListener('click', function () {
-        // Save current model's settings into the map (under the OLD modelId)
-        // before switching. Then load the new model's saved state, or fall
-        // back to defaults if it has never been configured.
+        // Save current model's slot before switching, then load the new one's.
         persistState();
         state.modelId    = m.id;
         state.modelLabel = m.label;
@@ -320,9 +295,6 @@
       toggleRow.appendChild(tog);
       sec.appendChild(toggleRow);
 
-
-      // ── Effort: row with "Усилие (Level)" label + slider on the right
-      // (same layout pattern as the "Мышление" toggle row above).
       var levelsActive = modelLevelsActive(state.modelId);
       var effortRow = document.createElement('div');
       effortRow.className = 'pop-toggle-row';
@@ -334,8 +306,7 @@
 
       var sliderWrap = document.createElement('div');
       sliderWrap.className = 'effort-slider';
-      // Marks Opus so CSS can give its top level (max) the pink dot — that tier
-      // is an Opus thing; other models keep the muted dot.
+      // CSS uses data-model=opus to give its top level (max) the pink dot.
       if (state.modelId.indexOf('opus') !== -1) sliderWrap.setAttribute('data-model', 'opus');
       if (!state.thinkingEnabled || !levelsActive) sliderWrap.classList.add('disabled');
 
@@ -362,8 +333,7 @@
           persistState();
         });
 
-        // Wrap each tick in a tt-wrap so it shows a tooltip above it
-        // with the colored dot + level name (matches the old status pill).
+        // Tooltip above each tick: colored dot + level name.
         var tipWrap = document.createElement('span');
         tipWrap.className = 'tt-wrap effort-tt-wrap';
         tipWrap.appendChild(tick);
@@ -456,19 +426,14 @@
     setupDragAndDrop();
 
     if (els.input) {
-      // ArrowRight at the end of a chip's text should jump OUT of the
-      // chip. In contenteditable, the caret can otherwise get stuck at
-      // the inside-end of the span when there's no following text node,
-      // forcing any further typing to land inside the chip (purple).
       els.input.addEventListener('input', function () {
         if (els.placeholder) els.placeholder.style.display = inputText().length > 0 ? 'none' : '';
         updateSendBtn();
         scanMentionTrigger();
         scrollCaretIntoView();
       });
-      // Caret moves via mouse / arrow keys also need to update the active
-      // mention. selectionchange fires globally — we cheap-check the target
-      // is inside our input before doing anything.
+      // selectionchange fires globally (covers mouse/arrow caret moves) —
+      // cheap-check the node is inside our input before reacting.
       document.addEventListener('selectionchange', function () {
         if (!global.AEAgentMentionPicker) return;
         var sel = window.getSelection();
@@ -492,10 +457,8 @@
             insertMentionChip(refData, label);
           },
           onDismiss: function () {
-            // Esc inside an active @-query — remember the dismissal scope
-            // so a subsequent scanMentionTrigger (caused by more typing
-            // after Esc) does NOT re-open until the user has navigated
-            // away from this exact mention position.
+            // Esc on an active @-query: remember the scope so further typing
+            // doesn't re-open the picker until the user moves off this position.
             if (state.activeMention && state.activeMention.textNode) {
               state.dismissedMention = {
                 textNode: state.activeMention.textNode,
@@ -506,11 +469,8 @@
           }
         });
       }
-      // Paste handler — two things:
-      //   1. If clipboard has files (screenshots via Win+Shift+S, or copied
-      //      files from Explorer), route them through attachAddFile.
-      //   2. Otherwise strip rich HTML from text paste — contenteditable
-      //      accepts everything by default, we force plain text.
+      // Paste: route clipboard files (screenshots, Explorer copies) to
+      // attachAddFile; otherwise force plain text (contenteditable keeps HTML).
       els.input.addEventListener('paste', function (e) {
         var cd = e.clipboardData || global.clipboardData;
         if (!cd) return;
@@ -663,11 +623,9 @@
 
   function setupDragAndDrop() {
     if (!els.dropOverlay) return;
-    // Document-level handlers are CRITICAL: without preventDefault on the
-    // window's dragover/drop, CEF's default behavior is to navigate the panel
-    // to the dropped file (which replaces the chat UI with the file contents).
-    // We always preventDefault when files are being dragged, then route to
-    // attachAddFile on drop anywhere in the panel.
+    // CRITICAL: without preventDefault on window dragover/drop, CEF navigates
+    // the panel to the dropped file (replacing the chat UI). preventDefault on
+    // any file drag, then route to attachAddFile on drop anywhere in the panel.
     var dragDepth = 0;
 
     function showOverlay(supported) {
@@ -747,23 +705,18 @@
     return false;
   }
 
-  // innerText (not textContent) — Chromium inserts <br> for Shift+Enter and
-  // textContent ignores those, collapsing multi-line input to a single line.
-  // innerText converts <br> back to '\n'. Chips are <span>s with a visible
-  // text label inside, so innerText includes them as their "@Comp::Layer"
-  // form — exactly what we want for the user-facing bubble and the empty
-  // check. The structured (Claude-facing) form is produced separately by
-  // getStructuredText() which walks the DOM and expands data-mref payloads.
+  // innerText (not textContent): Chromium inserts <br> for Shift+Enter which
+  // textContent collapses to one line; innerText converts <br> back to '\n'.
+  // Chips render as their "@Comp::Layer" label here (fine for the bubble + empty
+  // check); the Claude-facing form comes from getStructuredText().
   function inputText() {
     if (!els.input) return '';
     return (els.input.innerText || '').replace(/​/g, '');
   }
 
-  // Keep the caret visible as the input grows past its max-height. Native
-  // contenteditable doesn't reliably follow the caret in this flex/clamped
-  // layout, so we nudge scrollTop just enough to bring the caret's line back
-  // into the visible band. No DOM mutation — measuring via the live range
-  // only, so @-mention scanning and the caret itself stay untouched.
+  // Native contenteditable doesn't follow the caret in this flex/clamped
+  // layout, so nudge scrollTop to keep the caret line visible. Measures the
+  // live range only (no DOM mutation) so @-mention scanning stays untouched.
   function scrollCaretIntoView() {
     if (!els.input) return;
     var sel = window.getSelection();
@@ -782,9 +735,8 @@
     if (!caret) return;
 
     var box = els.input.getBoundingClientRect();
-    // Inset the visible band by the input's own padding so the caret line
-    // clears the edge (the padding stays as breathing room) instead of
-    // sitting flush — or half-hidden — against the bottom.
+    // Inset the band by the input's padding so the caret line clears the edge
+    // instead of sitting flush / half-hidden against it.
     var cs = getComputedStyle(els.input);
     var padTop = parseFloat(cs.paddingTop) || 0;
     var padBottom = parseFloat(cs.paddingBottom) || 0;
@@ -795,19 +747,16 @@
     }
   }
 
-  // Type a literal '@' at the caret (or input end) and run the mention scan —
-  // identical effect to the user pressing '@', so the tag picker opens. This
-  // is the discoverability shortcut surfaced in the "/" menu for people who
-  // don't know the @-mention feature exists. Prepends a space when the caret
-  // butts against a word or a chip, so we never produce "word@".
+  // Type a literal '@' at the caret to open the picker — the "/" menu's
+  // discoverability shortcut for the @-mention feature. Prepends a space when
+  // the caret butts against a word/chip so we never produce "word@".
   function insertMentionTrigger() {
     if (!els.input) return;
     els.input.focus();
     var sel = window.getSelection();
 
-    // Clicking the menu can blur the input and drop its caret. If the caret
-    // isn't ours, re-seat it at the end — inside the trailing text node when
-    // there is one, so the insert merges into existing text (no stray nodes).
+    // Menu click can blur the input. If the caret isn't ours, re-seat it at
+    // the end — inside the trailing text node so the insert merges (no stray nodes).
     if (!sel || sel.rangeCount === 0 || !els.input.contains(sel.anchorNode)) {
       var end = document.createRange();
       var last = els.input.lastChild;
@@ -830,20 +779,16 @@
       needSpace = true;        // right after a chip / element boundary
     }
 
-    // insertText behaves exactly like real typing: it extends the current
-    // text node instead of splitting it, so no stray empty text nodes are
-    // left between chips (those trapped the caret BEFORE a chip and made
-    // Backspace unable to reach it). It also fires the native 'input' event,
-    // so placeholder / send-button / tag picker all update via the usual
-    // handler — no need to poke them by hand.
+    // insertText behaves like real typing: extends the current text node (no
+    // stray empty nodes between chips) and fires the native 'input' event, so
+    // placeholder / send-button / picker all update via the usual handler.
     document.execCommand('insertText', false, needSpace ? ' @' : '@');
   }
 
   // ── @-mention chips ───────────────────────────────────────────────────────
 
-  // After-chip detection: caret is in a text node right after a chip and the
-  // text up to caret matches `\<word>` (e.g. user typed '\' or '\sca' to
-  // drill into the chip's context). Returns { chipEl, contextRef, filter,
+  // Caret in a text node right after a chip, text up to caret matching `\<word>`
+  // (drilling into the chip's context). Returns { chipEl, contextRef, filter,
   // textNode, caret } or null.
   function detectAfterChipMention(node, offset) {
     if (!node || node.nodeType !== 3) return null;
@@ -887,12 +832,9 @@
       return;
     }
 
-    // Check for "after-chip" trigger first — caret in a text node right
-    // after a chip, with `\<word>` typed. The picker's path-aware filter
-    // handles drill-down naturally, so we just build a composite filter:
-    //   <chip's path> + <typed text after chip> (which starts with '\')
-    // e.g. chip "@Layer1" + typed "\Pos" → filter "Layer1\Pos" which the
-    // picker parses as segments=["Layer1", "Pos"] (layer + section levels).
+    // After-chip trigger first: caret after a chip with `\<word>` typed. Build
+    // a composite filter <chip path> + <typed `\…`> and let the picker's
+    // path-aware filter parse it into segments (layer / section / property).
     if (node.nodeType === 3) {
       var afterChip = detectAfterChipMention(node, offset);
       if (afterChip) {
@@ -926,8 +868,8 @@
       }
     }
 
-    // We expect the caret to be inside a text node. If it's at the element
-    // level (e.g. right after a chip), scan the previous text-node neighbor.
+    // If the caret is at element level (e.g. right after a chip), scan the
+    // previous text-node neighbor instead.
     if (node.nodeType !== 3) {
       var prior = (offset > 0) ? node.childNodes[offset - 1] : null;
       if (prior && prior.nodeType === 3) {
@@ -939,9 +881,8 @@
       }
     }
     var text = node.textContent;
-    // Scan backwards from caret looking for '@', stopping on whitespace.
-    // Chips are atomic (contenteditable=false) so caret is never inside one —
-    // we're always scanning plain text here.
+    // Scan back for '@', stopping on whitespace. Chips are atomic
+    // (contenteditable=false) so we're always scanning plain text here.
     var atIdx = -1;
     for (var i = offset - 1; i >= 0; i--) {
       var ch = text.charAt(i);
@@ -954,10 +895,8 @@
       state.dismissedMention = null;   // caret moved past any '@'
       return;
     }
-    // Caret is still inside an @-query the user dismissed via Esc — leave
-    // the picker closed and do nothing. Once the user navigates away from
-    // this @ (deletes it or types whitespace), atIdx < 0 above clears the
-    // marker and the next fresh @ reopens normally.
+    // Caret still inside an Esc-dismissed @-query — keep the picker closed.
+    // (Moving away hits atIdx < 0 above, which clears the marker.)
     if (state.dismissedMention &&
         state.dismissedMention.textNode === node &&
         state.dismissedMention.atOffset === atIdx) {
@@ -968,9 +907,8 @@
     state.dismissedMention = null;
     var query = text.substring(atIdx + 1, offset);
 
-    // Cap query length so a runaway paragraph after @ doesn't keep the
-    // picker open with a massive filter. Path filters can be long
-    // ("Comp\Layer\Transform\Position") so the cap is generous.
+    // Cap so a runaway paragraph after @ doesn't keep the picker open. Generous
+    // because path filters get long ("Comp\Layer\Transform\Position").
     if (query.length > 200) {
       if (Picker.isOpen()) Picker.close();
       state.activeMention = null;
@@ -981,9 +919,8 @@
     Picker.setFilter(query);
   }
 
-  // Build the visible label for the chip: "@Comp\Layer\Section\Property" —
-  // every nesting level is split by `\` including the section/property
-  // boundary (which AE's internal propertyPath syntax expresses with `.`).
+  // Visible chip label "@Comp\Layer\…": every nesting level split by `\`,
+  // including the section/property boundary AE's propertyPath writes with `.`.
   function buildChipLabel(refData) {
     if (!refData || !refData.t) return '';
     if (refData.t === 'comp')  return '@' + refData.compName;
@@ -1025,12 +962,9 @@
       return;
     }
 
-    // Atomic chip: contenteditable=false makes the browser treat the span as
-    // one indivisible unit. The caret cannot enter the chip's interior, mouse
-    // selection snaps over the whole chip, and backspace/delete on its edge
-    // removes it in a single keystroke. Surrounding text stays fully editable.
-    // No more empty-span-with-purple-formatting-context bugs — there's nothing
-    // for the caret to get stuck inside.
+    // Atomic chip: contenteditable=false makes the span indivisible — caret
+    // can't enter it, selection snaps over it, backspace removes it whole.
+    // Surrounding text stays editable.
     var chip = document.createElement('span');
     chip.className = 'mention-chip';
     chip.contentEditable = 'false';
@@ -1075,7 +1009,6 @@
       return;
     }
     if (node.tagName === 'BR') { out.push('\n'); return; }
-    // Element — recurse children.
     for (var i = 0; i < node.childNodes.length; i++) {
       walkText(node.childNodes[i], mode, out);
     }
@@ -1083,10 +1016,9 @@
     if (node.tagName === 'DIV' || node.tagName === 'P') out.push('\n');
   }
 
-  // Claude-facing expansion of a chip ref. The structured strings carry
-  // enough addressing data (compIndex, layerIndex, layerId, propertyPath,
-  // matchName) for Claude to call mutation tools directly — no follow-up
-  // ae_get_comp_info / ae_get_layer_info needed.
+  // Claude-facing chip expansion. Carries full addressing (compIndex,
+  // layerIndex, layerId, …) so Claude can call mutation tools directly —
+  // no follow-up ae_get_comp_info / ae_get_layer_info needed.
   function expandChipRef(ref) {
     if (!ref || !ref.t) return '';
     if (ref.t === 'comp') {
@@ -1368,7 +1300,6 @@
     var pop = document.createElement('div');
     pop.className = 'vision-popover plus-popover';
 
-    // Header: label on the left, manual % field filling the space on the right.
     var head = document.createElement('div');
     head.className = 'vision-q-head';
 
@@ -1384,16 +1315,14 @@
     head.appendChild(qCustom);
     pop.appendChild(head);
 
-    // Photoshop-style drag slider replacing the preset buttons.
     var slider = document.createElement('input');
     slider.type = 'range';
     slider.min = '1'; slider.max = '100'; slider.step = '1';
     slider.className = 'vision-q-slider';
     pop.appendChild(slider);
 
-    // Single source of truth: clamp to 1..100, mirror to field + slider
-    // (skipping the control the edit came from so typing isn't clobbered),
-    // and repaint the slider fill via the --pct custom property.
+    // Clamp to 1..100, mirror to field + slider (skipping the origin control so
+    // typing isn't clobbered), repaint slider fill via the --pct property.
     function setQuality(v, from) {
       v = Math.round(v);
       if (!isFinite(v)) return;
@@ -1455,19 +1384,17 @@
     clearText: clearText,
     getModelId:    function () { return state.modelId; },
     getModelLabel: function () { return state.modelLabel; },
-    // Returns the effort level only if thinking is enabled AND the model supports it,
-    // else null (caller skips passing --effort).
+    // Effort level only if thinking is on AND the model supports it, else null
+    // (caller then skips --effort).
     getEffort: function () {
       if (!state.thinkingEnabled) return null;
       if (effortsForModel(state.modelId).length === 0) return null;
       return state.effortLevel;
     },
-    // Attachments queued for the next message. Caller reads via getAttachments(),
-    // sends, then calls clearAttachments() to reset the composer UI.
     getAttachments: function () { return state.attachments.slice(); },
     clearAttachments: attachClear,
-    // Stage 9 — user-facing text (chips as @-labels) vs Claude-facing text
-    // (chips expanded into structured references with full addressing info).
+    // Display = chips as @-labels; structured = chips expanded into Claude-ready
+    // references with full addressing.
     getDisplayText:    getDisplayText,
     getStructuredText: getStructuredText,
     hasMentions:       function () {

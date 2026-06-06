@@ -1,6 +1,5 @@
-// Markdown renderer for assistant messages. Uses marked + DOMPurify.
-// Streaming-safe: re-parses on every delta; an unclosed ``` mid-stream gets
-// a synthetic closer so the rest of the message doesn't render as code.
+// Markdown renderer (marked + DOMPurify). Streaming-safe: an unclosed ```
+// mid-stream gets a synthetic closer so the rest doesn't render as code.
 (function (global) {
   'use strict';
 
@@ -11,9 +10,8 @@
 
   global.marked.setOptions({ gfm: true });
 
-  // Force every <a> to open externally. Click delegate in chat.js routes
-  // these through cep.util.openURLInDefaultBrowser instead of letting the
-  // panel webview try to navigate.
+  // Force <a> external; click delegate in chat.js routes via
+  // cep.util.openURLInDefaultBrowser instead of navigating the webview.
   global.DOMPurify.addHook('afterSanitizeAttributes', function (node) {
     if (node.tagName === 'A') {
       node.setAttribute('target', '_blank');

@@ -1,11 +1,8 @@
-// Attachments storage + content-block builder. Two responsibilities:
-//   1. Read HTML5 File objects → produce Anthropic content blocks for the CLI.
-//   2. Copy files to disk under <PLUGIN_DATA_DIR>/attachments/<chatId>/<msgId>/
-//      so previews survive panel reload, and the user can re-open them via
-//      double-click in chat history.
-//
-// The attachments live OUTSIDE chat_store (which is localStorage-backed). The
-// store only holds lightweight metadata + a relative path to disk.
+// Attachments storage + content-block builder:
+//   1. Read HTML5 File objects → Anthropic content blocks for the CLI.
+//   2. Copy files to <PLUGIN_DATA_DIR>/attachments/<chatId>/<msgId>/ so previews
+//      survive panel reload and can be re-opened from chat history.
+// Files live OUTSIDE chat_store (localStorage); chat_store keeps only metadata + a path.
 (function (global) {
   'use strict';
 
@@ -28,7 +25,6 @@
     });
   }
 
-  // ArrayBuffer → base64 via byte-string + btoa. CEF has both.
   function ab2base64(ab) {
     var bytes = new Uint8Array(ab);
     // Chunk to avoid String.fromCharCode call-stack overflow on big files.
@@ -40,21 +36,18 @@
     return btoa(bin);
   }
 
-  // Decode bytes as UTF-8 text. Used for text-like attachments (txt/md/json/csv/yaml).
   function ab2text(ab) {
     return new TextDecoder('utf-8').decode(new Uint8Array(ab));
   }
 
-  // Sanitise filename for disk persistence — strip path separators, weird chars.
+  // Strip path separators / unsafe chars before writing to disk.
   function safeName(name) {
     return String(name || 'file').replace(/[^a-zA-Z0-9._\-]/g, '_').slice(0, 120);
   }
 
-  // Build Anthropic content blocks from the user text + attachments. Returns a
-  // Promise resolving to an array suitable as the `content` field of a user
-  // message in `--input-format stream-json`. Order: attachments first, then text
-  // (Claude reads top-down, so text-with-context tends to interpret better
-  // when the references precede the question).
+  // Build Anthropic content blocks (the `content` field of a user message in
+  // `--input-format stream-json`). Order: attachments first, then text — Claude
+  // reads top-down, so references before the question interpret better.
   function buildContentBlocks(text, attachments) {
     var blockPromises = attachments.map(function (att) {
       return readArrayBuffer(att.file).then(function (ab) {
@@ -78,8 +71,7 @@
             }
           };
         }
-        // Text-like — embed as a text block with file-name header so Claude
-        // knows where the content came from.
+        // Text-like — embed with a file-name header so Claude knows the source.
         var decoded = ab2text(ab);
         return {
           type: 'text',
@@ -88,17 +80,14 @@
       });
     });
     return Promise.all(blockPromises).then(function (blocks) {
-      // Append the user's actual text last (after file context).
       if (text && text.length > 0) blocks.push({ type: 'text', text: text });
       else if (blocks.length > 0) blocks.push({ type: 'text', text: '' });
       return blocks;
     });
   }
 
-  // Persist attachments under attachments/<chatId>/<msgId>/<filename>.
-  // Returns Promise<array> of metadata objects ready to embed in the chat
-  // message (no File references, just plain JSON).
-  //   {name, type, size, kind, path, thumb?}
+  // Persist under attachments/<chatId>/<msgId>/<filename>. Returns Promise<array>
+  // of plain-JSON metadata (no File refs): {name, type, size, kind, path, thumb?}.
   function persist(chatId, msgId, attachments) {
     if (!chatId || !msgId) return Promise.resolve([]);
     var targetDir = path.join(BASE_DIR, chatId, msgId);
@@ -115,7 +104,7 @@
           kind:  att.kind,
           path:  diskPath,
           thumb: att.thumb || null,
-          imgW:  att.imgW || null,   // null for non-images
+          imgW:  att.imgW || null,
           imgH:  att.imgH || null
         };
       });
@@ -135,37 +124,32 @@
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
   }
 
-  // Open a file using the system's default associated app. Windows: `start`.
-  // Used for PDFs (we don't want to bundle a PDF viewer).
+  // Open via the system's default app (Windows `start`). Used for PDFs to avoid
+  // bundling a viewer.
   function openInSystem(filePath) {
     if (!filePath) return;
     var cp = cep_node.require('child_process');
-    // Quoted path; empty-string title arg keeps `start` happy on Windows.
+    // Empty-string title arg keeps `start` happy on Windows when the path is quoted.
     cp.exec('start "" "' + filePath.replace(/"/g, '') + '"', { windowsHide: true }, function () {});
   }
 
-  // Read a persisted text file from disk (synchronous — caller uses for modal).
+  // Synchronous read of a persisted text file (used by the preview modal).
   function readTextFile(filePath) {
     try { return fs.readFileSync(filePath, 'utf8'); }
     catch (e) { return '[не удалось прочитать файл: ' + (e && e.message || e) + ']'; }
   }
 
-  // In-panel preview modal. Accepts EITHER a composer-side attachment with
-  // a transient HTML5 File ref (`att.file`) OR a persisted one from chat
-  // history with a disk path (`att.path`). Image → lightbox, text → modal,
-  // PDF → openInSystem (only when persisted; pre-send PDF preview skipped).
+  // In-panel preview modal. Accepts either a composer-side attachment with a
+  // transient HTML5 File ref (`att.file`) or a persisted one with a disk path
+  // (`att.path`). Image → lightbox, text → modal, PDF → openInSystem.
   function openPreview(att) {
     if (!att) return;
-    // Empty files (0 bytes) — silently do nothing. Mostly affects text files
-    // (you CAN attach an empty .txt) but applies to any kind: there's nothing
-    // to preview.
+    // Empty files (0 bytes): nothing to preview.
     if (typeof att.size === 'number' && att.size === 0) return;
     if (att.kind === 'pdf') {
-      // Persisted attachment → open straight from the chat's folder on disk.
       if (att.path) { openInSystem(att.path); return; }
-      // Pre-send (composer) PDF → no disk path yet. Spill the File into a tmp
-      // file so the system viewer has something to open. Tmp persists for the
-      // session; OS cleans it up eventually.
+      // Composer PDF has no disk path yet — spill the File to a tmp file so the
+      // system viewer has something to open.
       if (att.file) {
         var tmpDir = path.join(Config.PLUGIN_DATA_DIR, 'tmp');
         ensureDir(tmpDir);
@@ -203,14 +187,13 @@
       card.appendChild(closeBtn);
       var img = document.createElement('img');
       if (att.file) {
-        // Composer-side: pre-persist. Use blob URL — full resolution, instant.
+        // Composer-side: blob URL gives full resolution instantly.
         img.src = URL.createObjectURL(att.file);
       } else if (att.path) {
         img.src = 'file:///' + String(att.path).replace(/\\/g, '/');
       }
       card.appendChild(img);
     } else {
-      // text — modal with monospace body.
       var head = document.createElement('div');
       head.className = 'att-preview__head';
       var title = document.createElement('span');

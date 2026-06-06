@@ -36,7 +36,7 @@
     // Probe-порядок: индекс null означает «зарезолвить через `where claude` в рантайме».
     PROBE_PATHS: [
       BUNDLED_CLAUDE,
-      null, // where claude
+      null,
       path.join(os.homedir(), '.local', 'bin', 'claude.exe'),
       path.join(APPDATA, 'npm', 'claude.cmd')
     ],

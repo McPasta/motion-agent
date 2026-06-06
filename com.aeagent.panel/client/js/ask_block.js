@@ -5,7 +5,7 @@
      window.AEAgentAskBlock.render(container, config)
    Config:
      {
-       type: 'single' | 'multi' | 'rank',  // multi/rank — TODO
+       type: 'single' | 'multi' | 'rank',
        title: string,
        options: [{ id, label }],
        allowOther: boolean,        // default true
@@ -67,7 +67,7 @@
     return s;
   }
   function iconCornerEnter() {
-    /* placeholder — empty span, no visible marker */
+    /* empty span, no visible marker */
     return document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   }
   function iconCheck() {
@@ -110,7 +110,6 @@
 
     function movePill(targetBtn) {
       if (!targetBtn) return;
-      // measure relative to bar
       var x = targetBtn.offsetLeft;
       var w = targetBtn.offsetWidth;
       pill.style.width = w + 'px';
@@ -140,15 +139,13 @@
       })(tabs[i]);
     }
 
-    // initial pill placement after layout
+    // initial pill placement after layout, without animating the first jump
     requestAnimationFrame(function () {
       var active = bar.querySelector('.ask-tab.is-active') || btns[0];
-      // disable transition for initial jump
       var prev = pill.style.transition;
       pill.style.transition = 'none';
       movePill(active);
-      // force reflow then restore transition
-      void pill.offsetWidth;
+      void pill.offsetWidth; // force reflow before restoring transition
       pill.style.transition = prev;
     });
 
@@ -167,10 +164,9 @@
       if (cfg.onClose) cfg.onClose();
     });
 
-    // Header: tabs (or title) on the left, close on the right. Title gets
-    // pushed out of the header into the root via appendChild move semantics
-    // when the same node is referenced again in rootChildren below — that's
-    // how the original design lays the title on its own row under the header.
+    // Header: tabs (or title) on the left, close on the right. In tabs mode the
+    // title node is moved out of the header into its own root row via appendChild
+    // when referenced again in rootChildren below.
     var header;
     var tabsApi = null;
     var titleEl = null;
@@ -185,7 +181,6 @@
       header = el('div', { 'class': 'ask-block__header' }, [titleEl, closeBtn]);
     }
 
-    // Body slot — content (single/multi/rank or empty placeholder)
     var bodySlot = el('div', { 'class': 'ask-block__body' });
 
     var optionsSlot = el('div', { 'class': 'ask-block__options', 'role': 'listbox' });
@@ -217,8 +212,6 @@
     var footer = el('div', { 'class': 'ask-block__footer' },
       [otherWrap, sendBtn].filter(Boolean));
 
-    // No-tabs: title lives INSIDE the header next to close (single top row).
-    // Tabs: tabs + close in the header, title sits on its own row below.
     var rootChildren = (cfg.tabs && cfg.tabs.length)
       ? [header, titleEl, bodySlot, footer]
       : [header, bodySlot, footer];
@@ -235,8 +228,7 @@
       otherInput: otherInput,
       skipBtn: sendBtn,                 // legacy field name kept for callers
       tabs: tabsApi,
-      // Populated by per-type renderers; default returns no answer.
-      getAnswer: function () { return null; },
+      getAnswer: function () { return null; }, // replaced by per-type renderers
       updateFooter: function () {}      // installed by attachFooter
     };
   }
@@ -248,8 +240,6 @@
     var selectedId = null;
     var rows = [];
 
-    // The renderer only tracks selection state; the actual submission
-    // happens when the user clicks the Send button (wired in attachFooter).
     shell.getAnswer = function () {
       var otherText = shell.otherInput ? shell.otherInput.value.trim() : '';
       if (otherText) return { type: 'single', value: null, other: otherText };
@@ -257,15 +247,14 @@
       return null;
     };
 
-    // Called by the footer when the user types in "Other" — clears tile
-    // selection so the visual state matches what the answer will be.
+    // Typing in "Other" clears tile selection (exclusive choice).
     shell.clearVisualSelection = function () {
       selectedId = null;
       for (var i = 0; i < rows.length; i++) rows[i].classList.remove('is-selected');
     };
 
     function commitSelection(id, rowEl) {
-      // Selecting a tile clears the "Other" text — exclusive choice.
+      // Selecting a tile clears "Other" text — exclusive choice.
       if (shell.otherInput && shell.otherInput.value) shell.otherInput.value = '';
       selectedId = id;
       for (var i = 0; i < rows.length; i++) {
@@ -285,12 +274,10 @@
       (function (opt, idx) {
         var num = el('span', { 'class': 'ask-option__num', text: String(idx + 1) });
 
-        // Label row: text + optional "★" recommended marker (icon only).
         var labelText = el('span', { 'class': 'ask-option__label', text: opt.label });
         var labelRowChildren = [labelText];
         if (opt.recommended) {
-          // Reuse the panel's existing tooltip pattern (.tt-wrap / .tt, with
-          // .tt-left to make the bubble pop out on the LEFT of the star).
+          // Panel tooltip pattern: .tt-wrap/.tt; .tt-left pops the bubble left of the star.
           // i18n: tooltip text — нужно будет менять под язык юзера.
           labelRowChildren.push(el('span', { 'class': 'tt-wrap tt-left' }, [
             el('span', {
@@ -303,7 +290,6 @@
         }
         var labelRow = el('span', { 'class': 'ask-option__labelrow' }, labelRowChildren);
 
-        // Main column: label row + optional description below.
         var mainChildren = [labelRow];
         if (opt.description) {
           mainChildren.push(el('span', {
@@ -335,7 +321,7 @@
       })(opts[i], i);
     }
 
-    /* digit shortcuts — but not while user is typing in an input */
+    /* digit shortcuts — but not while typing in an input */
     shell.root.addEventListener('keydown', function (e) {
       var t = e.target;
       var tag = t && t.tagName;
@@ -347,7 +333,6 @@
       }
     });
 
-    // Sync button state on (re)populate.
     shell.updateFooter();
   }
 
@@ -522,7 +507,7 @@
           row.style.transform = '';
         }
       }
-      // Re-anchor the dragged row visually to where the cursor still is.
+      // Re-anchor the dragged row to where the cursor still is.
       updateDragVisual(currentClientY);
     }
 
@@ -707,9 +692,8 @@
         return merged;
       }
 
-      // Build shell once. We then build all tab bodies up front and toggle
-      // their visibility on tab change — that way each tab keeps its own
-      // selection state across switches (no resetting).
+      // All tab bodies are built up front and toggled by visibility, so each tab
+      // keeps its own selection state across switches.
       var pendingSwitch = null;
       var firstMerged = mergedFor(activeId);
       firstMerged.onTabChange = function (id) {
@@ -718,8 +702,7 @@
       var shell = buildShell(firstMerged);
       if (shell.titleEl) shell.titleEl.textContent = firstMerged.title || '';
 
-      // The shell's default optionsSlot is unused in tabs mode — replace with
-      // per-tab bodies.
+      // Tabs mode replaces the shell's default optionsSlot with per-tab bodies.
       while (shell.bodySlot.firstChild) shell.bodySlot.removeChild(shell.bodySlot.firstChild);
 
       attachFooter(shell, firstMerged);
@@ -755,8 +738,7 @@
         })(ti);
       }
 
-      // Aggregate answers across all tabs — Send button enables only when
-      // every tab has a valid answer.
+      // Send enables only when every tab has a valid answer.
       shell.getAnswer = function () {
         var answers = [];
         for (var i = 0; i < cfg.tabs.length; i++) {
@@ -785,10 +767,9 @@
         var m = mergedFor(id);
         if (shell.titleEl) shell.titleEl.textContent = m.title || '';
 
-        // Old height before swapping — for height transition.
-        var oldH = shell.bodySlot.offsetHeight;
+        var oldH = shell.bodySlot.offsetHeight; // captured before swap for height transition
 
-        // Swap visibility (old vanishes instantly; new will slide+fade in).
+        // Old vanishes instantly; new slides+fades in.
         for (var k in tabBodies) {
           if (Object.prototype.hasOwnProperty.call(tabBodies, k)) {
             tabBodies[k].style.display = (k === id) ? '' : 'none';
@@ -803,8 +784,8 @@
           newBody.classList.add('ask-tab-body--enter-' + dir);
         }
 
-        // Inline height transition + clip overflow during the swap so the
-        // sliding body doesn't visually leak past the block.
+        // Animate height + clip overflow during the swap so the sliding body
+        // doesn't leak past the block.
         var newH = shell.bodySlot.scrollHeight;
         shell.bodySlot.classList.add('is-transitioning');
         var SLIDE_MS = 200;
@@ -864,8 +845,7 @@
 
     if (shell.otherInput) {
       shell.otherInput.addEventListener('input', function () {
-        // Typing in "other" overrides any tile selection — clear the visual
-        // pick so the UI matches what will be submitted.
+        // Typing in "other" overrides any tile selection — clear the visual pick.
         if (shell.otherInput.value.trim() && shell.clearVisualSelection) {
           shell.clearVisualSelection();
         }

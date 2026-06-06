@@ -1,6 +1,4 @@
-// CSInterface-обёртка: глобальный инстанс + промис-evalScript + вызов диспатчера bridge.jsx.
-// Все методы из bridge.jsx вызываются через AEAgentCs.call(method, args)
-// и возвращают распарсенные data (или throw на ошибке).
+// CSInterface-обёртка: промис-evalScript + вызов диспатчера bridge.jsx через AEAgentCs.call().
 (function (global) {
   'use strict';
 
@@ -13,7 +11,6 @@
     console.log.apply(console, args);
   }
 
-  // Возвращает Promise<string> — сырой результат evalScript.
   function evalScript(code) {
     return new Promise(function (resolve, reject) {
       cs.evalScript(code, function (raw) {
@@ -25,11 +22,10 @@
     });
   }
 
-  // Вызов aeagent_call(method, argsJson, isMutation) с авто-сериализацией args
-  // и парсингом ответа. isMutation === true → bridge оборачивает в beginUndoGroup.
+  // isMutation === true → bridge оборачивает вызов в beginUndoGroup.
   function call(method, args, isMutation) {
     var argsJson = (args === undefined || args === null) ? '' : JSON.stringify(args);
-    // Эскейп для вставки в JSX-литерал (одинарные кавычки).
+    // Эскейп для вставки в одинарные кавычки JSX-литерала.
     var escaped = argsJson
       .replace(/\\/g, '\\\\')
       .replace(/'/g, "\\'")

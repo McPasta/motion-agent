@@ -1,16 +1,12 @@
-// Per-text-step typewriter. Buffers incoming stream chunks into a queue and
-// reveals characters one-by-one at a fixed cadence so the agent's prose
-// doesn't appear in jumpy blocks. Pauses after sentence-ending punctuation
-// (. ! ?) and paragraph breaks (\n\n) for a more natural rhythm.
+// Per-text-step typewriter: buffers stream chunks into a queue and reveals
+// characters at a fixed cadence, pausing after sentence punctuation and
+// paragraph breaks for a natural rhythm.
 //
-// Markdown is re-rendered on every reveal — DOM may briefly jump on
-// unclosed `**` / table syntax mid-stream; that's accepted, the final
-// render is correct.
+// Markdown re-renders on every reveal — DOM may briefly jump on unclosed `**`
+// / table syntax mid-stream; accepted, the final render is correct.
 //
-// If the upstream stream finishes before the queue is drained, the timer
-// keeps ticking at the same cadence (we don't speed up to catch up — that
-// would defeat the visual effect). The user just sees the text "type out"
-// for a moment after the agent's logical completion.
+// Cadence never speeds up to catch up after the upstream stream ends (would
+// defeat the visual effect), so text keeps typing out past logical completion.
 (function (global) {
   'use strict';
 
@@ -44,23 +40,20 @@
     this._render();
   }
 
-  // Append more text to the queue. Restarts the tick loop if it was idle.
   TextStreamer.prototype.push = function (text) {
     if (!text || this.finished) return;
     this.queue += text;
     this._kick();
   };
 
-  // Signal that no more chunks will arrive. The remaining queue still ticks
-  // out at the normal cadence; cursor disappears once everything is shown.
+  // No more chunks coming; remaining queue still ticks out at normal cadence.
   TextStreamer.prototype.done = function () {
     this.streamEnded = true;
     this._kick();
   };
 
-  // Hard stop — used by user-cancellation. Drop the remaining queue
-  // entirely (no more reveal), freeze the text at the current shown state,
-  // remove the cursor. Different from flush() which still shows everything.
+  // Hard stop (user-cancel): drop remaining queue, freeze at current shown
+  // state. Unlike flush(), does NOT reveal the rest.
   TextStreamer.prototype.abort = function () {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.queue = '';
@@ -69,8 +62,7 @@
     this._render();
   };
 
-  // Skip the typewriter — used by history replay so finalised turns render
-  // instantly without waiting for a fake "typing" animation.
+  // Skip the typewriter (history replay): reveal everything instantly.
   TextStreamer.prototype.flush = function () {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.shown += this.queue;
@@ -81,10 +73,8 @@
     if (this.onDone) this.onDone();
   };
 
-  // Drop text into `shown` instantly WITHOUT marking the streamer finished.
-  // Used when rebuilding a live turn from store on chat-switch: past text
-  // appears immediately, but the cursor stays and subsequent push() calls
-  // continue typing animation from there.
+  // Reveal text instantly WITHOUT finishing the streamer — rebuilding a live
+  // turn on chat-switch: cursor stays, later push() continues animating.
   TextStreamer.prototype.seed = function (text) {
     if (!text) return;
     this.shown += text;
@@ -100,9 +90,7 @@
     return this.finished;
   };
 
-  // Accumulating onDone subscriber — caller can attach a callback that fires
-  // after the queue is fully drained. If the streamer has already finished
-  // by the time we subscribe, the cb is fired synchronously.
+  // Chainable onDone subscriber; fires synchronously if already finished.
   TextStreamer.prototype.setOnDone = function (cb) {
     if (!cb) return;
     if (this.finished) {
@@ -133,10 +121,9 @@
     if (this.queue.length === 0) {
       if (this.streamEnded) {
         this.finished = true;
-        this._render();   // re-render without cursor
+        this._render();
         if (this.onDone) this.onDone();
       }
-      // else: idle until next push()
       return;
     }
     var ch = this.queue.charAt(0);
@@ -144,16 +131,15 @@
     this.queue = this.queue.slice(1);
     this._render();
 
-    // Decide pause length based on what we just printed.
+    // Pause length depends on the char just printed; punctuation only counts
+    // as end-of-clause when followed by whitespace/newline/end (not mid-token).
     var delay = this.intervalMs;
     var nextCh = this.queue.charAt(0);
     if (ch === '\n' && nextCh === '\n') {
       delay = this.pauseParaMs;
     } else if (ch === '.' || ch === '!' || ch === '?') {
-      // Only pause at end-of-sentence: next char is whitespace, newline, or end.
       if (!nextCh || nextCh === ' ' || nextCh === '\n') delay = this.pauseSentenceMs;
     } else if (ch === ',' || ch === ';' || ch === ':') {
-      // Tiny breath after a clause separator.
       if (!nextCh || nextCh === ' ' || nextCh === '\n') delay = Math.max(this.intervalMs, 40);
     }
     this._scheduleNext(delay);

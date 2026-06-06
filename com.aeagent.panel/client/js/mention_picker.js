@@ -1,27 +1,14 @@
-// @-mention picker for the composer.
+// @-mention picker for the composer. User types '@' → composer.js opens this
+// picker above the composer, showing an inline tree of project structure
+// (comps → layers) mirroring AE's Project panel + Timeline twirl model.
 //
-// User types '@' in the contenteditable input → composer.js opens this picker
-// anchored just above the composer. Picker shows an inline tree of project
-// structure (comps → layers → property sections → properties / effects /
-// effect parameters) mirroring AE's Project panel + Timeline twirl model.
+// Tree is fetched lazily via getMentionTree (one bulk call on open: every
+// CompItem + its layers, basic info only).
 //
-// Data is fetched lazily:
-//   - getMentionTree (panel-internal bridge call) — one bulk call on open,
-//     returns every CompItem + its layers (basic info only).
-//   - getLayerInfo with all `include` flags — called on first expansion of a
-//     layer, gives the layer's section tree (Transform/Effects/Masks/...).
-//
-// Filter (chars user types after '@'): tree stays, non-matching rows hide.
-// Ancestors of a match stay visible and auto-expand so the user can see where
-// the match lives. Filter works on currently-loaded names (comp + layer); to
-// filter by property name the user must expand that layer first.
-//
-// Selecting a row inserts a chip into the composer with the full path as its
-// visible text and the addressing payload (compIndex/layerIndex/layerId/
-// propertyPath/effectIndex/matchName) packed into a `data-mref` JSON blob.
-// Composer.js expands those chips into structured strings on send so Claude
-// gets enough addressing info to call mutation tools directly without first
-// calling ae_get_comp_info / ae_get_layer_info.
+// Filter hides non-matching rows; ancestors of a match stay visible and
+// auto-expand. Selecting a row hands row.data to the composer, which builds a
+// chip whose data-mref payload carries enough addressing info for Claude to
+// call mutation tools directly without first inspecting the comp/layer.
 (function (global) {
   'use strict';
 
@@ -43,9 +30,7 @@
     inputEl:        null     // contenteditable
   };
 
-  // Resolve expansion state. Returns explicit user choice if present,
-  // otherwise the supplied default. Active comp gets a default of true so
-  // its layers show as soon as the picker opens — user can still collapse it.
+  // Explicit user choice wins; otherwise fall back to defaultVal.
   function isExpanded(key, defaultVal) {
     if (Object.prototype.hasOwnProperty.call(state.expanded, key)) return !!state.expanded[key];
     return !!defaultVal;
@@ -74,13 +59,6 @@
     return String(name || '').toLowerCase().indexOf(state.filter) >= 0;
   }
 
-  // Path-aware filter (Stage 9 pile #8). Filter is split on '\' into
-  // segments — segments[0] filters layer level, segments[1] filters section
-  // level, segments[2+] filter property nesting levels. An empty segment
-  // matches every name at that level (so '@Layer\' shows all sections of
-  // the matched layer); a non-empty segment narrows by substring case-
-  // insensitive. A row at depth D consults segments[D-1] (comp = D0 is
-  // always shown). Rows are expanded only when a deeper segment exists.
   function pathSegMatch(name, query) {
     if (!query) return true;
     return String(name || '').toLowerCase().indexOf(String(query).toLowerCase()) >= 0;
@@ -88,38 +66,33 @@
 
   function pushRow(out, row) { out.push(row); return out.length - 1; }
 
-  // Walk the cached tree and produce a flat list of rows visible right now.
-  // Three modes:
-  //   - filter empty: user-controlled tree expansion via twirl chevrons.
-  //   - simple filter (legacy): substring match with forceShow propagation.
-  //   - path-aware filter (Stage 9 pile #8): segments[N-1] targets depth N.
+  // Walk the cached tree into a flat list of currently-visible rows. Three
+  // modes: empty filter (manual twirl expansion); single-segment filter (deep
+  // substring search with ancestor auto-expand); path-aware filter (a '\' was
+  // typed — each segment targets one depth, see buildRowsPathAware).
   function buildRows() {
     var rows = [];
     if (!state.tree) return rows;
 
-    // Path-aware (depth-by-depth) only kicks in once the user typed a '\'.
-    // Single-segment filter falls through to legacy buildRows so it can do a
-    // deep search across the whole tree (recursing into precomps), with the
-    // matched layer's ancestor chain auto-expanded.
+    // Path-aware mode only kicks in once a '\' is typed; a single segment
+    // falls through here so it can deep-search the whole tree.
     if (state.filterActive && state.filterSegments.length > 1) {
       return buildRowsPathAware();
     }
 
     var hasFilter = !!state.filter;
 
-    // Filter rule (Stage 9 pile #3): when a node matches, its entire subtree
-    // is shown unfiltered — descendants don't have to also match. Implemented
-    // by propagating forceShow down the recursion.
+    // When a node matches, its whole subtree shows unfiltered — propagated via
+    // forceShow down the recursion.
     function emitLayer(comp, layer, depth, prefixKey, forceShow) {
-      // prefixKey lets a precomp expansion build a layer-row inside the
-      // parent layer's key namespace (so the same source comp can be opened
-      // independently in different parents without state collision).
+      // prefixKey namespaces a precomp's inner layer-rows under the parent
+      // layer's key, so the same source comp can be opened independently in
+      // different parents without state collision.
       var keyBase = prefixKey || ('c:' + comp.id);
       var key = keyBase + '/l:' + layer.index;
       var compInfo = { id: comp.id, itemIndex: comp.itemIndex, name: comp.name };
-      // Only precomp layers expand — to show their inner layers. Regular
-      // layers are terminal (the picker is layer-level only; deeper property
-      // tagging is intentionally out of scope to keep the UX simple).
+      // Only precomp layers expand (to show inner layers). Regular layers are
+      // terminal — the picker is layer-level only, no deeper property tagging.
       var hasChildren = !!(layer.isPrecomp && layer.sourceCompId != null);
       var matched = forceShow || matchFilter(layer.name);
 
@@ -151,11 +124,10 @@
 
       var anyChildMatch = false;
       var childForce = forceShow || (hasFilter && matchFilter(layer.name));
-      // Precomp drill-down: directly inline the source comp's layers. When
-      // there's a filter active we ALWAYS recurse into every precomp — the
-      // match might live deep inside one whose own name doesn't match. The
-      // post-recursion rollback drops branches where nothing matched, so we
-      // only keep ancestors on the path to a hit.
+      // Precomp drill-down: inline the source comp's layers. With a filter we
+      // ALWAYS recurse into every precomp (match may be deep inside one whose
+      // name doesn't match); the post-recursion rollback below drops branches
+      // with no hit, keeping only ancestors on the path to a match.
       if (hasChildren && (row.expanded || hasFilter || childForce)) {
         var srcComp = findCompById(layer.sourceCompId);
         if (srcComp) {
@@ -186,9 +158,8 @@
         label:     comp.name,
         hasChildren: hasChildren,
         isActive:  isActive,
-        // Active comp opens by default — user lands on layers of the comp
-        // they're currently working in, not a top-level list of every comp.
-        // Explicit collapses still win (state.expanded[key] = false).
+        // Active comp opens by default so the user lands on its layers;
+        // explicit collapses still win.
         expanded:  isExpanded(key, isActive),
         data: {
           t: 'comp',
@@ -214,9 +185,8 @@
       return matched || anyChildMatch;
     }
 
-    // "Другие композиции" — collapsible bucket holding every comp that
-    // ISN'T the active one. Keeps the picker focused on the current comp
-    // by default; the bucket can be expanded for cross-comp references.
+    // Collapsible bucket holding every non-active comp — keeps the picker
+    // focused on the current comp, expandable for cross-comp references.
     function emitOtherCompsGroup(otherComps, depth) {
       if (otherComps.length === 0) return false;
       var key = 'group:otherComps';
@@ -273,16 +243,10 @@
     return null;
   }
 
-  // Path-aware filter mode — used when state.filterActive is true. Each
-  // tree level consults its corresponding filterSegment:
-  //   depth 1 (layer)         → segments[0]
-  //   depth 2 (section)       → segments[1]
-  //   depth 3+ (property)     → segments[2..]
-  // A non-empty segment narrows by substring match; an empty segment
-  // (typical after a trailing '\') matches everything at that level.
-  // A row is rendered "expanded" (so the recursion can reach children)
-  // when a deeper segment exists in the filter; otherwise it stays
-  // collapsed even if its name matched.
+  // Path-aware filter mode. A row at depth D consults filterSegments[D-1]
+  // (depth 0 comp is always shown): non-empty segment narrows by substring,
+  // empty segment (after a trailing '\') matches everything at that level. A
+  // row renders "expanded" only when a deeper segment exists.
   function buildRowsPathAware() {
     var rows = [];
     var segs = state.filterSegments;
@@ -298,26 +262,23 @@
     function isLastSeg(depth) {
       return (depth - 1) === segs.length - 1;
     }
-    // Skip-expand when we're past the last segment.
     function shouldExpand(depth) {
       return !isLastSeg(depth);
     }
 
     function emitFL(comp, layer, depth, prefixKey) {
       var query = segQuery(depth);
-      // Within the filter span (filter has a segment for this depth) — filter
-      // by name. Beyond the filter span (deeper than the user typed) — show
-      // everything unfiltered. This lets the user pick a precomp by name and
-      // then drill into ALL of its inner layers, not just the ones whose name
-      // happens to match the same query.
+      // Within the filter span (a segment exists for this depth): filter by
+      // name. Beyond it (deeper than the user typed): show everything, so
+      // picking a precomp by name drills into ALL its inner layers.
       var inFilterSpan = (query !== null);
       if (inFilterSpan && !pathSegMatch(layer.name, query)) return;
       var keyBase = prefixKey || ('c:' + comp.id);
       var key = keyBase + '/l:' + layer.index;
       var compInfo = { id: comp.id, itemIndex: comp.itemIndex, name: comp.name };
       var isPrecompKid = !!(layer.isPrecomp && layer.sourceCompId != null);
-      // Auto-expand only when we're still inside the filter span AND there's
-      // a deeper segment to consume. Past the filter span — twirl/manual only.
+      // Auto-expand only inside the filter span with a deeper segment to
+      // consume; past the span, manual twirl only.
       var autoExpand = inFilterSpan && !isLastSeg(depth) && isPrecompKid;
       var expand = isPrecompKid && (autoExpand || isExpanded(key, false));
       pushRow(rows, {
@@ -354,8 +315,8 @@
     }
 
     if (activeComp) {
-      // Active comp at depth 0 — always shown + always expanded so the
-      // user-typed path navigates relative to it.
+      // Active comp at depth 0 — always shown + expanded so the typed path
+      // navigates relative to it.
       pushRow(rows, {
         key:         'c:' + activeComp.id,
         depth:       0,
@@ -428,9 +389,8 @@
     els.empty   = empty;
     els.loading = loading;
 
-    // Click handling — delegate via event.target walking up to a row.
     p.addEventListener('mousedown', function (e) {
-      // Prevent stealing focus from contenteditable — we want caret to stay.
+      // Keep caret in the contenteditable — don't steal focus.
       e.preventDefault();
     });
     list.addEventListener('click', function (e) {
@@ -493,27 +453,23 @@
     label.textContent = row.label;
     div.appendChild(label);
 
-    // Twirl sits RIGHT AFTER the label (next to the last character of
-    // the name) with the row's natural gap. Closed = '<' (left arrow);
-    // .open rotates -90° so it points DOWN. Namespaced 'is-empty' —
-    // bare 'empty' collides with a global utility class used elsewhere.
+    // 'is-empty' (not bare 'empty', which collides with a global utility
+    // class) marks leaf rows; .open rotates the chevron to point down.
     var twirl = document.createElement('span');
     twirl.className = 'mp-twirl' + (row.hasChildren ? '' : ' is-empty');
     if (row.hasChildren) {
       twirl.classList.toggle('open', !!row.expanded);
       twirl.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor"><path d="M7 1 L3 5 L7 9 Z"/></svg>';
     } else {
-      // CEP Chromium quirk: an EMPTY inline-flex container ignores
-      // explicit width/height and grows to the parent's line-height,
-      // inflating the whole row. Leaf rows get a same-sized invisible
-      // placeholder SVG so the container locks to its CSS size.
+      // CEP Chromium quirk: an EMPTY inline-flex container ignores explicit
+      // width/height and grows to the parent's line-height, inflating the row.
+      // An invisible placeholder SVG locks the container to its CSS size.
       twirl.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10"></svg>';
     }
     div.appendChild(twirl);
 
-    // Right-side tag on the active composition row — pushed to the
-    // far right via margin-left: auto in CSS so it sits flush with
-    // the edge, regardless of how short the label is.
+    // Right-side tag on the active comp row (pushed right via margin-left:auto
+    // in CSS).
     if (row.type === 'comp' && row.isActive) {
       var tag = document.createElement('span');
       tag.className = 'mp-active-tag';
@@ -525,8 +481,6 @@
   }
 
   function iconForRow(row) {
-    // Minimal text/SVG glyphs distinct per row type. Single inline SVG keeps
-    // the picker's DOM cheap (no external sprite to load).
     if (row.type === 'comp') {
       return '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3" width="12" height="10" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>';
     }
@@ -547,10 +501,8 @@
   function toggleExpand(idx) {
     var row = state.flatRows[idx];
     if (!row || !row.hasChildren) return;
-    // Flip the *resolved* state (row.expanded), not state.expanded[key] —
-    // the underlying map may be missing the key when the default-open
-    // behavior is in effect (active comp), so plain !state.expanded[key]
-    // would incorrectly read undefined → true.
+    // Flip the *resolved* row.expanded, not !state.expanded[key]: the map may
+    // lack the key under default-open (active comp), where undefined → true.
     state.expanded[row.key] = !row.expanded;
     state.selectedIdx = idx;
     rebuild();
@@ -560,8 +512,7 @@
     var row = state.flatRows[idx];
     if (!row) return;
     if (row.selectable === false) {
-      // Non-selectable row — toggle expansion instead so a click on it does
-      // something useful.
+      // Non-selectable row — toggle expansion instead.
       toggleExpand(idx);
       return;
     }
@@ -571,10 +522,9 @@
     close();
   }
 
-  // Build the visible chip label as a fallback (the composer builds the
-  // actual segmented chip from refData directly; this label is only used
-  // for non-segmented call paths or debug logs). Full path with '\'
-  // separators between levels — matches AE's path syntax style.
+  // Fallback chip label (composer builds the real segmented chip from
+  // refData; this is only for non-segmented paths / debug logs). '\' between
+  // levels matches AE's path syntax.
   function makeChipLabel(row) {
     var d = row.data || {};
     if (d.t === 'comp')     return '@' + d.compName;
@@ -585,14 +535,11 @@
 
   function rebuild() {
     state.flatRows = buildRows();
-    // Try to keep the same row selected by key when possible.
     render();
   }
 
-  // Public: when the composer detects filter text change, push it in.
-  // The raw filter string is parsed into path-aware segments split on '\'
-  // so e.g. 'layer\transform\pos' becomes ['layer','transform','pos'] —
-  // each segment targets one tree depth (layer / section / property).
+  // Public: composer pushes filter text here. Split on '\' into path-aware
+  // segments, each targeting one tree depth (layer / section / property).
   function setFilter(text) {
     var raw = String(text || '').toLowerCase();
     state.filter = raw;
@@ -605,8 +552,7 @@
 
   function moveSelection(delta) {
     if (state.flatRows.length === 0) return;
-    // Skip over non-selectable rows in the direction of motion. If we run
-    // off the end, wrap.
+    // Skip non-selectable rows; wrap at the ends.
     var n = state.flatRows.length;
     var i = state.selectedIdx;
     for (var step = 0; step < n; step++) {
@@ -668,13 +614,9 @@
     if (typeof state.onDismiss === 'function') state.onDismiss();
   }
 
-  // open(opts):
-  //   opts.contextRef — optional. When provided, the picker pre-expands the
-  //     ancestor keys derived from this ref so the user lands at the right
-  //     level instead of having to re-navigate. Used by the composer when
-  //     the user backspaces a segment out of an existing chip — the picker
-  //     reopens already focused on that chip's parent context (so a sibling
-  //     property/effect is one click away).
+  // opts.contextRef (optional): pre-expands the ancestor keys derived from
+  // this ref so the user lands at the right level. Used when the composer
+  // reopens the picker after backspacing a segment out of an existing chip.
   function open(opts) {
     if (state.open) return;
     opts = opts || {};
@@ -700,9 +642,7 @@
     if (state.tree) rebuild();
   }
 
-  // Pre-expand state.expanded along the ancestor chain of the given ref so
-  // the user lands at the right level on open. Layer-level only — picker no
-  // longer drills into properties.
+  // Pre-expand the ancestor chain of the given ref. Layer-level only.
   function preExpandForContext(ref) {
     if (!ref) return;
     if (ref.compId != null) {
@@ -717,17 +657,14 @@
     if (!state.open) return;
     state.open = false;
     if (els.picker) els.picker.hidden = true;
-    // Cache lives only inside a single open. Reset everything — next time
-    // user triggers '@' we fetch fresh. AE state (active comp, layer list,
-    // properties) can change between opens (user adds layers, switches
-    // comp, edits expressions, etc.) and a stale snapshot would mislead.
+    // Cache lives only within one open — AE state (active comp, layers) can
+    // change between opens, so a stale snapshot would mislead. Refetch next '@'.
     invalidate();
   }
 
   function isOpen() { return state.open; }
 
-  // Force a fresh fetch on next open. Composer can call this if it detects
-  // a project change (e.g. via a manifest event); not wired yet but harmless.
+  // Force a fresh fetch on next open.
   function invalidate() {
     state.tree = null;
     state.expanded = {};

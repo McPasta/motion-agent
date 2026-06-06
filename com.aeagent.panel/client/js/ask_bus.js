@@ -1,12 +1,7 @@
-// Async pending bus for asking tools.
+// Async pending bus for ae_ask_user_* tools: emit() returns a Promise that
+// answer(id, value) resolves once the user picks.
 //
-// MCP handler for ae_ask_user_* calls Bus.emit({type, question, options}) and
-// awaits the returned Promise. UI subscribes via Bus.on(handler), renders the
-// ask-block, and resolves the Promise via Bus.answer(id, value) once the user
-// has chosen.
-//
-// If the panel reloads while an ask is pending, the Promise is dropped along
-// with the CLI process — there is no resume.
+// A panel reload drops any pending Promise along with the CLI process — no resume.
 (function (global) {
   'use strict';
 

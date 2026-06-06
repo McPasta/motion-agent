@@ -99,12 +99,10 @@
       <!-- Chat (main state) -->
       <div id="state-chat" class="chat" hidden>
         <div class="messages" id="messages"></div>
-        <!-- Ask-blocks live here, pinned just above the composer (not in the
-             scrolling messages flow). Empty when no ask is pending. -->
+        <!-- Pinned above composer, outside the scrolling messages flow. -->
         <div id="askArea" class="ask-area"></div>
         <div class="composer">
-          <!-- Attachments chip-row, lives ABOVE the textarea (separated by a
-               divider line below). Populated by composer.js. -->
+          <!-- Attachments chip-row above the textarea. Populated by composer.js. -->
           <div id="composerAttachments" class="composer-attachments" hidden></div>
           <div class="composer-input-row">
             <div class="composer-ta-wrap">
@@ -123,7 +121,6 @@
               <span class="tt" id="sendBtnTip">Отправить (Enter)</span>
             </span>
           </div>
-          <!-- Drop-overlay (highlights composer while dragging supported files). -->
           <div id="composerDropOverlay" class="composer-drop" hidden>
             <div class="composer-drop__msg">Отпустите чтобы прикрепить</div>
           </div>
@@ -158,7 +155,6 @@
                 </button>
                 <span class="tt tt-multiline">AI Зрение<br>ПКМ — настройки</span>
               </span>
-              <!-- Hidden file input — opened by attach button. -->
               <input type="file" id="composerFileInput" hidden multiple
                      accept="image/*,text/*,application/json,application/pdf">
             </div>
@@ -170,9 +166,7 @@
             </div>
           </div>
         </div>
-        <!-- Lock overlay: shown in any chat that isn't the one currently being
-             processed by the CLI. Blocks all interaction (messages, ask blocks,
-             composer) and offers a single CTA to jump back to the active chat. -->
+        <!-- Blocks interaction in any chat that isn't the one the CLI is processing. -->
         <div id="chatLockOverlay" class="chat-lock" hidden>
           <div class="chat-lock__panel">
             <div class="chat-lock__msg">В другом чате идёт запрос. Дождитесь завершения или прервите его.</div>

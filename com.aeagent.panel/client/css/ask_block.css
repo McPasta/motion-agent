@@ -1,6 +1,5 @@
 /* ============================================================
    AE-AI-Agent · Ask Block
-   Общая оболочка + per-type стили
    Использует только переменные из tokens.css
    ============================================================ */
 
@@ -216,8 +215,7 @@
   color: var(--text-primary);
 }
 
-/* hover on the row → fully white, bolder number.
-   High specificity + !important to win against per-row overrides. */
+/* High specificity + !important to win against per-row overrides. */
 #askMount [role="listbox"] > button.ask-option:hover > .ask-option__num,
 .ask-block [role="listbox"] > button.ask-option:hover > .ask-option__num {
   color: #ffffff !important;
@@ -291,7 +289,7 @@
   opacity: 0;
 }
 
-/* Numeric position — plain white digit, fixed-width slot for centering */
+/* Fixed-width slot so the digit stays centered */
 .ask-option__rank-num {
   flex: none;
   width: 22px;
@@ -304,7 +302,7 @@
   line-height: var(--lh-base);
 }
 
-/* Drag grip — decorative only, vertically centered, 2x bigger */
+/* Drag grip — decorative only (pointer-events: none) */
 .ask-option__handle {
   flex: none;
   width: 28px;
@@ -317,7 +315,6 @@
   pointer-events: none;
 }
 
-/* The dragged row floats above with reduced opacity */
 .ask-option--rank.is-dragging {
   opacity: 0.55;
   background: var(--surface-2);
@@ -326,7 +323,6 @@
   will-change: transform;
 }
 
-/* Body-level cursor while dragging */
 body.ask-rank-dragging,
 body.ask-rank-dragging * { cursor: grabbing !important; }
 
@@ -345,7 +341,7 @@ body.ask-rank-dragging * { cursor: grabbing !important; }
   color: var(--text-primary);
 }
 
-/* pulse on click — uniform shrink, no horizontal shift */
+/* transform-origin center → uniform shrink, no horizontal shift */
 @keyframes ask-option-pulse {
   0%   { transform: scale(1); }
   45%  { transform: scale(0.97); }
@@ -455,7 +451,6 @@ body.ask-rank-dragging * { cursor: grabbing !important; }
   background: var(--accent-hover);
 }
 
-/* keyboard focus */
 .ask-option:focus-visible,
 .ask-skip:focus-visible,
 .ask-block__close:focus-visible {
@@ -463,7 +458,7 @@ body.ask-rank-dragging * { cursor: grabbing !important; }
   outline-offset: 2px;
 }
 
-/* ---------- Main column inside an option (label row + optional description) ---------- */
+/* ---------- Main column inside an option ---------- */
 .ask-option { align-items: flex-start; }
 .ask-option__num { margin-top: 1px; }
 
@@ -508,9 +503,7 @@ body.ask-rank-dragging * { cursor: grabbing !important; }
   color: var(--text-secondary);
 }
 
-/* ---------- Pinned area above composer ----------
-   Ask-blocks live in #askArea, between the scrolling messages and the
-   composer. The area collapses to 0 height when empty. */
+/* ---------- Pinned area above composer (#askArea) ---------- */
 .ask-area {
   display: flex;
   flex-direction: column;

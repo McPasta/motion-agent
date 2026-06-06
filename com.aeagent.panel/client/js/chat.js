@@ -1,20 +1,12 @@
 // Chat UI driven by ChatStore. All messages persist to localStorage; switching
 // between chats reloads their messages from the store.
 //
-// Layout model (v1.1.2):
-//   Each assistant turn lives in a single `.asst-block` container. Inside,
-//   `.asst-steps` is a vertical timeline of steps in chronological order:
-//     - text-step: marker + markdown content, populated by a typewriter as
-//       the stream chunks arrive (smooth char-by-char reveal).
-//     - tool-step: a chip with a green check + label. Appears ONLY after the
-//       tool successfully completes. Failed tool calls are not rendered in
-//       the feed (the user sees only successes — "look, the agent did things",
-//       not "the agent fumbled and retried"). The store keeps error events
-//       for diagnostics.
-//   Below `.asst-steps` sits `.asst-status-tail`: a small line with the
-//   waiting-player Lottie + active tool label. Visible while the turn is
-//   live, hidden once finalized. After finalization, all done tool-steps
-//   collapse into ONE summary chip "Успешно выполнено N действий".
+// Each assistant turn lives in one `.asst-block`. Inside, `.asst-steps` is a
+// chronological timeline of text-steps (typewriter markdown) and tool-steps (a
+// chip with a check). Tool-steps appear ONLY on success — failed calls are kept
+// in the store for diagnostics but never shown. Below sits `.asst-status-tail`
+// (Lottie + active label), live until finalize; on finalize done tool-steps
+// collapse into one summary chip.
 (function (global) {
   'use strict';
 
@@ -29,25 +21,19 @@
 
   var els = {};
   var mcpConfigPath = null;
-  // The active assistant-block for the running turn. Holds DOM refs, the
-  // current typewriter, the open tool-cluster (set of consecutive tool
-  // chips sharing one marker), and the live status-tail.
-  //   { el, stepsEl, statusTailEl, statusTailIconEl, statusTailTextEl,
-  //     activeTypewriter, activeCluster, pendingChip,
-  //     persisted, finalized }
+  // The active assistant-block for the running turn (DOM refs, current
+  // typewriter, open tool-cluster, live status-tail). Shape: see addAssistantBlock.
   var currentBlock = null;
   var pendingTools = {};
   var currentPendingAsk = null;
   var askAwayTimer = null;
   var ASK_AWAY_TIMEOUT_MS = 5 * 60 * 1000;
   var sending = false;
-  // Chat the active CLI was spawned for. Used to decide whether a chat-mgmt
-  // action (switch/delete/etc) needs to kill the CLI or can let it run.
+  // Chat the active CLI was spawned for. Decides whether a chat-mgmt action
+  // (switch/delete) must kill the CLI or can let it run.
   var processingChatId = null;
-  // True between stop() and the next send(). Used to swallow the spurious
-  // onError that fires when we kill the CLI process intentionally — Claude
-  // exits with code null and would otherwise pollute the block with
-  // "[ошибка: claude exited with code null]".
+  // True between stop() and the next send(). Swallows the spurious onError from
+  // an intentional kill (Claude exits code null → "[ошибка: ...code null]").
   var userAborted = false;
 
   var CHECK_SVG =
@@ -87,8 +73,7 @@
     els.input.addEventListener('keydown', onKeyDown);
     els.sendBtn.addEventListener('click', onSendBtnClick);
 
-    // Links inside markdown-rendered assistant bubbles open in the system
-    // browser via CEP — plain target="_blank" doesn't work in CEF panels.
+    // Links open via CEP in the system browser — target="_blank" is a no-op in CEF panels.
     if (els.messages) {
       els.messages.addEventListener('click', function (e) {
         var a = e.target && e.target.closest && e.target.closest('a[href]');
@@ -101,9 +86,8 @@
 
     if (Waiting) Waiting.init('./assets/plugin_loops.json');
 
-    // Lock overlay: clicking the CTA jumps to the chat that's currently being
-    // processed by the CLI. Only one CLI turn runs at a time, so this is the
-    // only way to interact while another chat is busy.
+    // Lock overlay CTA jumps to the chat the CLI is processing (only one CLI
+    // turn runs at a time).
     var goBtn = document.getElementById('chatLockGoActive');
     if (goBtn) {
       goBtn.addEventListener('click', function () {
@@ -111,11 +95,9 @@
       });
     }
 
-    // Subscribe to ask-bus. Each Bus.emit corresponds to ONE ae_ask_user call
-    // from Claude carrying an array of 1-3 typed questions. The ask belongs
-    // to the chat whose CLI turn produced it — never to whatever chat the
-    // user is looking at right now (they may be browsing another chat behind
-    // the lock overlay).
+    // Subscribe to ask-bus. Each emit is ONE ae_ask_user call (1-3 typed
+    // questions). The ask belongs to the chat whose CLI turn produced it, not
+    // whatever chat the user is currently viewing behind the lock overlay.
     if (global.AEAgentAskBus) {
       global.AEAgentAskBus.on(function (payload) {
         if (!processingChatId) return;
@@ -135,10 +117,9 @@
         renderAskBlock(msg, processingChatId);
       });
 
-      // On active-chat change: hide ask rows belonging to other chats, show
-      // ones for the new chat. If user navigated AWAY from a chat with a
-      // pending ask — start a 5-min timer; if they don't return by then,
-      // force-close the ask.
+      // On active-chat change: show only this chat's scoped UI. If the user
+      // navigated away from a chat with a pending ask, start a 5-min timer to
+      // force-close it if they don't return.
       var lastActiveId = null;
       Store.subscribe(function () {
         var act = Store.getActive();
@@ -147,9 +128,7 @@
         lastActiveId = newId;
         updateLockOverlay();
         syncComposerForActiveChat();
-        // Any DOM tagged via markChatScoped() — show only the ones for this
-        // chat. New chat-scoped UIs (future ask blocks, file previews, etc.)
-        // automatically participate without modifying this handler.
+        // Show only DOM tagged via markChatScoped() for this chat.
         var scoped = document.querySelectorAll('.chat-scoped[data-chat-id]');
         for (var i = 0; i < scoped.length; i++) {
           scoped[i].style.display = (scoped[i].dataset.chatId === newId) ? '' : 'none';
@@ -168,19 +147,18 @@
       });
     }
 
-    // Cancel any orphan active events from a previous session (panel/AE
-    // closed mid-turn, ae_ask_user left unanswered) before any rendering.
+    // Cancel orphan active events from a previous session (panel/AE closed
+    // mid-turn, ask left unanswered) before any rendering.
     if (Store.cleanupActiveOnBoot) Store.cleanupActiveOnBoot();
 
-    // Always start a fresh chat on panel open / AE restart. Previous chats
-    // stay accessible from the sidebar; user opens them explicitly.
+    // Always start a fresh chat on panel open; previous chats stay in the sidebar.
     Store.createChat();
     rerenderFromStore();
   }
 
   function onKeyDown(e) {
-    // When the @-mention picker is open it owns navigation keys (arrows /
-    // Enter / Esc). Let it consume them before our Enter→send fires.
+    // The open @-mention picker owns nav keys (arrows/Enter/Esc) — let it
+    // consume them before our Enter→send fires.
     if (Composer.isMentionOpen && Composer.isMentionOpen()) {
       if (Composer.handleMentionKey(e)) {
         e.preventDefault();
@@ -192,8 +170,8 @@
       if (!sending) send();
       return;
     }
-    // Shift+Enter inserts a literal '\n'. Without this, browsers insert <br>
-    // or <div> wrappers — textContent then loses the newline on send.
+    // Shift+Enter inserts a literal '\n'. Without this, the browser inserts
+    // <br>/<div> wrappers and textContent loses the newline on send.
     if (e.key === 'Enter' && e.shiftKey) {
       e.preventDefault();
       document.execCommand('insertText', false, '\n');
@@ -207,8 +185,8 @@
   function stop() {
     userAborted = true;
     Cli.abort();
-    // If a pending ae_ask_user is showing, remove its row + resolve Bus —
-    // stop = "abandon, do not answer". Same effect as the X close button.
+    // Pending ask showing → drop its row + resolve Bus; stop = "abandon, don't
+    // answer" (same as the X close button).
     if (currentPendingAsk && currentPendingAsk.removeFromUI) {
       currentPendingAsk.removeFromUI();
     }
@@ -232,8 +210,8 @@
     els.input.focus();
   }
 
-  // Walk turn events backwards to find the most recent tool event in 'active'
-  // state. Text-events are skipped — they have no state and aren't "running".
+  // Most recent tool event in 'active' state, searching backwards. Text-events
+  // are skipped (they have no state).
   function lastActiveToolEvent(chatId) {
     var c = chatId ? Store.getChat(chatId) : Store.getActive();
     if (!c) return null;
@@ -251,9 +229,8 @@
     return null;
   }
 
-  // Subtle gray system-info line — VS Code Claude-extension style. Used for
-  // both "Процесс прерван" (stop) and "Все вопросы были завершены" (ask
-  // timeout). Persisted to chat history via role: 'interrupt' + text.
+  // Subtle gray system-info line for "Процесс прерван" (stop) and ask-timeout.
+  // Persisted to history via role: 'interrupt' + text.
   function addInterruptRow(text) {
     if (!els.messages) return;
     var row = document.createElement('div');
@@ -269,35 +246,30 @@
     updateLockOverlay();
   }
 
-  // True when the user is currently looking at the chat the CLI is processing.
-  // Module state (sending, currentBlock) lives on a
-  // single panel, but only matters when the user's view matches.
+  // True when the user is viewing the chat the CLI is processing. Module state
+  // (sending, currentBlock) only matters when the view matches.
   function isViewingProcessingChat() {
     var act = Store.getActive();
     return !!(act && processingChatId && act.id === processingChatId);
   }
 
-  // Composer streaming visuals (stop-icon, is-streaming, read-only input) only
-  // apply when the user is in the processing chat. In any other chat the
-  // composer behaves like idle — it doesn't belong to that turn.
+  // Composer streaming visuals (stop-icon, is-streaming, read-only input) apply
+  // only in the processing chat; elsewhere the composer behaves as idle.
   function syncComposerForActiveChat() {
     var inProc = isViewingProcessingChat() && sending;
     if (els.input) els.input.contentEditable = inProc ? 'false' : 'true';
     Composer.setSending(inProc);
     var composerEl = els.input && els.input.closest('.composer');
     if (composerEl) composerEl.classList.toggle('is-streaming', inProc);
-    // Also block keyboard reach (Tab+Enter) to the lockable controls — the
-    // dim overlay only stops the mouse. The stop-button lives in the input
-    // row, outside .composer-bar, so it stays reachable. `inert` is a no-op
-    // on Chromium <102 (mouse is still covered by the overlay there).
+    // Block keyboard reach (Tab+Enter) to lockable controls — the overlay only
+    // stops the mouse. Stop-button sits outside .composer-bar so it stays
+    // reachable. `inert` is a no-op on Chromium <102 (overlay still covers mouse).
     var barEl = composerEl && composerEl.querySelector('.composer-bar');
     if (barEl) barEl.inert = inProc;
   }
 
-  // Mark a DOM element as belonging to one specific chat. The Store.subscribe
-  // handler hides/shows every '.chat-scoped[data-chat-id]' on chat switch —
-  // so any future pinned UI (file previews, attachments, etc.) just calls
-  // this once and gets the correct visibility for free.
+  // Tag a DOM element as belonging to one chat. The Store.subscribe handler
+  // shows/hides every '.chat-scoped[data-chat-id]' on chat switch.
   function markChatScoped(el, chatId) {
     if (!el || !chatId) return;
     el.classList.add('chat-scoped');
@@ -328,9 +300,8 @@
     overlay.hidden = !locked;
   }
 
-  // Whether the signed-in plan can run the agent. Claude Code needs Pro/Max;
-  // on anything else a turn would just fail with a raw error, so we don't spawn
-  // it — see blockSendNoPlan / finalizeMaybeSubscription below.
+  // Plan can't run the agent. Claude Code needs Pro/Max; otherwise a turn fails
+  // with a raw error, so we don't spawn it (see blockSendNoPlan / finalizeMaybeSubscription).
   var agentUnavailable = false;
 
   function openUpgrade() {
@@ -339,11 +310,10 @@
     if (Cs && Cs.csInterface && url) Cs.csInterface.openURLInDefaultBrowser(url);
   }
 
-  // Re-evaluated on every entry into the chat state (per login). Force-fetches
-  // the profile (bypasses the cache) so a re-login with a different account
-  // isn't judged by the previous user's plan. Fail-open: the flag stays false
-  // unless the profile EXPLICITLY reports no Pro AND no Max, so a transient
-  // profile error never blocks a paying user.
+  // Re-evaluated per login. Force-fetches the profile (bypass cache) so a
+  // re-login with a different account isn't judged by the previous plan.
+  // Fail-open: flag stays false unless profile EXPLICITLY reports no Pro AND no
+  // Max, so a transient error never blocks a paying user.
   function refreshSubscriptionGate() {
     var U = global.AEAgentUsage;
     if (!U || !U.profile) return;
@@ -356,7 +326,7 @@
   }
 
   // Persisted in place of a real turn when the plan can't run the agent. On
-  // reopen renderFinalizedBlock turns it into a "✕ Запрос был отменён" row.
+  // reopen renderFinalizedBlock renders it as a "✕ Запрос был отменён" row.
   function subscriptionCancelMarker() {
     return {
       kind: 'tool', toolName: '_subscription_cancel', state: 'cancelled',
@@ -364,10 +334,8 @@
     };
   }
 
-  // The in-chat upgrade notice. EPHEMERAL: lives only in the open chat's DOM,
-  // is never written to the store, and is never sent to Claude. On reopen the
-  // chat rebuilds from the store, where the cancel marker above renders as
-  // "✕ Запрос был отменён" in its place.
+  // In-chat upgrade notice. EPHEMERAL: DOM-only, never stored or sent to Claude.
+  // On reopen the cancel marker above renders in its place.
   function renderSubscriptionNotice() {
     if (!els.messages) return;
     var el = document.createElement('div');
@@ -383,19 +351,14 @@
     upgrade.textContent = 'Улучшить план';
     upgrade.addEventListener('click', openUpgrade);
     actions.appendChild(upgrade);
-    // FUTURE: when other backends are added (e.g. OpenAI, or Claude via a raw
-    // API key instead of the subscription), add a second button here next to
-    // "Улучшить план" — "Сменить провайдера" — so the user can switch backend
-    // instead of upgrading.
     el.appendChild(msg);
     el.appendChild(actions);
     els.messages.appendChild(el);
     scrollToBottom();
   }
 
-  // Send attempted on a plan that can't run the agent. The user message is
-  // already saved; we do NOT spawn the CLI (so Claude never sees this turn).
-  // Persist the cancel marker and show the ephemeral upgrade notice.
+  // Send on a plan that can't run the agent. User message is already saved; we
+  // do NOT spawn the CLI. Persist the cancel marker, show the ephemeral notice.
   function blockSendNoPlan(chat) {
     Store.startTurn(chat.id, subscriptionCancelMarker());
     renderSubscriptionNotice();
@@ -406,11 +369,9 @@
     _continueSend(chat, structuredText, pendingAttachments, hasMentions);
   }
 
-  // Reactive guard: a turn failed. Re-check the plan (force-fresh) to tell a
-  // lapsed subscription apart from a genuine error. Plan gone → finalize quietly
-  // (no red) + persist the cancel marker + show the ephemeral notice. Otherwise
-  // run onRed() (the caller's normal red-error finalize). Callers wrap in
-  // withTypewriterDone; this does not.
+  // A turn failed: re-check the plan (force-fresh) to tell a lapsed subscription
+  // apart from a real error. Plan gone → finalize quietly + persist cancel
+  // marker + ephemeral notice. Else run onRed (the normal red-error finalize).
   function finalizeMaybeSubscription(block, chatId, onRed) {
     var U = global.AEAgentUsage;
     if (!U || !U.profile) { onRed(); return; }
@@ -429,14 +390,11 @@
   }
 
   function send() {
-    // Two flavors of the user's input:
-    //   displayText   — what the user sees, with @-mention chips kept as
-    //                   their visible "@Comp::Layer" label. Stored in chat
-    //                   history and shown in the user bubble.
-    //   structuredText — chips expanded into full reference strings carrying
-    //                    compIndex / layerIndex / layerId / propertyPath. Sent
-    //                    to Claude so it can call mutation tools immediately
-    //                    without first calling ae_get_comp_info etc.
+    // displayText: visible text with @-mention chips as "@Comp::Layer" labels
+    //   (stored + shown in the bubble).
+    // structuredText: chips expanded to full refs (compIndex/layerIndex/layerId/
+    //   propertyPath), sent to Claude so it can call mutation tools without first
+    //   calling ae_get_comp_info etc.
     var displayText    = (typeof Composer.getDisplayText    === 'function')
       ? Composer.getDisplayText().trim()
       : (els.input.innerText || '').trim();
@@ -444,8 +402,7 @@
       ? Composer.getStructuredText().trim()
       : displayText;
 
-    // Local command: "/usage" shows subscription limits in-panel instead of
-    // sending anything to Claude. Handled entirely client-side.
+    // "/usage" shows subscription limits in-panel, client-side only.
     if (displayText.toLowerCase() === '/usage') {
       Composer.clearText();
       if (typeof Composer.clearAttachments === 'function') Composer.clearAttachments();
@@ -459,7 +416,6 @@
 
     var pendingAttachments = (typeof Composer.getAttachments === 'function')
       ? Composer.getAttachments() : [];
-    // Empty send (no text AND no attachments) is a no-op.
     if (!displayText && pendingAttachments.length === 0) return;
 
     var chat = Store.getActive();
@@ -467,18 +423,16 @@
       chat = Store.createChat();
     }
 
-    // Remember the chat we last messaged so the empty-state "return to last
-    // session" button can jump straight back to it (persists across reload).
+    // Remember last-messaged chat for the empty-state "return to last session" button.
     if (global.AEAgentSettings) global.AEAgentSettings.set('lastActiveChatId', chat.id);
 
     clearEmptyState();
-    // Per-message id, also used as the folder name on disk:
+    // Per-message id, also the on-disk folder name:
     //   <PLUGIN_DATA_DIR>/attachments/<chatId>/<msgId>/<filename>
     var msgId = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
-    // Async dance: copy attachments to disk first, THEN store the message
-    // with their disk paths, THEN spawn the CLI. Keeps a single render path
-    // (always reads from disk) — no transient/persisted swap needed.
+    // Copy attachments to disk first, THEN store the message with disk paths,
+    // THEN spawn the CLI — one render path that always reads from disk.
     var persistPromise = pendingAttachments.length > 0 && global.AEAgentAttachments
       ? global.AEAgentAttachments.persist(chat.id, msgId, pendingAttachments)
       : Promise.resolve([]);
@@ -510,10 +464,8 @@
     pendingTools = {};
     userAborted = false;
 
-    // Show an immediate "Думаю…" indicator so the user sees the panel is
-    // working. Persist the (empty) turn into store right away so that
-    // switching chats and coming back can rebuild a live block from history.
-    // Empty turns (pure-text responses) get pruned in onResult/onExit.
+    // Immediate "Думаю…" indicator. Persist the empty turn now so switching
+    // away and back can rebuild a live block; empty turns get pruned in onResult.
     currentBlock = addAssistantBlock();
     setStatusTail(currentBlock, 'Думаю…', 'thinking');
     Store.startTurn(chat.id, null);
@@ -535,8 +487,6 @@
           Store.setSessionId(chat.id, sid);
         },
         onText: function (delta) {
-          // Store: text-events get appended onto the open turn alongside
-          // tool events (chronological mix).
           Store.appendTextToLastTurn(chat.id, delta);
           if (!isViewingProcessingChat()) return;
           if (Waiting) Waiting.setState('thinking');
@@ -591,9 +541,8 @@
             removePendingToolStep(currentBlock);
           } else {
             revealPendingToolStep(currentBlock);
-            // Tool done — drop its label and return to the "thinking" phase, so
-            // the status reflects the gap before the next action rather than the
-            // action that just finished.
+            // Back to "thinking" so the status reflects the gap before the next
+            // action, not the one that just finished.
             setStatusTail(currentBlock, 'Думаю…', 'thinking');
           }
         },
@@ -601,15 +550,14 @@
         onResult: function (evt) {
           if (evt && evt.usage) Store.addUsage(chat.id, evt.usage);
 
-          // Close out any tool still marked active (no error result came —
-          // treat as done).
+          // Tool still active with no error result → treat as done.
           var storeEvents = getOpenTurnEvents(chat.id);
           if (lastEventIsActiveTool(storeEvents)) {
             Store.updateLastEventInLastTurn(chat.id, { state: 'done' });
           }
 
-          // CLI-level failure (process/model crashed): record an event so
-          // history can replay it, and force the red end-chip.
+          // CLI-level failure (process/model crashed): record an event for
+          // replay and force the red end-chip.
           var cliError = !!(evt && evt.is_error);
           if (cliError) {
             var errEv = {
@@ -621,7 +569,7 @@
             else                           Store.addEventToLastTurn(chat.id, errEv);
           }
 
-          // Re-read after the updates above, then classify the outcome.
+          // Re-read after the updates, then classify the outcome.
           storeEvents = getOpenTurnEvents(chat.id);
           var emptyTurn = storeEvents.length === 0;
           var toolCount = 0, doneCount = 0, lastErr = null;
@@ -633,10 +581,9 @@
               else if (se.errorText) lastErr = se.errorText;
             }
           }
-          // Failure = a critical end the user should see: CLI crashed, or the
-          // agent attempted tools and none succeeded (it gave up). Mid-turn
-          // tool errors that the agent recovered from (doneCount > 0) are NOT
-          // a failure — those stay hidden by design.
+          // Failure (shown to user) = CLI crashed, or tools were attempted and
+          // none succeeded. Recovered mid-turn errors (doneCount > 0) are NOT a
+          // failure and stay hidden by design.
           var failed = cliError || (toolCount > 0 && doneCount === 0);
 
           if (emptyTurn) Store.removeLastTurn(chat.id);
@@ -672,8 +619,8 @@
           if (!currentBlock) currentBlock = addAssistantBlock();
           var blk = currentBlock;
           var errMsg = err.message || String(err);
-          // Red path is deferred into a callback so a subscription lapse
-          // (detected async) doesn't leave an "[ошибка…]" line behind.
+          // Defer the red path so an async-detected subscription lapse doesn't
+          // leave an "[ошибка…]" line behind.
           var showRed = function () {
             var msg = '\n\n[ошибка: ' + errMsg + ']';
             Store.appendTextToLastTurn(chat.id, msg, { forceNew: true, error: true });
@@ -685,8 +632,8 @@
           });
         },
         onExit: function () {
-          // Defer "turn finished" UI (release the stop button, etc.) until
-          // the typewriter has drained — see status-tail policy above.
+          // Defer "turn finished" UI (release stop button etc.) until the
+          // typewriter has drained.
           var blockAtExit = currentBlock;
           withTypewriterDone(blockAtExit, function () {
             processingChatId = null;
@@ -704,7 +651,7 @@
     }
   }
 
-  // Helper — true only if the latest non-text event is a tool in 'active' state.
+  // True if the latest non-text event is a tool in 'active' state.
   function lastEventIsActiveTool(events) {
     for (var i = events.length - 1; i >= 0; i--) {
       if (events[i].kind === 'text') continue;
@@ -713,12 +660,9 @@
     return false;
   }
 
-  // Defer cb until the block's active typewriter has finished draining its
-  // queue. Tells the typewriter no more chunks will arrive (.done()), then
-  // hooks cb to fire once the last character is shown. Used by onResult /
-  // onExit so the "turn finished" UI (statusTail removal, setSending(false))
-  // doesn't kick in while the agent's prose is still mid-print.
-  // If there's no active typewriter, cb fires synchronously.
+  // Run cb after the active typewriter drains (.done() then onDone), so the
+  // "turn finished" UI doesn't kick in while prose is still mid-print. Fires
+  // synchronously if there's no active typewriter.
   function withTypewriterDone(block, cb) {
     if (!block || !block.activeTypewriter || block.activeTypewriter.isDone()) {
       cb();
@@ -734,13 +678,12 @@
     row.className = 'msg-row user';
     var b = document.createElement('div');
     b.className = 'bubble user';
-    // Attachments first (top of bubble), then text below.
     if (attachments && attachments.length) {
       b.appendChild(renderAttachments(attachments));
     }
     if (text) {
-      // Text lives in its own div so we can clamp it to 6 lines + add
-      // a "show more" button without affecting the attachments above.
+      // Own div so it can be clamped to 6 lines + "show more" without touching
+      // the attachments above.
       var txt = document.createElement('div');
       txt.className = 'bubble__text';
       txt.textContent = text;
@@ -748,15 +691,14 @@
     }
     row.appendChild(b);
     els.messages.appendChild(row);
-    // Defer height-check to next frame — DOM needs to flush before scrollHeight
-    // is correct.
+    // Defer height-check a frame — DOM must flush before scrollHeight is correct.
     requestAnimationFrame(function () { maybeCollapseBubble(b); });
     scrollToBottom();
     return row;
   }
 
-  // ── /usage — subscription limits, shown as a floating modal over the chat.
-  // Reuses the shared #modal/#modalBackdrop window (same as Контекст/Диагностика).
+  // ── /usage — subscription limits in a floating modal.
+  // Reuses the shared #modal/#modalBackdrop window.
   function showUsage() {
     var backdrop = document.getElementById('modalBackdrop');
     var modal    = document.getElementById('modal');
@@ -795,13 +737,11 @@
     if (!u) { card.textContent = 'Данных по лимитам нет.'; return; }
     var added = false;
 
-    // Current session (5h) — reset shown to the minute.
     if (hasSeg(u.five_hour)) {
       card.appendChild(usageRow('Текущая сессия', u.five_hour, global.AEAgentUsage.fmtResetIn));
       added = true;
     }
 
-    // Weekly limits — grouped under a sub-header.
     var weekly = [];
     if (hasSeg(u.seven_day))        weekly.push(['Все модели',    u.seven_day]);
     if (hasSeg(u.seven_day_sonnet)) weekly.push(['Только Sonnet', u.seven_day_sonnet]);
@@ -841,10 +781,8 @@
     return wrap;
   }
 
-  // If the text inside a user bubble exceeds 6 lines, clamp it and append a
-  // hover-visible button. Click toggles between collapsed/expanded state:
-  //   collapsed → "Показать все", positioned over the gradient at bottom-right
-  //   expanded  → "Скрыть все",  positioned below the full text (no overlap)
+  // If the bubble text exceeds 6 lines, clamp it and add a toggle button
+  // ("Показать все" / "Скрыть все").
   function maybeCollapseBubble(bubble) {
     var txt = bubble.querySelector('.bubble__text');
     if (!txt) return;
@@ -875,9 +813,8 @@
     bubble.appendChild(more);
   }
 
-  // Build a DOM node displaying the attachments under a user bubble.
-  // Same chip-style layout for all kinds (thumb / icon + name + meta). Single
-  // click opens the preview (image lightbox, text viewer, PDF in system).
+  // Attachment chips under a user bubble (thumb/icon + name). Click opens the
+  // preview (image lightbox, text viewer, PDF in system).
   function renderAttachments(attachments) {
     var wrap = document.createElement('div');
     wrap.className = 'bubble-attachments';
@@ -915,27 +852,19 @@
   }
 
   // ── Assistant block (timeline of text + tool steps) ─────────────────────
-  //
-  // One block per turn lives in #messages. Inside, .asst-steps holds the
-  // chronological list of steps; .asst-status-tail at the bottom hosts the
-  // live indicator (Lottie + current action label). Once the turn is
-  // finalised, the status-tail is removed and all done tool-steps collapse
-  // into one summary chip with "Успешно выполнено N действий".
-  //
   // block = {
   //   el, stepsEl, statusTailEl, statusTailIconEl, statusTailTextEl,
-  //   statusTyper,                // retype-animator for the status label text
+  //   statusTyper,                // retype-animator for the status label
   //   activeCluster,              // current open .asst-tool-cluster (or null)
-  //   pendingChip,                // chip waiting for onToolResult to reveal/remove
+  //   pendingChip,                // chip awaiting onToolResult to reveal/remove
   //   activeTypewriter,           // streamer for the last text-step (null if last step is tool)
   //   persisted, finalized
   // }
 
-  // live (default true) builds the live status tail and binds the shared
-  // Lottie player. Finalized/history blocks pass live=false: they're static,
-  // so they get no tail and must NOT touch the singleton player — doing so
-  // used to leave its state machine on a stray frame that the next live block
-  // inherited (the "frozen circle").
+  // live=true builds the status tail and binds the shared Lottie player.
+  // Finalized/history blocks pass live=false: static, no tail, and must NOT
+  // touch the singleton player — doing so leaves its state machine on a stray
+  // frame the next live block inherits (the "frozen circle").
   function addAssistantBlock(live) {
     if (live === undefined) live = true;
     var el = document.createElement('div');
@@ -982,9 +911,8 @@
     return block;
   }
 
-  // Some display fonts (e.g. Advent Pro) render the single ellipsis glyph
-  // (U+2026 "…") tiny and barely visible. Expanding it to three ASCII dots
-  // makes the trailing dots actually readable in the live status line.
+  // Some display fonts (e.g. Advent Pro) render U+2026 "…" tiny; expand it to
+  // three ASCII dots so the trailing dots stay readable.
   function normalizeTailText(text) {
     return String(text || '').replace(/…/g, '...');
   }
@@ -997,11 +925,9 @@
     if (block && block.statusTyper) block.statusTyper.setText(normalizeTailText(text));
   }
 
-  // VS-Code-style status retype: when the status word changes, delete the
-  // tail back to the longest prefix shared with the new word, then type the
-  // rest out. A blinking caret sits at the end the whole time the tail is
-  // live. Self-correcting — if setText() lands mid-animation, the loop just
-  // re-aims at the new target on its next tick.
+  // VS-Code-style status retype: on word change, delete back to the longest
+  // shared prefix, then type the rest, with a blinking caret. Self-correcting —
+  // a setText() mid-animation just re-aims the target on the next tick.
   function createStatusTyper(el) {
     var shown = '';
     var target = '';
@@ -1030,10 +956,10 @@
       if (shown === target) { render(); return; }
       var cpl = commonPrefix(shown, target);
       var delay;
-      if (shown.length > cpl) {           // delete one char down toward the shared prefix
+      if (shown.length > cpl) {
         shown = shown.slice(0, -1);
         delay = delMs;
-      } else {                            // type one char of the new tail
+      } else {
         shown = target.slice(0, shown.length + 1);
         delay = TYPE_MS;
       }
@@ -1053,9 +979,8 @@
         target = next;
         kick();
       },
-      // Erase the current word down to empty, paced so it finishes in ~`ms`.
-      // Used at finalize so the word disappears in step with the Lottie
-      // exit animation (which also takes a variable amount of time).
+      // Erase the word to empty, paced to finish in ~`ms` — used at finalize so
+      // it disappears in step with the Lottie exit animation.
       eraseOver: function (ms) {
         target = '';
         var n = shown.length;
@@ -1075,17 +1000,15 @@
     };
   }
 
-  // Stream delta into the current text-step. If the last DOM step isn't a
-  // text-step (we just had a tool), start a fresh text-step + typewriter
-  // so chronology is preserved.
+  // Stream delta into the current text-step. If the last step was a tool, start
+  // a fresh text-step + typewriter to preserve chronology.
   function appendTextStepDelta(block, delta, opts) {
     if (!block || !delta) return;
     var forceNew = !!(opts && opts.forceNew);
     var isError  = !!(opts && opts.error);
     if (!block.activeTypewriter || forceNew) {
       if (block.activeTypewriter) block.activeTypewriter.flush();
-      // A new text-step closes the currently-open tool-cluster — any
-      // future tool will start a fresh cluster with its own marker.
+      // A new text-step closes the open tool-cluster; the next tool starts a fresh one.
       block.activeCluster = null;
       var step = document.createElement('div');
       step.className = 'asst-step asst-step--text';
@@ -1108,11 +1031,9 @@
     scrollToBottom();
   }
 
-  // Build a chip for the just-started tool and keep it as an orphan DOM
-  // element in memory. It only enters the DOM (and creates a cluster +
-  // marker if needed) when onToolResult reports success. On error the
-  // ref is just dropped — nothing was ever shown, so the marker doesn't
-  // flicker for failed attempts.
+  // Build the chip for a just-started tool but keep it orphan in memory. It
+  // enters the DOM (creating a cluster + marker) only when onToolResult reports
+  // success; on error the ref is dropped, so failed attempts never flicker.
   function addPendingToolStep(block, ev) {
     if (!block) return;
     if (block.activeTypewriter) {
@@ -1167,15 +1088,11 @@
     return chip;
   }
 
-  // Finalize the live block. opts:
-  //   { cancelled?: bool, forceErrorChip?: string }
-  // - cancelled: turn was stopped mid-flight; append "Запрос остановлен"
-  //   row at the end of the timeline.
-  // - forceErrorChip: shown when the whole turn failed (CLI error, all
-  //   tools errored); append red error row.
-  // - default: walk the timeline and group every CONTIGUOUS cluster of
-  //   chips in each tool-cluster (2+) behind a collapsible summary at the
-  //   position. Solo tool-steps stay as-is. Text-steps are untouched.
+  // Finalize the live block. opts: { cancelled?, forceErrorChip? }
+  // - cancelled: append "Запрос остановлен" row.
+  // - forceErrorChip: whole turn failed; append red error row.
+  // - default: collapse each tool-cluster with 2+ chips behind a summary; solo
+  //   chips and text-steps stay as-is.
   function finalizeBlock(block, opts) {
     if (!block || block.finalized) return;
     block.finalized = true;
@@ -1186,7 +1103,6 @@
       else                block.activeTypewriter.done();
       block.activeTypewriter = null;
     }
-    // Pending chip was kept in memory only — just drop the ref.
     block.pendingChip = null;
     block.activeCluster = null;
 
@@ -1198,9 +1114,8 @@
       block.stepsEl.appendChild(makeEndChip('error', 'Не удалось выполнить запрос', opts.forceErrorChip));
     }
 
-    // Let Lottie play its current _exit segment to completion, then tear
-    // down the entire tail (icon + label). If nothing is animating, the
-    // callback fires synchronously.
+    // Let Lottie finish its _exit segment, then tear down the whole tail. Fires
+    // synchronously if nothing is animating.
     var detachAndRemove = function () {
       if (Waiting) Waiting.detach();
       if (block.statusTyper) { block.statusTyper.destroy(); block.statusTyper = null; }
@@ -1212,10 +1127,9 @@
       }
       scrollToBottom();
     };
-    // Erase the status word in the LAST stretch of the Lottie close, not
-    // across the whole thing (stretching it over a long window looked
-    // sluggish). The wipe is quick — at most ERASE_MS — and we delay its
-    // start so it finishes right as the indicator winds down.
+    // Wipe the word in the LAST stretch of the Lottie close (stretching it over
+    // the whole window looked sluggish): quick (≤ERASE_MS), delayed so it ends
+    // as the indicator winds down.
     if (Waiting && block.statusTyper) {
       var ERASE_MS = 500;
       var closeMs = Waiting.estimateCloseMs();
@@ -1234,9 +1148,8 @@
     else         detachAndRemove();
   }
 
-  // Walk every tool-cluster and, when it holds 2+ visible chips, collapse
-  // it into a single summary chip (✓ N действий) with an expand toggle.
-  // Clusters with one chip are left alone — there's nothing to collapse.
+  // Collapse each tool-cluster with 2+ visible chips behind a summary chip
+  // (✓ N действий) + expand toggle. Single-chip clusters are left alone.
   function collapseClusters(stepsEl) {
     var clusters = stepsEl.querySelectorAll('.asst-tool-cluster');
     for (var i = 0; i < clusters.length; i++) {
@@ -1284,9 +1197,8 @@
     return summary;
   }
 
-  // Standalone end-of-block summary row — used for cancelled / fully-failed
-  // turns where we want a single conclusive line rather than the per-group
-  // collapse. Lives in the timeline as a normal step (marker + label).
+  // Standalone end-of-block row for cancelled / fully-failed turns — one
+  // conclusive line instead of the per-group collapse. A normal step (marker + label).
   function makeEndChip(kind, text, errorDetails) {
     var step = document.createElement('div');
     step.className = 'asst-step asst-end-' + kind;
@@ -1305,7 +1217,7 @@
     step.appendChild(marker);
     step.appendChild(chip);
     if (kind === 'error') {
-      // Stub for the future "quick report" button — visible now, wiring TBD.
+      // "Quick report" button — currently a stub (logs only).
       var reportBtn = document.createElement('button');
       reportBtn.type = 'button';
       reportBtn.className = 'asst-error-report';
@@ -1327,7 +1239,7 @@
   }
 
   function formatDoneSummary(n) {
-    // 1 действие, 2-4 действия, 5+ действий — basic RU plural.
+    // RU plural: действие / действия / действий.
     var mod10 = n % 10, mod100 = n % 100;
     var word;
     if (mod10 === 1 && mod100 !== 11) word = 'действие';
@@ -1338,9 +1250,8 @@
 
 
   // ── Ask block (диалог с юзером посреди задачи) ──────────────────────────
-  // Lives in #askArea (pinned just above the composer, not in the message
-  // scroll). On submit/close, the row is removed from DOM — replay from
-  // store skips 'ask' messages, so they don't reappear.
+  // Lives in #askArea (pinned above the composer). Removed from DOM on
+  // submit/close; replay skips 'ask' messages so they don't reappear.
   function renderAskBlock(msg, chatId) {
     var area = document.getElementById('askArea');
     if (!area) return null;
@@ -1370,8 +1281,8 @@
       return out;
     }
 
-    // Single askId for the whole batch — Bus.emit returned ONE Promise for
-    // the whole tool call. submitAll resolves it with a combined text.
+    // One askId per batch — Bus.emit returned ONE Promise for the tool call.
+    // submitAll resolves it with combined text.
     var submitted = false;
     function submitAll(perQuestionTexts, isForced) {
       if (submitted || isReadOnly) return;
@@ -1398,9 +1309,8 @@
         if (askAwayTimer) { clearTimeout(askAwayTimer); askAwayTimer = null; }
       }
     }
-    // Drop the ask row from DOM + resolve Bus with [cancelled]. Used by
-    // both X-close and stop()'s pending-ask cleanup. Does NOT abort the
-    // turn — caller decides whether to do that.
+    // Drop the ask row + resolve Bus with [cancelled]. Does NOT abort the turn —
+    // caller decides. Used by X-close and stop()'s pending-ask cleanup.
     function removeAskFromUI() {
       if (submitted || isReadOnly) return;
       submitted = true;
@@ -1421,10 +1331,8 @@
       removeFromUI: removeAskFromUI
     };
 
-    // Close (X) button: behave like the Stop button — abort the whole turn,
-    // mark it cancelled, drop "Процесс прерван" into chat. Claude doesn't
-    // continue. Different from submitAll, which would resolve Bus and let
-    // Claude proceed with the answer.
+    // Close (X) = Stop: abort the turn, mark cancelled, "Процесс прерван".
+    // Unlike submitAll, Claude does NOT continue with an answer.
     function closeAsk() {
       removeAskFromUI();
       stop();
@@ -1472,7 +1380,6 @@
     }
 
     if (questions.length === 1) {
-      // Single question: no tabs.
       var q = questions[0];
       var mapped = mapOptions(q.options);
       window.AEAgentAskBlock.render(row, {
@@ -1480,15 +1387,14 @@
         title: q.question || '',
         options: mapped,
         allowOther: true,
-        // i18n: placeholder text — нужно будет менять под язык юзера.
-        otherPlaceholder: 'Свой вариант',
+        otherPlaceholder: 'Свой вариант',   // i18n
         onSubmit: function (a) { submitAll([answerToText(a, mapped)]); },
         onSkip:   function ()  { submitAll(['[skipped]']); },
         onClose:  function ()  { closeAsk(); }
       });
     } else {
-      // Multi-question batch: render with tabs. Each tab uses synthetic id
-      // 'q_<idx>' so we can map answers back to questions in order.
+      // Multi-question batch with tabs. Synthetic id 'q_<idx>' maps answers
+      // back to questions in order.
       var mappedByTabId = {};
       var tabsCfg = questions.map(function (q, idx) {
         var m = mapOptions(q.options);
@@ -1496,8 +1402,7 @@
         mappedByTabId[tabId] = m;
         return {
           id: tabId,
-          // i18n: tab label — нужно будет менять под язык юзера.
-          label: 'Вопрос ' + (idx + 1),
+          label: 'Вопрос ' + (idx + 1),   // i18n
           type: q.type || 'single',
           title: q.question || '',
           options: m
@@ -1508,8 +1413,7 @@
         activeTab: tabsCfg[0].id,
         title: tabsCfg[0].title,
         allowOther: true,
-        // i18n: placeholder text — нужно будет менять под язык юзера.
-        otherPlaceholder: 'Свой вариант',
+        otherPlaceholder: 'Свой вариант',   // i18n
         onSubmit: function (a) {
           // Batch payload: a.answers is [{tabId, answer:{value,other,type}}].
           if (!a || a.type !== 'batch' || !a.answers) return;
@@ -1528,10 +1432,8 @@
     return row;
   }
 
-  // Replay a finalised assistant block from stored events. Text-events
-  // render instantly via Markdown.render; consecutive done tool-events
-  // accumulate into a single tool-cluster (one marker + chip list); then
-  // collapseClusters folds clusters with 2+ chips behind a summary toggle.
+  // Replay a finalised block from stored events: text via Markdown.render,
+  // consecutive done tools into one cluster, then collapseClusters.
   function renderFinalizedBlock(events) {
     var block = addAssistantBlock(false);   // static — no live tail, no player
     var openCluster = null;
@@ -1579,19 +1481,18 @@
     return block;
   }
 
-  // Build a LIVE block from stored events when the user returns to a chat
-  // whose turn is still being processed. Rebuilds the timeline instantly
-  // (typewriters get flushed) and then re-attaches the status-tail so
-  // subsequent stream deltas continue to animate into the latest text-step.
+  // Build a LIVE block from stored events when the user returns to a chat whose
+  // turn is still processing. Rebuilds the timeline instantly (typewriters
+  // flushed) and re-attaches the status-tail so later deltas animate into the
+  // latest text-step.
   function rebuildLiveBlock(events) {
     var block = addAssistantBlock();
     block.persisted = true;
     var lastTextStreamer = null;
     var pendingChipEl = null;
     var openCluster = null;
-    // Find the index of the LAST text event — only that one stays as an
-    // open streamer (subsequent stream chunks continue into it). All
-    // earlier text-events are frozen (flush — no cursor).
+    // Only the LAST text event stays an open streamer (new chunks continue into
+    // it); earlier ones are flushed (no cursor).
     var lastTextIdx = -1;
     for (var ti = events.length - 1; ti >= 0; ti--) {
       if (events[ti].kind === 'text') { lastTextIdx = ti; break; }
@@ -1629,9 +1530,8 @@
           openCluster.querySelector('.asst-tool-cluster__chips').appendChild(makeToolChip(ev));
           lastTextStreamer = null;
         } else if (ev.state === 'active') {
-          // The currently-running tool — keep its chip in memory only, no
-          // DOM yet. When onToolResult fires on the live stream it either
-          // reveals it into the active cluster (success) or drops it (error).
+          // Running tool: chip kept in memory only. Live onToolResult either
+          // reveals it into the cluster (success) or drops it (error).
           pendingChipEl = makeToolChip(ev);
           lastTextStreamer = null;
         }
@@ -1685,8 +1585,8 @@
       return;
     }
 
-    // If we're entering the chat the CLI is currently processing, the last
-    // 'turn' is OPEN — rebuild as live so stream deltas continue into it.
+    // Entering the chat the CLI is processing: the last 'turn' is OPEN — rebuild
+    // it as live so stream deltas continue into it.
     var openTurnIdx = -1;
     if (sending && processingChatId === chat.id) {
       for (var i = chat.messages.length - 1; i >= 0; i--) {
@@ -1743,15 +1643,14 @@
 
 
   // ── Empty state ───────────────────────────────────────
-  // Quick-action buttons are user-editable (title + the prompt they insert)
-  // and persisted in Settings under 'quickActions'. Defaults seed the first run.
+  // Quick-action buttons (title + prompt) are user-editable, persisted in
+  // Settings under 'quickActions'; defaults seed the first run.
   var DEFAULT_QUICK_ACTIONS = [
     { title: 'Создать солид',     prompt: 'Создай красный солид «TEST»' },
     { title: 'Обзор проекта',     prompt: 'Расскажи, что находится в моём проекте' },
     { title: 'Wiggle на позицию', prompt: 'Применить выражение wiggle на позицию активного слоя' }
   ];
-  // Pencil from assets/SVG-ico/SideBar-Chats/pencil-2.svg (fill-based, tinted
-  // via currentColor) — same glyph the sidebar uses for "rename".
+  // Pencil from assets/SVG-ico/SideBar-Chats/pencil-2.svg (fill, currentColor).
   var QA_PENCIL_SVG =
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">' +
       '<path d="M22.987,5.451c-.028-.177-1.767-1.464-2.928-1.157-1.132-2.753-1.412-2.931-1.44-.237-.039-.479,.011-.682,.137-.118,.073-2.954,1.849-8.712,7.566C3.135,14.807,1.545,17.213,1.48,17.312c-.091,.14-.146,.301-.159,.467l-.319,4.071c-.022,.292,.083,.578,.29,.785,.188,.188,.443,.293,.708,.293,.025,0,.051,0,.077-.003l4.101-.316c.165-.013,.324-.066,.463-.155,.1-.064,2.523-1.643,8.585-7.662,5.759-5.718,7.548-8.535,7.622-8.652,.128-.205,.178-.45,.14-.689Zm-9.17,7.922c-4.93,4.895-7.394,6.78-8.064,7.263l-2.665,.206,.206-2.632c.492-.672,2.393-3.119,7.312-8.004,1.523-1.512,2.836-2.741,3.942-3.729,.01,.002,.02,.004,.031,.006,.012,.002,1.237,.214,2.021,.98,.772,.755,.989,1.93,.995,1.959,0,.004,.002,.007,.002,.011-.999,1.103-2.245,2.416-3.78,3.94Zm5.309-5.684c-.239-.534-.597-1.138-1.127-1.656-.524-.513-1.134-.861-1.674-1.093,1.139-.95,1.908-1.516,2.309-1.797,.419,.124,1.049,.377,1.481,.8,.453,.456,.695,1.081,.81,1.469-.285,.4-.851,1.159-1.798,2.278Z"/>' +
@@ -1770,8 +1669,8 @@
     if (global.AEAgentSettings) global.AEAgentSettings.set('quickActions', arr);
   }
 
-  // The chat we last messaged (tracked in send()), if it still exists, has
-  // messages, and isn't the chat we're already in. Null → no button shown.
+  // Last-messaged chat (from send()) if it still exists, has messages, and isn't
+  // the active one. Null → no button.
   function getLastSessionChat() {
     if (!global.AEAgentSettings) return null;
     var id = global.AEAgentSettings.get('lastActiveChatId', null);
@@ -1796,8 +1695,7 @@
     sel.addRange(range);
   }
 
-  // Small modal: edit one quick-action's title + prompt. Self-contained
-  // (own shade + card appended to body), saves to Settings, re-renders.
+  // Modal to edit one quick-action's title + prompt; saves to Settings, re-renders.
   function openQuickActionEditor(index) {
     var actions = getQuickActions();
     var item = actions[index] || { title: '', prompt: '' };
@@ -1825,8 +1723,7 @@
     promptEl.value = item.prompt || '';
     setTimeout(function () { nameEl.focus(); nameEl.select(); }, 0);
 
-    // Grow the prompt field with its content up to a cap, then scroll — same
-    // feel as the chat composer (no drag-resize handle).
+    // Grow the field with its content up to a cap, then scroll.
     function autoGrowPrompt() {
       promptEl.style.height = 'auto';
       promptEl.style.height = Math.min(promptEl.scrollHeight, 160) + 'px';
@@ -1914,7 +1811,6 @@
       chipsEl.appendChild(chip);
     });
 
-    // 4th, accent button — jump back to the last messaged chat.
     var last = getLastSessionChat();
     if (last) {
       var back = document.createElement('button');
@@ -1938,9 +1834,9 @@
     if (els.messages) els.messages.scrollTop = els.messages.scrollHeight;
   }
 
-  // Silent kill — used when the user destroys the chat that owns the
-  // currently-running CLI (delete/clear of THE processing chat). Suppresses
-  // the CLI's spurious "exit code null" error and resets module state.
+  // Silent kill when the user destroys the chat that owns the running CLI
+  // (delete/clear of THE processing chat). Suppresses the spurious "exit code
+  // null" error and resets module state.
   function killCli() {
     if (!sending) return;
     var chatId = processingChatId;
@@ -1955,8 +1851,7 @@
       currentPendingAsk = null;
     }
     if (chatId) {
-      // Sweep any chat-scoped pinned UI belonging to the killed chat — ask
-      // blocks today, future overlays automatically once they use markChatScoped.
+      // Sweep chat-scoped pinned UI belonging to the killed chat.
       var scoped = document.querySelectorAll('.chat-scoped[data-chat-id="' + chatId + '"]');
       for (var i = 0; i < scoped.length; i++) {
         try { scoped[i].remove(); } catch (e) {}
@@ -1965,10 +1860,9 @@
   }
 
   // ── Public API ────────────────────────────────────────
-  // None of these kill the CLI by default — pending asks and in-flight
-  // turns survive chat switches and stay reachable from their owning chat.
-  // Composer remains blocked everywhere while ANY CLI is running (one CLI
-  // at a time). Only deleting/clearing the chat that owns the CLI kills it.
+  // None of these kill the CLI by default — pending asks and in-flight turns
+  // survive chat switches. One CLI at a time; only deleting/clearing the owning
+  // chat kills it.
   function startNewChat() {
     Store.createChat();
     rerenderFromStore();
@@ -1988,7 +1882,6 @@
     if (sending && processingChatId === id) killCli();
     var wasActive = (Store.getActive() && Store.getActive().id === id);
     Store.deleteChat(id);
-    // Remove the chat's attachment folder on disk along with the store entry.
     if (global.AEAgentAttachments) global.AEAgentAttachments.cleanupChat(id);
     if (wasActive) {
       Store.createChat();

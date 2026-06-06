@@ -1,12 +1,7 @@
-/* AE-AI-Agent — Panel styles
- * Loaded after tokens.css.
- * with our own state styles (bootstrap / login / etc.) using the same tokens.
- */
+/* AE-AI-Agent — Panel styles. Loaded after tokens.css; uses the same tokens. */
 
-/* Advent Pro 600 — locally bundled (assets/fonts/), so the chat status
-   text renders with the same geometric sans face whether the panel is
-   online or offline. Latin + Cyrillic subsets are shipped as separate
-   files; the browser picks the right one per-character via unicode-range. */
+/* Advent Pro 600 — locally bundled so the status text renders the same face
+   online or offline. Latin + Cyrillic subsets, picked per-character via unicode-range. */
 @font-face {
   font-family: 'Advent Pro';
   font-style: normal;
@@ -23,10 +18,8 @@
   src: url('../assets/fonts/advent-pro-cyrillic-600.woff2') format('woff2');
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
-/* Override just for the full-stop (U+002E) — Advent Pro renders dots too
-   small to read in the live status line. We point the same font-family at
-   a locally-installed system face so the browser substitutes the dot only,
-   leaving every other glyph rendered from Advent Pro. */
+/* Override only the full-stop (U+002E): Advent Pro renders dots too small to
+   read, so substitute a system face for the dot, leaving every other glyph. */
 @font-face {
   font-family: 'Advent Pro';
   font-style: normal;
@@ -73,8 +66,7 @@ button { font-family: inherit; }
 .icon-btn:hover { background: var(--surface-3); color: var(--text-primary); }
 .icon-btn.sm   { padding: 4px; }
 
-/* Composer-bar buttons (+ and /) — icons stay white by default;
-   the regular hover (bg/outline) still applies via .icon-btn:hover. */
+/* Composer-bar buttons (+ and /) — icons stay white by default. */
 .composer-left .icon-btn { color: var(--text-primary); }
 
 /* ───────── BODY ───────── */
@@ -87,8 +79,7 @@ button { font-family: inherit; }
   position: relative;
 }
 
-/* ───────── STATES (bootstrap / login / etc.) ─────────
-   Generic state container — centered, padded. Hidden by default. */
+/* ───────── STATES (bootstrap / login / etc.) ───────── */
 .state {
   display: flex;
   flex-direction: column;
@@ -143,7 +134,6 @@ button { font-family: inherit; }
   width: 100%; max-width: 400px;
 }
 
-/* Bootstrap state — centered with subtle radial gradient */
 .state--bootstrap {
   background: radial-gradient(circle at center, var(--surface-1) 0%, var(--bg) 70%);
 }
@@ -232,11 +222,7 @@ button { font-family: inherit; }
 .sub-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .sub-notice__msg { font-size: var(--fs-13); color: var(--text-secondary); line-height: var(--lh-base); }
 .sub-notice__actions { display: flex; gap: 8px; }
-/* Scoped tweaks for the upgrade button only (don't touch the shared .btn):
-   label nudged up 1px via asymmetric padding (height unchanged), and ONLY the
-   fill dimmed (text stays bright) via the theme's darker accent shade. */
-.sub-notice__btn { padding-top: 5px; padding-bottom: 7px; background: var(--accent-press); }
-.sub-notice__btn:hover { background: var(--accent); }
+ 
 
 .messages {
   overflow-y: auto; overflow-x: hidden;
@@ -251,9 +237,8 @@ button { font-family: inherit; }
   text-align: center;
   padding: var(--sp-8) var(--sp-7);
   margin: auto;
-  /* width:100% so the column (and the full-width chips inside) keep a stable
-     size — without it the column shrink-wraps to the longest line, so editing
-     the heading/subtitle text would resize the chip buttons. */
+  /* width:100% keeps the chips a stable size — without it the column
+     shrink-wraps to the longest text line, resizing the chip buttons. */
   width: 100%;
   max-width: 360px;
 }
@@ -272,27 +257,26 @@ button { font-family: inherit; }
   background: var(--surface-2); border: 1px solid var(--border);
   border-radius: 999px;
   overflow: hidden;                       /* round the children to the pill */
-  /* Integer line-height (not the inherited fractional 1.45 → 18.85px): a
-     fractional line box rounds to 18 or 19px depending on the glyphs in the
-     label (descenders like р/ц/g), which made chips differ by 1px in height.
-     Pinning it makes every chip exactly the same height regardless of text. */
+  /* Integer line-height: fractional 1.45 (→18.85px) rounds to 18 or 19px
+     depending on the label's glyphs, making chips differ by 1px. Pinning it
+     keeps every chip the same height regardless of text. */
   font-size: var(--fs-13); line-height: 19px; color: var(--text-primary);
   cursor: pointer; text-align: left;
   transition: background var(--dur-base) var(--ease), border-color var(--dur-base) var(--ease);
 }
 .chip:hover { background: var(--surface-3); border-color: var(--border-strong); }
-/* Padding lives on the label (the chip itself has none) so the edit section
-   can be a clean full-height block on the right. */
+/* Padding lives on the label (not the chip) so the edit section can be a
+   clean full-height block on the right. */
 .chip-label {
   flex: 1; min-width: 0;
   padding: var(--sp-3) var(--sp-4);
-  /* One line, clipped with an ellipsis — long text must NOT grow the pill. */
+  /* One line, ellipsis-clipped — long text must NOT grow the pill. */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Edit affordance — a fixed-width full-height section split off by a thin
-   divider, pencil centered. Fixed width = the icon can't get squeezed. */
+/* Edit affordance — fixed-width full-height section (fixed width = icon
+   can't get squeezed), split off by a thin divider, pencil centered. */
 .chip-edit {
   flex: none;
   box-sizing: border-box;
@@ -304,10 +288,8 @@ button { font-family: inherit; }
   transition: background var(--dur-base) var(--ease), color var(--dur-base) var(--ease);
 }
 .chip-edit:hover { background: var(--surface-4); color: var(--text-primary); }
-/* Pencil via CSS mask of the actual file, tinted with currentColor. A plain
-   sized span can't collapse like an inline SVG does in this engine. If the
-   mask file fails to load you'd see a solid square (a useful signal) rather
-   than an invisible element. */
+/* Pencil via CSS mask, tinted with currentColor (a sized span can't collapse
+   like an inline SVG in this engine). Failed load shows a solid square. */
 .chip-edit__ic {
   display: block; flex: none;
   width: 16px; height: 16px;
@@ -316,13 +298,11 @@ button { font-family: inherit; }
   -webkit-mask: url('../assets/SVG-ico/SideBar-Chats/pencil-2.svg') no-repeat center / contain;
           mask: url('../assets/SVG-ico/SideBar-Chats/pencil-2.svg') no-repeat center / contain;
 }
-/* 4th button — "return to last session". Same footprint as a chip; muted
-   grey-purple fill with the standard chip border (not the bright accent). */
+/* "Return to last session" — chip footprint, muted grey-purple fill. */
 .chip--accent {
   align-items: center; justify-content: center;
   padding: var(--sp-3) var(--sp-4);
   text-align: center;
-  /* Border a hair lighter than the other chips' --border (#3a3a3a). */
   background: #4f4280; border-color: #414141; color: var(--text-primary);
 }
 .chip--accent:hover { background: #5b4d92; border-color: #4a4a4a; }
@@ -395,21 +375,19 @@ button { font-family: inherit; }
   word-wrap: break-word;
 }
 .bubble.user {
-  background: transparent;             /* sits on chat bg, no fill */
+  background: transparent;
   color: var(--text-primary);
   width: 80%;                          /* fixed — same width regardless of content */
   white-space: pre-wrap;
   border: 1px solid var(--border);
-  box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.25);   /* subtle bottom-right lift */
+  box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.25);
   position: relative;                  /* anchors .bubble__more / fade overlay */
 }
 
-/* Text container inside bubble — separate so it can be clamped without
-   touching attachments above. */
+/* Separate text container so it can be clamped without touching attachments above. */
 .bubble.user .bubble__text { position: relative; }
 
-/* Clamped state: max-height set inline by JS (line-height × 6). Fade-out
-   gradient at the bottom hints at hidden content. */
+/* Clamped: max-height set inline by JS (line-height × 6); fade-out gradient hints at hidden content. */
 .bubble.user.collapsed .bubble__text {
   overflow: hidden;
 }
@@ -422,13 +400,9 @@ button { font-family: inherit; }
   pointer-events: none;
 }
 
-/* Toggle button — appears bottom-right of bubble on hover.
-   Collapsed state: "Показать все", overlays the gradient over clipped text.
-   Expanded state:  "Скрыть все",  positioned BELOW the full text (padding-bottom
-                    reserves the space so text never overlaps the button).
-   Rounded rectangle, off-white fill, dark text. Hover: brighter + slight scale-up.
-   `will-change: transform` + `translateZ(0)` keep the text glyph rasterization
-   stable across the scale animation. */
+/* Toggle button — bottom-right of bubble on hover.
+   will-change: transform + translateZ(0) keep glyph rasterization stable
+   across the scale animation. */
 .bubble__more {
   position: absolute;
   right: 10px; bottom: 8px;
@@ -451,8 +425,7 @@ button { font-family: inherit; }
               background var(--dur-base) var(--ease),
               transform var(--dur-base) var(--ease);
 }
-/* Expanded bubbles get padding-bottom to leave a gap so the absolutely-
-   positioned button sits BELOW the text, not on top of it. */
+/* padding-bottom leaves room so the absolute button sits below the text, not on it. */
 .bubble.user.expanded { padding-bottom: 40px; }
 
 .bubble.user.collapsed:hover .bubble__more { opacity: 1; }
@@ -464,8 +437,7 @@ button { font-family: inherit; }
 /* /usage — subscription limits, rendered inside the shared modal window. */
 .usage-card {
   display: flex; flex-direction: column; gap: 13px;
-  /* Modal body is monospace by default — restore the normal UI font for this
-     window only (other modals keep mono). */
+  /* Modal body defaults to mono — restore the UI font for this window only. */
   font-family: var(--font-sans);
   letter-spacing: normal;
   font-size: var(--fs-13);
@@ -552,13 +524,11 @@ button { font-family: inherit; }
 }
 .asst-step__content th { background: var(--surface-3); font-weight: 600; }
 
-/* ───────── ASSISTANT BLOCK (Stage 1.1.2 — timeline rendering) ─────────
-   One block per assistant turn. Inside, .asst-steps is a vertical timeline
-   of text-steps (marker + markdown) and tool-steps (chip with check icon).
-   The .asst-status-tail at the bottom carries the live Lottie indicator
-   + current action label while the turn runs; it gets removed once the
-   turn is finalised, and all done tool-steps collapse into a single
-   summary chip "Успешно выполнено N действий". */
+/* ───────── ASSISTANT BLOCK ─────────
+   One block per assistant turn. .asst-steps is a vertical timeline of
+   text-steps (marker + markdown) and tool-steps (chip with check icon).
+   .asst-status-tail carries the live Lottie + action label while the turn
+   runs, then is removed on finalize as tool-steps collapse into one summary chip. */
 .asst-block {
   display: flex;
   flex-direction: column;
@@ -567,14 +537,10 @@ button { font-family: inherit; }
   max-width: 100%;
   min-width: 0;
 }
-/* The assistant timeline groups its content into two kinds of "big steps":
-   - .asst-step--text: one text block from the agent (marker dot + markdown)
-   - .asst-tool-cluster: a run of CONSECUTIVE successful tool calls — one
-     green marker dot on the left + the chips listed vertically next to it.
-   Each big step gets its own marker; the connector line is drawn as
-   ::after on each big step except the last, so the line appears
-   incrementally as new big steps are added and never extends below the
-   final marker. */
+/* Two kinds of "big step": .asst-step--text (marker + markdown) and
+   .asst-tool-cluster (one green marker + a run of consecutive tool chips).
+   Each gets its own marker; the connector line is ::after on every step but
+   the last, so it never extends below the final marker. */
 .asst-steps {
   display: flex;
   flex-direction: column;
@@ -600,7 +566,6 @@ button { font-family: inherit; }
   pointer-events: none;
   z-index: 0;
 }
-/* Universal marker box — 16×16 container with a centered dot. */
 .asst-step__marker,
 .asst-tool-cluster__marker {
   width: 16px; height: 16px;
@@ -612,7 +577,6 @@ button { font-family: inherit; }
   position: relative;
   z-index: 1;
 }
-/* Text-step layout: marker + markdown content. */
 .asst-step--text {
   display: flex;
   align-items: flex-start;
@@ -635,8 +599,7 @@ button { font-family: inherit; }
   line-height: 1.5;
 }
 
-/* Tool-cluster layout: marker on the left, vertical list of chips on
-   the right. The whole cluster carries ONE marker for all its chips. */
+/* Tool-cluster: ONE marker on the left, vertical chip list on the right. */
 .asst-tool-cluster {
   display: flex;
   align-items: flex-start;
@@ -699,18 +662,14 @@ button { font-family: inherit; }
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
-  line-height: var(--lh-control);  /* integer line box (was fractional 1.35 → 1px snapping); still leaves room for descenders */
-  /* The body font reserves extra ascent (Cyrillic accents й/ё), so capitals
-     sit low in their line box and flex centering can't align them with the
-     icon. On this engine there is NO pure-geometric fix — so we use ONE
-     per-font optical constant, set once. The font never changes, so this
-     never needs re-checking. */
+  line-height: var(--lh-control);  /* integer line box (fractional 1.35 caused 1px snapping); room for descenders */
+  /* Body font reserves extra ascent (Cyrillic accents й/ё), so capitals sit
+     low and flex centering can't align them with the icon. No geometric fix
+     on this engine — one per-font optical constant; the font never changes. */
   position: relative;
   top: -1px;
 }
-/* Forward-compat: on engines new enough for text-box-trim (Chromium 133+),
-   trim the empty leading instead and drop the manual offset — it self-cleans
-   if AE ever ships a newer CEP runtime. */
+/* On Chromium 133+ (text-box-trim), trim the leading and drop the manual offset. */
 @supports (text-box-trim: trim-both) {
   .asst-tool-chip__label {
     top: 0;
@@ -740,16 +699,13 @@ button.asst-tool-chip {
 }
 button.asst-tool-chip:hover { border-color: var(--border-strong); }
 
-/* Collapsed cluster (after finalize, only when 2+ chips were grouped).
-   The original chips list is hidden behind a single summary chip with a
-   chevron toggle; clicking the summary expands the body back to the
-   original chip list. */
+/* Collapsed cluster (after finalize, 2+ chips): the chip list hides behind a
+   single summary chip; clicking the summary expands it back. */
 .asst-tool-cluster .asst-tool-cluster__summary { display: none; }
 .asst-tool-cluster.collapsible .asst-tool-cluster__summary { display: inline-flex; }
 .asst-tool-cluster.collapsible.collapsed .asst-tool-cluster__chips { display: none; }
-/* Expanded children read as a "table hanging on two ropes" below the
-   summary chip: a bordered cell wrapping the child chips, suspended from
-   two short vertical connector lines that reach up to the summary. */
+/* Expanded children: a bordered cell of child chips suspended below the
+   summary chip by two short vertical connector lines (the ::before/::after). */
 .asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips {
   display: flex;
   position: relative;
@@ -762,9 +718,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   border-radius: var(--r-md);
   animation: asst-cluster-drop 180ms var(--ease) both;
 }
-/* Inner chips fill the cell's content width (cell 290 − padding 20 = 270)
-   and keep the smaller 12px text, while single chips + the summary header
-   use the larger 13px body size. */
+/* Inner chips fill the cell width with smaller 12px text (single chips + summary use 13px). */
 .asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips .asst-tool-chip {
   width: 100%;
   align-self: stretch;
@@ -788,17 +742,16 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips::after  { right: 36px; }
 .asst-tool-cluster.collapsible.expanded  .asst-tool-chip__chev svg { transform: rotate(0deg); }
 
-/* End-of-block summary row (cancelled / fully-failed turn). Same shape
-   as a tool-cluster row (marker + single chip), but with muted/red
-   colouring + an optional "Send report" button. */
+/* End-of-block summary row (cancelled / failed turn): tool-cluster shape
+   with muted/red colouring + an optional "Send report" button. */
 .asst-step.asst-end-cancelled,
 .asst-step.asst-end-error {
   display: flex;
   align-items: center;             /* marker, chip and report button share one midline */
   gap: 10px;
 }
-/* Marker's default margin-top aligns the dot with a text first-line; in the
-   centered end-row that would push it off-centre, so zero it out. */
+/* Marker's default margin-top (aligns dot to a text first-line) would push it
+   off-centre in this centered end-row, so zero it. */
 .asst-step.asst-end-cancelled .asst-step__marker,
 .asst-step.asst-end-error .asst-step__marker { margin-top: 0; }
 .asst-step.asst-end-cancelled .asst-step__marker::before {
@@ -837,8 +790,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   border-color: var(--border-strong);
 }
 
-/* Live status tail — Lottie icon + current action label. Sits just under
-   the timeline while the turn runs. Removed on finalize. */
+/* Live status tail — Lottie icon + action label under the timeline while the turn runs. */
 .asst-status-tail {
   display: flex;
   align-items: center;
@@ -865,8 +817,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Blinking caret at the end of the status label — sits there while the
-   word is retyped (VS-Code style) and keeps blinking once it settles. */
+/* Blinking caret at the end of the status label (VS-Code retype style). */
 .asst-status-cursor {
   display: inline-block;
   width: 2px;
@@ -878,8 +829,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 }
 @keyframes asst-status-blink { 50% { opacity: 0; } }
 
-/* Waiting-player Lottie host — shared host element, attached to whichever
-   status-tail is currently live. */
+/* Shared Lottie host, attached to whichever status-tail is currently live. */
 .waiting-player {
   width: 100%;
   height: 100%;
@@ -910,10 +860,8 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 }
 .composer:focus-within { border-color: var(--accent); }
 
-/* Shimmering border while a turn is running. The composer's 1px border is
-   filled with a rotating conic gradient via the padding-box/border-box
-   background-clip trick — no bleed into the chat area, only the contour.
-   A small box-shadow adds a subtle halo right at the edge. */
+/* Shimmering border while a turn runs: a rotating conic gradient confined to
+   the 1px border via the padding-box/border-box background-clip trick. */
 @property --aeagent-glow-angle {
   syntax: '<angle>';
   initial-value: 0deg;
@@ -938,9 +886,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 @keyframes aeagent-glow-rotate {
   to { --aeagent-glow-angle: 360deg; }
 }
-/* Soft tight halo a few pixels outside the contour. Two-layer box-shadow
-   gives a natural fade (no sharp edge); colours interpolate between accent
-   shades so the halo subtly shifts in sync with the contour shimmer. */
+/* Soft halo outside the contour — two-layer box-shadow for a fade with no sharp edge. */
 @keyframes aeagent-glow-pulse {
   0%, 100% {
     box-shadow:
@@ -960,16 +906,13 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 }
 .composer-ta-wrap { flex: 1; min-width: 0; position: relative; display: flex; }
 .composer-ta-wrap #chatInput { width: 100%; }
-/* Single overlay on top of the whole composer — every child dims uniformly,
-   no per-element rules. Stop-button raises above via z-index. New buttons
-   inherit the dim automatically. */
+/* Single overlay dims the whole composer uniformly; stop-button rises above via z-index. */
 .composer.is-streaming::before {
   content: '';
   position: absolute; inset: 0;
   background: rgba(30, 30, 30, 0.5);
   border-radius: inherit;
-  /* Catches clicks so the dimmed controls below are truly inert during a
-     turn. The stop-button rises above via z-index and stays clickable. */
+  /* Catch clicks so dimmed controls are inert during a turn (stop-button stays clickable via z-index). */
   pointer-events: auto;
   cursor: not-allowed;
   z-index: 2;
@@ -1029,13 +972,10 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .composer-left  { display: flex; gap: 4px; align-items: center; flex-shrink: 0; position: relative; }
 .composer-right { display: flex; gap: 6px; align-items: center; margin-left: auto; min-width: 0; flex-shrink: 1; position: relative; }
 
-/* Slash-button glyph is already framed (rect+slash inside SVG), so no extra
-   chrome — matches sibling .icon-btn sizing exactly. */
 .icon-btn.slash-btn svg { stroke: currentColor; }
 
 /* ── Vision (eye-toggle) ────────────────────────────────────────────────── */
-/* Vertical separator between [+][/] and the eye button — visually splits
-   attachments/chat-actions on the left from vision controls on the right. */
+/* Vertical separator between [+][/] and the eye button. */
 .composer-sep {
   display: inline-block;
   width: 1px;
@@ -1047,11 +987,9 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .icon-btn.vision-btn { color: var(--text-2); position: relative; }
 .icon-btn.vision-btn .vision-icon { stroke: currentColor; transition: color 0.12s; }
 .icon-btn.vision-btn:hover { color: var(--text-primary); }
-/* Active state: accent color + glow. */
 .icon-btn.vision-btn.on { color: var(--accent); }
 .icon-btn.vision-btn.on .vision-icon { filter: drop-shadow(0 0 3px var(--accent)); }
-/* Off-state: a subtle diagonal strike-through to communicate "disabled".
-   Drawn via a CSS gradient so we don't need an extra SVG layer. */
+/* Off-state: diagonal strike-through via a CSS gradient (no extra SVG layer). */
 .icon-btn.vision-btn:not(.on)::after {
   content: '';
   position: absolute;
@@ -1066,17 +1004,15 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   pointer-events: none;
 }
 
-/* Vision popup — reuses .plus-popover anchoring/positioning, adds quality+budget rows. */
-/* Both classes → beats .plus-popover's own min-width/padding (same weight,
-   defined later in the file). */
+/* Vision popup — reuses .plus-popover positioning, adds quality+budget rows.
+   Both classes beat .plus-popover's own min-width/padding (defined later). */
 .vision-popover.plus-popover { min-width: 200px; padding: 12px; }
-/* Header row: label fills the width, manual % field sits to its right. */
 .vision-q-head { display: flex; align-items: center; gap: 8px; }
 .vision-q-head .pop-label {
   flex: 1;
   padding: 0;
-  white-space: nowrap;            /* keep the label on a single line */
-  font-size: var(--fs-12);        /* larger than the default 10px */
+  white-space: nowrap;
+  font-size: var(--fs-12);
   line-height: 1;                 /* tight box → centers level with the % field */
   color: #c1c1c1;
 }
@@ -1094,8 +1030,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .vision-q-custom::-webkit-outer-spin-button {
   -webkit-appearance: none; margin: 0;
 }
-/* Photoshop-style drag slider for render quality. The fill up to the thumb is
-   a gradient driven by the live --pct custom property (set in JS on input). */
+/* Render-quality slider. Fill up to the thumb is a gradient driven by the live --pct prop (set in JS). */
 .vision-q-slider {
   -webkit-appearance: none; appearance: none;
   width: calc(100% - 4px);     /* 2px side inset keeps the thumb off the wall */
@@ -1164,11 +1099,9 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .attach-chip__rm:hover { background: var(--surface-4); color: var(--text-primary); }
 
 /* ── @-mention chip (inserted inline in #chatInput) ─────────────────────── */
-/* Single span wrapping the full path "@Comp\Layer\Property". Inherits the
-   composer's contenteditable=true so the user can edit characters inside
-   naturally — backspace removes one char at a time, not the whole chip.
-   The structured reference payload lives in data-mref; the visible text is
-   just for the user. */
+/* Span wrapping the full "@Comp\Layer\Property" path. Stays contenteditable so
+   backspace deletes one char at a time, not the whole chip. Structured payload
+   lives in data-mref; the text is display-only. */
 .mention-chip {
   display: inline;
   padding: 1px 5px;
@@ -1178,8 +1111,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   font-size: var(--fs-12);
   line-height: 1.4;
   vertical-align: baseline;
-  /* Allow the chip text to wrap at any point — long paths were pushing
-     the composer out horizontally instead of breaking onto a new line. */
+  /* Wrap long paths at any point — otherwise they push the composer out horizontally. */
   overflow-wrap: anywhere;
   word-break: break-word;
   -webkit-box-decoration-break: clone;
@@ -1231,9 +1163,8 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   box-sizing: border-box;
   height: 24px;
 }
-/* Label sizes to its content (not flex-grow) so the twirl sits right next
-   to the layer/comp name. Right-side items (active-tag) use margin-left:
-   auto to push themselves to the far edge. */
+/* Label sizes to content (not flex-grow) so the twirl sits next to the name;
+   right-side items use margin-left:auto to reach the far edge. */
 .mention-picker .mp-row .mp-label {
   font-size: 13px;
   line-height: 1;
@@ -1251,8 +1182,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .mention-picker .mp-row.selected:hover {
   background: var(--accent-soft, rgba(158, 130, 226, 0.28));
 }
-/* The twirl chevron toggles expanded state via CSS rotation. A non-expandable
-   row gets an empty placeholder with the same width so labels align. */
+/* Twirl chevron rotates on expand; non-expandable rows get a same-width placeholder so labels align. */
 .mention-picker .mp-twirl {
   flex: none;
   width: 14px; height: 14px;
@@ -1268,8 +1198,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   width: 16px; height: 16px;
   display: inline-flex; align-items: center; justify-content: center;
   color: var(--text-muted);
-  /* Optical centering: text's visual mass sits below the line-box center, so a
-     math-centered icon reads slightly high — nudge it down to the eye's center. */
+  /* Optical centering: nudge down so the icon reads level with the text's visual mass. */
   position: relative;
   top: 0.5px;
 }
@@ -1293,7 +1222,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-/* Loading / empty rows inside the list (per-layer "Загрузка…" stub). */
+/* Loading / empty rows inside the list. */
 .mention-picker .mp-row.mp-loading,
 .mention-picker .mp-row.mp-empty,
 .mention-picker .mp-row.mp-precompSrc,
@@ -1339,7 +1268,6 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .composer-drop__msg { padding: 6px 12px; background: var(--surface-2); border-radius: 4px; }
 
 /* ── Attachment preview (shared backdrop + variants for image/text) ───── */
-/* Backdrop matches drawer (rgba 0.5 + blur 2px), so feel is consistent. */
 .att-preview-backdrop {
   position: fixed; inset: 0; z-index: 1000;
   background: rgba(0, 0, 0, 0.5);
@@ -1360,19 +1288,18 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 }
 .att-preview--image {
   padding: 0;
-  border: 0;            /* image variant: no outline around the picture */
+  border: 0;
   background: transparent;
   box-shadow: none;
 }
 .att-preview--image img {
   display: block;
   max-width: 100%; max-height: 90vh;
-  border-radius: 8px;   /* keep rounded corners */
+  border-radius: 8px;
 }
-/* Text-file variant: width fixed; height grows with content up to body cap. */
+/* Text-file variant: fixed width; height grows with content (body max-height caps scroll). */
 .att-preview--text {
   width: min(80vw, 600px);
-  /* height = head + body (auto). Body's max-height caps scroll. */
 }
 .att-preview__head {
   display: flex; align-items: center; gap: 8px;
@@ -1408,11 +1335,10 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 }
 
 /* ── Attachments inside chat history (rendered in user bubbles) ─────────── */
-/* Stacked above the message text, compact chip-style (thumb + name + meta).
-   Single click opens preview (image lightbox / text viewer / PDF in system). */
+/* Compact chips above the message text; click opens preview (image / text / PDF). */
 .bubble-attachments {
   display: flex; flex-wrap: wrap; gap: 8px;
-  margin: 0 0 6px 0;       /* first-chip border-left aligns with bubble text */
+  margin: 0 0 6px 0;
   padding: 0;
 }
 .bubble-attachments .att-tile {
@@ -1464,15 +1390,12 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   width: 6px; height: 6px; border-radius: 999px;
   background: var(--text-muted);
   transition: background var(--dur-base) var(--ease);
-  /* Optical alignment: glyphs sit slightly below the line-box center because of
-     font ascent/descent — nudge the dot down ~1px so its visual center lines
-     up with the text x-height center, not the math center of the line box. */
+  /* Optical alignment: nudge the dot down ~1px to the text x-height center. */
   position: relative;
   top: 1px;
 }
-/* Pill dot — colour comes from selected effort level (data-level attr).
-   When thinking is off OR no level (data-level="off"), stays muted grey.
-   .thinking/.streaming just add the pulse animation; the colour persists. */
+/* Pill dot colour comes from the effort level (data-level); "off" = muted grey.
+   .thinking/.streaming add only the pulse animation; colour persists. */
 .status-dot[data-level="off"]    { background: var(--text-muted); }
 .status-dot[data-level="low"]    { background: var(--info);    opacity: 0.6; }
 .status-dot[data-level="medium"] { background: var(--info); }
@@ -1515,15 +1438,10 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   border-bottom: 1px solid var(--border);
 }
 .drawer-head .sb-label { padding: 0; }
-/* Grid layout splits the drawer into THREE rows: account (auto), section-head
-   (auto), chat-scroll (1fr). Only the last row scrolls — account-card + «Чаты»
-   header stay pinned at the top while chats scroll under them.
-   minmax(0, 1fr) instead of plain 1fr is critical — without it, grid auto-min
-   = min-content of the chat list (sum of all rows), and the row would expand
-   to fit all rows, defeating overflow:auto on the child. */
-/* drawer-body holds independent blocks in THREE rows: account section (auto),
-   chats block (minmax(0,1fr) — takes the remaining space), footer links (auto,
-   pinned at the bottom). Only the chats block scrolls. */
+/* THREE rows: account (auto), chats block (minmax(0,1fr) — remaining space),
+   footer links (auto, pinned). Only the chats block scrolls.
+   minmax(0,1fr) not plain 1fr is critical: otherwise grid auto-min = the chat
+   list's min-content, the row expands to fit all chats, defeating overflow:auto. */
 .drawer-body {
   flex: 1;
   overflow: hidden;
@@ -1534,10 +1452,8 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   min-height: 0;
 }
 
-/* The chats block — a self-contained rectangle with hard bounds. Below it:
-   drawer-body's 90px padding-bottom = the empty buffer zone. The divider line
-   marking the block's bottom is drawn on drawer-sidebar (full width), not as
-   a border on this block (which would be inset by drawer-body's padding). */
+/* Chats block — hard-bounded rectangle. The bottom divider is drawn on
+   drawer-sidebar (full width), not as a border here (which padding would inset). */
 .chats-block {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -1546,9 +1462,8 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   position: relative;
 }
 
-/* Footer links — bottom row of drawer-body's grid. Full-width top divider
-   bleeds past drawer-body's 12px side padding so it spans the whole sidebar
-   (same trick the old fixed divider used), sitting right above the links. */
+/* Footer links — bottom grid row. Its top divider bleeds past drawer-body's
+   12px side padding so it spans the whole sidebar width. */
 .drawer-footer {
   position: relative;
   display: flex; flex-direction: column;
@@ -1584,8 +1499,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .drawer-link:hover { color: var(--accent); }
 .drawer-link:hover span { text-decoration: underline; }
 
-/* Click-blocker over the fade zone — invisible ::after that catches pointer
-   events so chats visually-faded by the mask aren't clickable/hoverable. */
+/* Click-blocker over the fade zone so mask-faded chats aren't clickable. */
 .chats-block::after {
   content: '';
   position: absolute;
@@ -1594,11 +1508,8 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   height: 28px;
 }
 
-/* The actual scrolling region — chats only. CSS mask fades the bottom 28px
-   into transparency. Mask is on the scroll container itself (not a child),
-   so the fade stays at fixed y positions in the viewport, doesn't ride with
-   content. Chats touching the bottom edge become progressively transparent
-   and disappear into the divider line below. */
+/* Scrolling region (chats only). Mask fades the bottom 28px; it's on the scroll
+   container itself so the fade stays fixed in the viewport, not riding content. */
 .chat-scroll {
   overflow-y: auto;
   -webkit-mask-image: linear-gradient(to bottom,
@@ -1637,10 +1548,9 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 }
 .sb-section-body {
   display: flex; flex-direction: column; gap: 6px;
-  /* Buffer below the last chat so it can scroll clear of the 28px fade +
-     click-blocker zone (otherwise the bottom row stays faded/unclickable).
-     On the content (not the scroll container) so scrollHeight always counts
-     it, even on older Chromium that ignored scroll-container padding-bottom. */
+  /* Buffer so the last chat scrolls clear of the fade/click-blocker zone.
+     On the content (not the scroll container) so scrollHeight counts it —
+     older Chromium ignored scroll-container padding-bottom. */
   padding-bottom: 34px;
 }
 
@@ -1650,7 +1560,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   font-weight: 600;
 }
 
-/* Account card — email row + logout in second row, bottom-right */
+/* Account card */
 .account-card {
   display: flex; flex-direction: column;
   gap: 8px;
@@ -1720,9 +1630,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   transition: width var(--dur-base) var(--ease);
 }
 
-/* Logged-out variant — a single CTA button takes the whole card.
-   Visually de-emphasized vs the topbar Войти-кнопка (state-loggedout uses big
-   primary buttons); here it's drawer-context, so muted card-styled. */
+/* Logged-out variant — a single muted CTA button fills the whole card. */
 .account-card--out {
   padding: 0;
   background: transparent;
@@ -1782,10 +1690,8 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   padding: 7px 10px;
   font-family: inherit;
   color: var(--text-primary);
-  /* Row uses align-items: stretch, so this <button> takes full row height.
-     Without an inner align, the title block stays top-aligned with extra
-     bottom space — visible when other row siblings (menu icon) make the row
-     taller. align-items: center on the button vertically centers its title. */
+  /* Row is align-items: stretch, so center the title inside this full-height
+     button — otherwise it sits top-aligned when siblings make the row taller. */
   display: inline-flex;
   align-items: center;
 }
@@ -1794,9 +1700,8 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   line-height: var(--lh-control);   /* integer line box → rows can't vary by 1px */
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   display: block;
-  /* As a flex child of .chat-row-main (inline-flex), the default min-width is
-     auto = content size. Long titles would push the row wider than its flex
-     allotment and bypass ellipsis. min-width: 0 lets it shrink + truncate. */
+  /* min-width:0 (default is auto=content) lets it shrink + truncate instead of
+     pushing the row wider than its flex allotment. */
   min-width: 0;
   flex: 1;
 }
@@ -1885,14 +1790,14 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .plus-popover .pop-row.danger:hover { background: var(--error-soft); }
 .pop-divider { height: 1px; background: #606060; margin: 4px 0; }
 
-/* Sparkle icon — size + color set inline per model */
+/* Sparkle icon — size + color set inline per model. */
 .sparkle-icon {
   display: inline-flex; align-items: center; justify-content: center;
   flex: none;
 }
 .sparkle-icon svg { display: block; }
 
-/* Toggle switch — for thinking on/off */
+/* Toggle switch — thinking on/off. */
 .pop-toggle-row {
   display: flex; align-items: center; justify-content: space-between;
   padding: 4px 8px;
@@ -1920,9 +1825,8 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .toggle.on { background: var(--accent); }
 .toggle.on::after { left: 16px; background: #fff; }
 
-/* Effort slider — discrete-tick horizontal control. Compact, sits on the
-   right of its label (same layout as the Мышление toggle row above).
-   Inactive when thinking is off OR model has no level choice. */
+/* Effort slider — discrete-tick control, right of its label (like the toggle
+   row above). Inactive when thinking is off OR the model has no level choice. */
 .effort-slider {
   display: flex;
   align-items: center;
@@ -2027,8 +1931,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   box-shadow: 0 0 6px #C44867, 0 0 0 2px rgba(196, 72, 103, 0.25);
 }
 
-/* "+" button menu — anchored above plus btn. Compact (~17% smaller than the
-   model picker popover) so it doesn't dwarf the composer area. */
+/* "+" button menu — anchored above the plus btn, compact. */
 .plus-popover {
   position: absolute; z-index: 50;
   bottom: calc(100% + 8px); left: 0;

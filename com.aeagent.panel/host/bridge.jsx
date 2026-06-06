@@ -1,6 +1,5 @@
-// AE-AI-Agent bridge.jsx — pure ASCII, no native JSON dependency.
-// AE 26 ExtendScript on this machine reports JSON undefined; we ship our own
-// minimal serializer and parser that handle the structures we actually emit.
+// AE-AI-Agent bridge.jsx — pure ASCII. AE 26 ExtendScript reports JSON
+// undefined here, so we ship our own minimal serializer/parser below.
 
 function _isArray(o) {
   return Object.prototype.toString.call(o) === '[object Array]';
@@ -47,15 +46,12 @@ function _stringify(v) {
   return 'null';
 }
 
-// Minimal JSON parser — accepts only the JSON we send from the panel side
-// (object/array literals, strings, numbers, booleans, null). Uses eval inside
-// a sanity check; safe enough since args originate from our own panel JS.
+// Minimal JSON parser. Uses eval — safe because args originate only from our
+// own panel JS. The leading-char check rejects non-JSON-value input.
 function _parseJsonArgs(s) {
   s = String(s);
-  // Reject anything that doesn't look like a JSON value: must start with { [ " digit - t f n
   var t = s.replace(/^\s+/, '');
   if (!/^[\{\[\"\-0-9tfn]/.test(t)) throw new Error('Not a JSON value');
-  // ExtendScript eval is fine for trusted input from the panel side.
   return eval('(' + s + ')');
 }
 
@@ -63,10 +59,9 @@ function _errStr(msg) {
   return '{"ok":false,"error":"' + _strEscape(msg) + '"}';
 }
 
-// Same as _errStr, but signals to aeagent_call that the method left partial
-// state in the project (e.g. a bulk batch where some ops applied before one
-// threw). aeagent_call closes the undo group then issues an Undo so the
-// whole tool call is atomic — either everything applies or nothing does.
+// Signals aeagent_call that the method left partial state (e.g. a bulk batch
+// that threw mid-way). aeagent_call then issues an Undo so the tool call is
+// atomic — either everything applies or nothing does.
 function _errStrRollback(msg) {
   return '{"ok":false,"error":"' + _strEscape(msg) + '","rollback":true}';
 }
@@ -89,9 +84,7 @@ function _safeProp(obj, prop, fallback) {
   catch (e) { return fallback; }
 }
 
-// Resolve comp and/or layer by name|index with fallback to active item.
-// Returns true if `comp` is used as source by any AVLayer in any other comp
-// in the project (i.e. it functions as a pre-composition).
+// True if `comp` is used as an AVLayer source in any other comp (i.e. a precomp).
 function _isCompUsedAsPrecomp(comp) {
   var p = app.project;
   for (var ci = 1; ci <= p.numItems; ci++) {
@@ -111,8 +104,8 @@ function _isCompUsedAsPrecomp(comp) {
   return false;
 }
 
-// Args: {compIndex?, compName?, layerIndex?, layerName?}
-// Throws Error with explicit message on failure.
+// Resolve comp and/or layer by index|name, falling back to the active item.
+// Args: {compIndex?, compName?, layerIndex?, layerName?}. Throws on failure.
 function _resolveCompAndLayer(args) {
   args = args || {};
   var p = app.project;
@@ -129,11 +122,9 @@ function _resolveCompAndLayer(args) {
     }
     if (!comp) throw new Error('Composition not found by name: ' + args.compName);
   } else {
-    // Step 1: trust app.activeItem first.
     if (p.activeItem && p.activeItem instanceof CompItem) comp = p.activeItem;
-    // Step 2: activeItem is unreliable when the CEP panel has focus (Vulcan
-    // bridge async race at startup). Activating the Composition Viewer
-    // forces app.project.activeItem to sync with what's visible there.
+    // activeItem is unreliable when the CEP panel has focus (Vulcan bridge
+    // async race). Activating the Comp Viewer forces activeItem to re-sync.
     if (!comp) {
       try {
         var av = app.activeViewer;
@@ -143,7 +134,7 @@ function _resolveCompAndLayer(args) {
         }
       } catch (eAv) {}
     }
-    // Step 3: scan Project panel for a CompItem selected there.
+    // Scan Project panel for a selected CompItem.
     if (!comp) {
       for (var fi = 1; fi <= p.numItems; fi++) {
         var fit = null;
@@ -151,8 +142,7 @@ function _resolveCompAndLayer(args) {
         if (fit instanceof CompItem && fit.selected) { comp = fit; break; }
       }
     }
-    // Step 4: if exactly one main comp exists (CompItem not used as a
-    // pre-comp source in any other comp), default to it.
+    // If exactly one top-level comp exists (not used as a precomp), default to it.
     if (!comp) {
       var mainComps = [];
       for (var mi = 1; mi <= p.numItems; mi++) {
@@ -203,26 +193,18 @@ function _resolveCompAndLayer(args) {
   return { comp: comp, layer: layer };
 }
 
-// Robust property resolver. Tries 3 strategies in order:
-//   1. Native parent.property(name) — handles matchName + most display names
-//   2. Iterate children — match by .name or .matchName (handles edge cases
-//      where AE's native lookup misses)
-//   3. Dive one level into each non-leaf child group and retry — handles
-//      paths that skip an intermediate group (e.g. "Animator 1.Selector 1"
-//      where "Selector 1" lives inside "Selectors" sub-group, not direct
-//      child of Animator 1)
-// maxDepth=1 covers all real AE structures (text animators, masks, effects)
-// without ambiguity. Higher depth would risk picking the wrong same-named
-// property.
+// Property resolver, tried in order: native parent.property(name); iterate
+// children by .name/.matchName; dive one level into child groups (handles
+// paths that skip an intermediate group, e.g. "Animator 1.Selector 1" where
+// "Selector 1" lives inside the "Selectors" sub-group). maxDepth=1 covers all
+// real AE structures without risking a wrong same-named match deeper down.
 function _findChild(parent, name, maxDepth) {
   if (!parent || !name) return null;
   if (typeof maxDepth !== 'number') maxDepth = 0;
-  // 1. Native lookup
   try {
     var direct = parent.property(name);
     if (direct) return direct;
   } catch (eD) {}
-  // 2. Iterate direct children
   var n = 0;
   try { n = parent.numProperties; } catch (eN) { n = 0; }
   for (var i = 1; i <= n; i++) {
@@ -231,7 +213,6 @@ function _findChild(parent, name, maxDepth) {
     if (!c) continue;
     if (c.name === name || c.matchName === name) return c;
   }
-  // 3. Dive into non-leaf children
   if (maxDepth > 0) {
     for (var j = 1; j <= n; j++) {
       var g = null;
@@ -247,17 +228,10 @@ function _findChild(parent, name, maxDepth) {
   return null;
 }
 
-// Walk dotted property path on a layer with mapping of human names to ADBE-IDs.
-// Examples:
-//   "Transform.Position"
-//   "Opacity"
-//   "Effects.Gaussian Blur.Blurriness"
-//   "Text.Animators.Animator 1.Selector 1.Offset"
-//   "Masks.Mask 1.Mask Feather"
-//   "Time Remap"
-// Uses _findChild for generic resolution — knows about all major AE
-// property structures (transforms, effects, text animators, masks, time
-// remap, audio). Falls back gracefully on unknown layouts via child iteration.
+// Walk a dotted property path on a layer, mapping human names to ADBE matchNames.
+// Examples: "Transform.Position", "Effects.Gaussian Blur.Blurriness",
+// "Text.Animators.Animator 1.Selector 1.Offset", "Time Remap".
+// Layer-level shortcuts resolve first; everything else via _findChild.
 function _walkPropertyPath(layer, pathStr) {
   var parts = String(pathStr).split('.');
   var prop = layer;
@@ -266,9 +240,8 @@ function _walkPropertyPath(layer, pathStr) {
     var prev = (i > 0) ? parts[i - 1] : null;
     var next = null;
 
-    // Layer-level shortcuts: these segments resolve to specific ADBE matchNames
-    // ONLY when the current prop is the layer itself (prevents collisions
-    // with same-named properties deeper in the tree).
+    // Layer-level shortcuts apply ONLY when prop is the layer itself, to avoid
+    // colliding with same-named properties deeper in the tree.
     if (prop === layer) {
       if      (part === 'Transform')  next = prop.property('ADBE Transform Group');
       else if (part === 'Effects')    next = prop.property('ADBE Effect Parade');
@@ -278,7 +251,7 @@ function _walkPropertyPath(layer, pathStr) {
       else if (part === 'Audio')      next = prop.property('ADBE Audio Group');
       else if (part === 'Opacity')    next = prop.property('ADBE Opacity') || prop.property('Opacity');
     }
-    // Transform sub-property shortcuts (stable matchNames preferred).
+    // Transform sub-property shortcuts.
     if (!next && prev === 'Transform') {
       if      (part === 'Position')     next = prop.property('ADBE Position');
       else if (part === 'Scale')        next = prop.property('ADBE Scale');
@@ -286,19 +259,14 @@ function _walkPropertyPath(layer, pathStr) {
       else if (part === 'Anchor Point') next = prop.property('ADBE Anchor Point');
       else if (part === 'Opacity')      next = prop.property('ADBE Opacity');
     }
-    // Numeric segment → 1-based index access. Required for AE — .property()
-    // takes only Number (not String) for index lookup. Useful for paths like
-    // "Text.Animators.Animator 1.Selectors.1.Offset" where you don't want to
-    // depend on locale-specific or version-specific child names.
+    // Numeric segment → 1-based index. AE's .property() needs a Number (not
+    // String) for index lookup. Lets paths sidestep locale/version child names.
     if (!next && /^\d+$/.test(part)) {
       try {
         var idx = parseInt(part, 10);
         if (idx >= 1 && prop.numProperties >= idx) next = prop.property(idx);
       } catch (eIdx) {}
     }
-    // Generic resolver (handles text animators, masks, effects internals,
-    // and anything else reachable by display name or matchName, with 1
-    // level of group-skip support).
     if (!next) next = _findChild(prop, part, 1);
 
     if (!next) throw new Error('Property not found: ' + parts.slice(0, i + 1).join('.'));
@@ -339,9 +307,8 @@ function _setPropertyValue(prop, value, comp, mode) {
 
 var AEAgent = {};
 
-// Mutation flag is now passed per-call by mcp_server (sourced from each tool's
-// `mutation:` field in tools_catalog.js). aeagent_call wraps in beginUndoGroup
-// only when the caller explicitly requests it. No hidden whitelist here.
+// Undo grouping is driven per-call by the mutation flag (see aeagent_call),
+// not a whitelist here.
 
 AEAgent.getProjectSummary = function () {
   var p = app.project;
@@ -378,17 +345,13 @@ AEAgent.getProjectSummary = function () {
   return _okStr(_stringify(summary));
 };
 
-// Panel-internal: bulk snapshot for the @-mention picker. One JSX call returns
-// every composition with its layers (basic info only — name/kind/index/id, and
-// precomp source link if applicable). Properties/effects are NOT pre-fetched —
-// the picker calls getLayerInfo lazily when a layer is expanded.
-// Not exposed to Claude — called directly from client/js/mention_picker.js via
-// AEAgentCs.call('getMentionTree').
+// Panel-internal (not exposed to Claude): bulk snapshot for the @-mention
+// picker — every comp with basic layer info. Properties/effects are fetched
+// lazily via getLayerInfo when a layer is expanded.
 AEAgent.getMentionTree = function () {
   var p = app.project;
-  // Pre-pass: build CompItem id → itemIndex map so precomp-layer entries
-  // can carry sourceCompIndex (needed for tool calls that accept compIndex,
-  // alongside sourceCompId which scripts use via app.project.itemByID).
+  // CompItem id → itemIndex map so precomp-layer entries can carry
+  // sourceCompIndex alongside sourceCompId.
   var compIndexById = {};
   for (var k = 1; k <= p.numItems; k++) {
     try {
@@ -441,17 +404,10 @@ AEAgent.getMentionTree = function () {
     }
     comps.push(entry);
   }
-  // Active comp id is what the user is currently working in — the picker
-  // uses it to put the active comp at the top, pre-expanded, so the user
-  // doesn't have to drill through "list of all comps" just to reach the
-  // thing they're looking at right now. Other comps go behind a group row.
-  //
-  // app.project.activeItem is unreliable when the CEP panel is the focused
-  // panel (Vulcan async race) — it can come back null or stale. Activating
-  // the Composition Viewer forces AE to re-sync activeItem with what's
-  // actually visible in the comp viewer; same trick _resolveCompAndLayer
-  // uses. Without this the picker reverts to a flat list of all comps on
-  // a fresh '@' keystroke because activeCompId came back null.
+  // activeCompId lets the picker pre-expand the active comp at the top.
+  // activeItem is unreliable when the CEP panel has focus (Vulcan async race) —
+  // activating the Comp Viewer forces a re-sync (same trick as
+  // _resolveCompAndLayer); without it activeCompId comes back null.
   var activeCompId = null;
   try {
     var ai = p.activeItem;
@@ -473,10 +429,8 @@ AEAgent.getMentionTree = function () {
 
 // ── Mutation methods (wrapped in beginUndoGroup by aeagent_call) ──────────────
 
-// Whitelist of writable layer-direct attributes. These are JS-level fields
-// of the layer object (layer.outPoint, layer.stretch, layer.name, etc.) —
-// completely separate from the AE property tree (Transform / Effects / …).
-// setProperty handles BOTH so callers don't need a different tool for each.
+// Writable layer-object fields (layer.outPoint, layer.name, …), distinct from
+// the AE property tree. setProperty routes to either based on the path form.
 var _DIRECT_LAYER_ATTRS = {
   inPoint: 1, outPoint: 1, startTime: 1, stretch: 1,
   name: 1, label: 1,
@@ -490,14 +444,9 @@ var _DIRECT_LAYER_ATTRS = {
 // Set a property value on a layer.
 // args: { layerIndex?|layerName?, compIndex?|compName?, propertyPath, value, mode? }
 // mode: 'replace' | 'atTime' | 'auto' (default).
-//
-// propertyPath can be EITHER:
-//   - A dotted path through the AE property tree:
-//     "Transform.Position", "Effects.Drop Shadow.Distance",
-//     "Text.Animators.Animator 1.Selectors.1.Offset", etc.
-//   - A single segment matching a layer-direct attribute:
-//     "outPoint", "stretch", "name", "enabled", etc. (see _DIRECT_LAYER_ATTRS).
-// The tool routes automatically based on which form is detected.
+// propertyPath is EITHER a dotted property-tree path ("Transform.Position",
+// "Effects.Drop Shadow.Distance") OR a single layer-direct attribute name
+// ("outPoint", "name", … see _DIRECT_LAYER_ATTRS). Routed automatically.
 function _setPropertyOne(op) {
   op = op || {};
   if (typeof op.propertyPath !== 'string' || !op.propertyPath.length) {
@@ -508,12 +457,11 @@ function _setPropertyOne(op) {
   }
   var ctx = _resolveCompAndLayer(op);
 
-  // Direct layer-attribute path: single segment matching the whitelist.
   if (op.propertyPath.indexOf('.') === -1 && _DIRECT_LAYER_ATTRS.hasOwnProperty(op.propertyPath)) {
     var oldDirect;
     try { oldDirect = ctx.layer[op.propertyPath]; } catch (eOd) { oldDirect = null; }
 
-    // Auto-resolve string → enum for attrs that take AE enum values.
+    // String → enum for attrs that take AE enum values.
     var finalValue = op.value;
     var displayValue = null;
     if (op.propertyPath === 'blendingMode' && typeof finalValue === 'string') {
@@ -606,10 +554,9 @@ AEAgent.setExpression = function (args) {
   return _okStr(_stringify({ results: results, count: results.length }));
 };
 
-// Auto-add `return` before the trailing expression-statement if user didn't
-// write one. Conservative: only triggers when the last statement is a plain
-// expression (not var/let/const/function/control-flow). Prevents the common
-// "I returned a value but got null" surprise.
+// Prepend `return` to a trailing bare expression so the caller gets its value.
+// Conservative: only fires when the last statement is a plain expression (not
+// var/let/const/function/control-flow).
 function _autoReturnLastExpr(code) {
   var trimmed = String(code || '').replace(/\s+$/, '');
   while (trimmed.length && trimmed.charAt(trimmed.length - 1) === ';') {
@@ -629,12 +576,9 @@ function _autoReturnLastExpr(code) {
 }
 
 // Run arbitrary JSX. Escape hatch for cases not covered by bounded tools.
-// args: { code }
-// Note: undo grouping is handled by aeagent_call (mutation flag), not here.
-//
-// User code is wrapped in an IIFE so explicit `return` works at the top level.
-// If the last statement is a plain expression without `return`, we auto-prepend
-// it. Both styles produce a result the caller can read.
+// args: { code }. Undo grouping is handled by aeagent_call, not here.
+// Code is wrapped in an IIFE so top-level `return` works; a trailing bare
+// expression is auto-returned (see _autoReturnLastExpr).
 AEAgent.evalRaw = function (args) {
   args = args || {};
   if (typeof args.code !== 'string' || !args.code.length) {
@@ -970,11 +914,10 @@ function _resolveTrackMatte(name) {
 
 // ── 7.3 Keyframes ─────────────────────────────────────────────────────────────
 
-// Number of dimensions for setTemporalEaseAtKey.
-// Ground truth: AE itself tells us via keyInTemporalEase(1).length. Spatial
-// properties (Position, Anchor Point) want 1 element regardless of 2D/3D
-// (the ease is speed along the path); non-spatial Scale wants 2/3. Both
-// callers of this function require numKeys >= 1, so the read is safe.
+// Ease-array dimension count for setTemporalEaseAtKey. Ground truth is
+// keyInTemporalEase(1).length: spatial props (Position, Anchor Point) want 1
+// element regardless of 2D/3D (ease is speed along the path), non-spatial want
+// 2/3. Callers guarantee numKeys >= 1, so the read is safe.
 function _propDimCount(prop) {
   if (prop.numKeys >= 1) {
     try {
@@ -982,7 +925,7 @@ function _propDimCount(prop) {
       if (existing && existing.length) return existing.length;
     } catch (eRead) {}
   }
-  // Defensive fallbacks if no keys yet (shouldn't happen on our paths).
+  // Fallbacks if no keys yet.
   try {
     if (prop.isSpatial === true) return 1;
     var t = prop.propertyValueType;
@@ -1049,18 +992,12 @@ function _applyEaseToKey(prop, keyIndex, type, customIn, customOut) {
   prop.setTemporalEaseAtKey(keyIndex, ins, outs);
 }
 
-// op: { layerIndex?|layerName?, compIndex?|compName?,
-//       propertyPath, time?, value?, keyIndex?,
-//       interpolation?: { type, easeIn?, easeOut? },
-//       applyToAll?: bool }
-//
-// Three routing modes per op (mutually exclusive):
-//   A) Set value: requires `value` + `time`. If `interpolation` is also passed,
-//      applies ease to the new key in the same call.
-//   B) Configure ease only: requires `interpolation` + (`time` or `keyIndex`),
-//      no `value`. Modifies an existing keyframe.
-//   C) Apply to all keys: requires `applyToAll: true` + `interpolation`.
-//      Loops every keyframe on the property (F9-on-all).
+// op: { layerIndex?|layerName?, compIndex?|compName?, propertyPath, time?,
+//       value?, keyIndex?, interpolation?:{type,easeIn?,easeOut?}, applyToAll? }
+// Three mutually-exclusive modes:
+//   A) value + time — sets a key (with optional interpolation on it).
+//   B) interpolation + (time|keyIndex) — eases an existing key.
+//   C) applyToAll + interpolation — eases every key (F9-on-all).
 function _setKeyframeOne(op) {
   op = op || {};
   if (typeof op.propertyPath !== 'string' || !op.propertyPath.length) {
@@ -1162,10 +1099,8 @@ function _effectsRoot(layer) {
   return root;
 }
 
-// Try to add an effect by an identifier. Caller passes one of matchName /
-// effectName, or just a generic identifier we try as both. Returns the
-// effect on success, null on failure. Order matters: matchName first
-// (stable across locales/versions), then identifier-as-matchName, then as name.
+// Add an effect by identifier. Order matters: matchName first (stable across
+// locales/versions), then the generic identifier, then display name.
 function _addEffectByAnyIdentifier(layer, ids) {
   var effects = _effectsRoot(layer);
   var attempts = [];
@@ -1176,14 +1111,13 @@ function _addEffectByAnyIdentifier(layer, ids) {
     try {
       var e = effects.addProperty(attempts[i]);
       if (e) return { effect: e, resolvedBy: attempts[i] };
-    } catch (eAdd) { /* try next */ }
+    } catch (eAdd) {}
   }
   return null;
 }
 
-// Locate a property *inside* an effect by either matching name or matchName.
-// Two-stage lookup: native .property(name) (fast, but case-sensitive on name),
-// then linear scan over effect.numProperties checking both name and matchName.
+// Find a property inside an effect by name or matchName (native lookup, then
+// linear scan).
 function _findPropertyInEffect(effect, key) {
   if (!key) return null;
   try {
@@ -1198,15 +1132,14 @@ function _findPropertyInEffect(effect, key) {
   return null;
 }
 
-// Apply a {name: value} settings dict to an effect, with helpful error on
-// unknown property names.
+// Apply a {name: value} settings dict to an effect.
 function _applyEffectSettings(effect, settings) {
   if (!settings || typeof settings !== 'object') return [];
   var applied = [];
   for (var k in settings) {
     if (!settings.hasOwnProperty(k)) continue;
     var prop = _findPropertyInEffect(effect, k);
-    if (!prop) continue; // silently skip unknown — keeps templates resilient across AE versions
+    if (!prop) continue; // skip unknown — keeps templates resilient across AE versions
     if (prop.canSetValue === false) continue;
     try { prop.setValue(settings[k]); applied.push(k); } catch (eSet) {}
   }
@@ -1325,8 +1258,8 @@ function _setEffectPropertyOne(op) {
     throw new Error('setEffectProperty: propertyName required');
   }
   if (op.value === undefined) throw new Error('setEffectProperty: value required');
-  // Layer-property paths like "Transform.Scale" leak into this tool when the
-  // model confuses scopes. Detect and redirect with a useful error.
+  // Catch layer-property paths ("Transform.Scale") the model sometimes sends
+  // here by mistake, and redirect with a useful error.
   var _layerPathFirst = String(op.propertyName).split('.')[0];
   var _layerPathHeads = ['Transform', 'Position', 'Scale', 'Rotation', 'Anchor Point',
                          'Opacity', 'Skew', 'Skew Axis', 'Orientation',
@@ -1411,9 +1344,6 @@ AEAgent.listAvailableEffects = function (args) {
   }));
 };
 
-// ── 7.6 Compositions ──────────────────────────────────────────────────────────
-
-
 // ── 7.8 Masks ─────────────────────────────────────────────────────────────────
 
 // Find a mask on a layer by 1-based index OR by name. Throws on not found.
@@ -1448,8 +1378,7 @@ function _resolveMaskMode(name) {
 // args: { layerIndex?|layerName?, compIndex?|compName?,
 //         name?, vertices (required), inTangents?, outTangents?, closed?,
 //         mode?, inverted?, feather?[x,y], opacity?, expansion? }
-// Creates a NEW mask on a layer, sets its path, and applies any initial
-// properties — single call, no follow-ups needed for typical use.
+// Creates a new mask, sets its path, and applies any initial properties.
 function _createMaskOne(op) {
   op = op || {};
   if (!_isArray(op.vertices) || op.vertices.length < 2) {
@@ -1923,9 +1852,7 @@ AEAgent.animateTimeRemap = function (args) {
   return _okStr(_stringify({ results: results, count: results.length }));
 };
 
-// ── Property tree introspection (read-only) ──────────────────────────────────
-
-// ── 7.11 Read-only extended (layer/comp deep snapshot) ──────────────────────
+// ── 7.11 Read-only introspection (layer/comp deep snapshot) ──────────────────
 
 function _layerKindStr(L) {
   try {
@@ -1989,9 +1916,8 @@ function _serializeNode(prop, opts, depth, maxDepth) {
     node.numKeys = _safeProp(prop, 'numKeys', 0);
     var hasExpr = false;
     try { hasExpr = !!(prop.expression && prop.expression.length); } catch (eHe) {}
-    // For props with expression, prop.value returns the EVALUATED current-time
-    // result. For animation-transfer fidelity we need the pre-expression base
-    // value (what `thisProperty.value` reads inside the expression).
+    // With an expression, prop.value is the EVALUATED result; for fidelity we
+    // need the pre-expression base value (valueAtTime(0, true)).
     if (hasExpr) {
       try { node.value = prop.valueAtTime(0, true); } catch (eVx) {
         try { node.value = prop.value; } catch (eV2) {}
@@ -2027,8 +1953,7 @@ function _serializeNode(prop, opts, depth, maxDepth) {
 // args: { layerIndex|layerName, compIndex?|compName?, include?: {
 //   transform, keyframes, expressions, effects, masks, text, timeRemap, audio
 // } }
-// Without `include` returns lightweight base info only. With flags pulls
-// the requested sections — Claude pays only for what it actually needs.
+// Without `include` returns base info only; flags pull the requested sections.
 AEAgent.getLayerInfo = function (args) {
   args = args || {};
   var ctx = _requireLayer(args);
@@ -2127,10 +2052,8 @@ AEAgent.getLayerInfo = function (args) {
   return _okStr(_stringify(info));
 };
 
-// Returns the comp the user is currently working in plus the layers they
-// have selected in the timeline. Use this when the user says "this layer",
-// "these layers", "выделенный", "selected" — call it FIRST to find out
-// what they mean.
+// Returns the active comp plus its timeline-selected layers. Call FIRST when
+// the user says "this layer", "these layers", "выделенный", "selected".
 AEAgent.getSelection = function () {
   var ctx;
   try { ctx = _resolveCompAndLayer({}); }
@@ -2151,7 +2074,6 @@ AEAgent.getSelection = function () {
   }));
 };
 
-// Helper: human-friendly kind string for a project item (folder/footage/comp).
 function _projectItemKindStr(item) {
   if (!item) return 'unknown';
   if (item instanceof CompItem) return 'composition';
@@ -2160,8 +2082,8 @@ function _projectItemKindStr(item) {
   return 'item';
 }
 
-// Helper: list all CompItems in the project as {itemIndex, name, numLayers}.
-// Reused by getCompInfo's soft-fail recovery path.
+// All CompItems as {itemIndex, name, numLayers}. Used by getCompInfo's
+// soft-fail recovery path.
 function _availableCompositionsList() {
   var p = app.project;
   var list = [];
@@ -2181,12 +2103,9 @@ function _availableCompositionsList() {
 }
 
 // args: { compIndex?|compName? }  (defaults to active comp)
-// Returns metadata + flat layer list (index/name/kind/enabled/inPoint/outPoint).
-//
-// Soft-fail on bad compIndex: if the project item at the given index isn't
-// a composition, returns a SUCCESS result with `resolved: false` and the
-// list of real compositions, so the model can re-call with a correct index
-// without surfacing a red error to the user.
+// Returns metadata + flat layer list.
+// Soft-fail on a bad compIndex: returns SUCCESS with `resolved:false` plus the
+// list of real comps, so the model can retry without a red error to the user.
 AEAgent.getCompInfo = function (args) {
   args = args || {};
   if (typeof args.compIndex === 'number' && args.compIndex >= 1) {
@@ -2252,12 +2171,8 @@ AEAgent.getCompInfo = function (args) {
   }));
 };
 
-// Remove markers from a layer.
-
-// Recursive walker that returns the full structural tree of a property —
-// matchName, name, kind (group/property), numKeys, optionally value. Used as
-// ground truth when building paths; eliminates guessing about AE's internal
-// hierarchy.
+// Full structural tree of a property (matchName, name, kind, numKeys,
+// optionally value). Ground truth when building paths.
 function _dumpPropTree(prop, depth, maxDepth, includeValues) {
   var node = {
     name:      _safeProp(prop, 'name', '?'),
@@ -2293,19 +2208,14 @@ function _dumpPropTree(prop, depth, maxDepth, includeValues) {
   return node;
 }
 
-// Vision — render comp frames via comp.saveFrameToPng. Key insight: this API
-// has been ASYNC since AE CS6 (verified across aenhancers + AE Scripting Guide).
-// It returns a File-like handle with a `_isReady` flag. The file is initially
-// 0 bytes and gets filled on a background thread. Calling code MUST wait for
-// `_isReady === true` before reading bytes — otherwise you get a 0-byte file.
-// Earlier attempts at this (openInViewer + retry) didn't work because they
-// were treating the symptom (empty file) not the cause (read-before-write).
-// This implementation does NOT touch the Render Queue and does NOT change the
-// user's active comp — no flicker, no queue clutter.
+// Vision — render comp frames via comp.saveFrameToPng. This API is ASYNC since
+// AE CS6: it returns a File-like handle with an `_isReady` flag and the file is
+// 0 bytes until a background thread fills it. Callers MUST wait for `_isReady`
+// (or file.length > 0) before reading, else they get a 0-byte file.
+// Does NOT touch the Render Queue or change the user's active comp.
 
-// scaleFactor (0..1, panel-supplied from settings.quality/100) maps to AE's
-// integer resolutionFactor [N,N]. AE only takes integers — 25% → [4,4], 50% →
-// [2,2], 100% → [1,1]. Values that don't map cleanly are rounded to nearest.
+// scaleFactor (0..1) → AE resolutionFactor [N,N]. AE takes only integers
+// (25% → [4,4], 50% → [2,2], 100% → [1,1]); odd values round to nearest.
 function _qualityToDivisor(scaleFactor) {
   if (typeof scaleFactor !== 'number' || scaleFactor <= 0 || scaleFactor > 1) return 1;
   var d = Math.round(1 / scaleFactor);
@@ -2314,11 +2224,9 @@ function _qualityToDivisor(scaleFactor) {
   return d;
 }
 
-// Block ExtendScript until AE has actually written the PNG to disk.
-// Strategy: prefer `pngHandle._isReady` (set by AE when its background write
-// finishes); fall back to polling file.length > 0 if the handle doesn't
-// expose _isReady (older AE behavior or different return type).
-// Returns true on success, false on timeout.
+// Block until AE has written the PNG to disk. Prefer `pngHandle._isReady`,
+// fall back to polling file.length > 0 (handle may not expose _isReady on
+// some builds). Returns true on success, false on timeout.
 function _waitForPngReady(pngHandle, file, timeoutMs) {
   if (typeof timeoutMs !== 'number') timeoutMs = 30000;
   var hasReadyFlag = pngHandle &&
@@ -2331,11 +2239,9 @@ function _waitForPngReady(pngHandle, file, timeoutMs) {
     }
     if (!pngHandle._isReady) return false;
   }
-  // Belt-and-suspenders: poll the actual file too. _isReady can lie, OR may
-  // not exist at all on some AE builds — file.length > 0 is the ground truth.
-  // Re-construct File so `.length` re-reads from disk rather than returning
-  // a cached value from when the File obj was created.
-  var stableDeadline = hasReadyFlag ? 2000 : timeoutMs;  // already waited if flag-based
+  // Poll the file too: _isReady can lie. Re-construct File each loop so
+  // `.length` re-reads from disk instead of a cached value.
+  var stableDeadline = hasReadyFlag ? 2000 : timeoutMs;
   while (stableDeadline > 0) {
     var fresh = new File(file.fsName);
     if (fresh.exists && fresh.length > 0) return true;
@@ -2346,10 +2252,8 @@ function _waitForPngReady(pngHandle, file, timeoutMs) {
 }
 
 // args: { compIndex?, compName?, times: number[], scaleFactor?, outputDir }
-// Single unified entry point — caller passes an array of timestamps. For one
-// frame, the array has one element; for motion eval, several. Frames are
-// snapped to the comp's frame grid + de-duped (close timestamps that snap to
-// the same grid point are collapsed to a single render).
+// Renders one or more timestamps. Times are snapped to the comp's frame grid
+// and de-duped (timestamps snapping to the same frame collapse to one render).
 AEAgent.renderCompFrames = function (args) {
   args = args || {};
   if (typeof args.outputDir !== 'string' || !args.outputDir.length) {
@@ -2364,7 +2268,6 @@ AEAgent.renderCompFrames = function (args) {
   catch (e) { return _errStr(e.message || String(e)); }
   var comp = ctx.comp;
 
-  // Validate, snap to frame grid, dedup.
   var seenFrames = {};
   var times = [];
   for (var i = 0; i < rawTimes.length; i++) {
@@ -2453,14 +2356,11 @@ AEAgent.dumpPropertyTree = function (args) {
 };
 
 function aeagent_call(method, argsJson, isMutation) {
-  // isMutation is sourced from the mutation:bool field in tools_catalog.js
-  // entry, propagated through mcp_server.js → cs.js → here. true → wrap in
-  // beginUndoGroup so a single Ctrl+Z reverts the whole tool call.
+  // isMutation comes from tools_catalog.js. true → wrap in beginUndoGroup so
+  // one Ctrl+Z reverts the whole tool call.
   isMutation = (isMutation === true);
-  // ae_eval_jsx escape hatch: if the agent's own script already opens an undo
-  // group, skip ours — AE can't nest undo groups and throws a "Undo group
-  // mismatch" warning on a double-wrap. Detect the call in the raw args and
-  // let the agent's own grouping stand.
+  // If evalRaw's own code already opens an undo group, skip ours — AE can't
+  // nest undo groups and warns "Undo group mismatch" on a double-wrap.
   var selfWrapped = (method === 'evalRaw' && argsJson && /beginUndoGroup\s*\(/.test(argsJson));
   var doWrap = isMutation && !selfWrapped;
   if (doWrap) app.beginUndoGroup('AE-AI-Agent: ' + method);
@@ -2488,8 +2388,7 @@ function aeagent_call(method, argsJson, isMutation) {
   } finally {
     if (doWrap) {
       try { app.endUndoGroup(); } catch (eEnd) {}
-      // If the method explicitly requested rollback (atomic-batch failure
-      // with partial state applied), undo the group we just closed.
+      // Method requested rollback (partial-batch failure): undo the group.
       if (result && result.indexOf('"rollback":true') !== -1) {
         try { app.executeCommand(app.findMenuCommandId('Undo')); } catch (eU) {}
       }
@@ -2498,4 +2397,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v38'; }
+function aeagent_loaded() { return 'aeagent_bridge_v39'; }

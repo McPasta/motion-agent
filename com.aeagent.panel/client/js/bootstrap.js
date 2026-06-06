@@ -73,10 +73,8 @@
     return null;
   }
 
-  // Скачивание через subprocess install.ps1.
-  // Strategy v1: запускаем `irm <url> | iex`, install.ps1 кладёт бинарь в %USERPROFILE%\.local\bin\.
-  // После запуска делаем re-probe — он подберёт новый бинарь по PROBE_PATHS[2].
-  // Опциональный CLAUDE_INSTALL_DIR может работать или нет — пробуем как best-effort.
+  // install.ps1 кладёт бинарь в %USERPROFILE%\.local\bin\; вызывающий делает re-probe чтобы его подобрать.
+  // CLAUDE_INSTALL_DIR передаём best-effort — install.ps1 может его игнорировать.
   function downloadClaude(progressCb) {
     return new Promise(function (resolve, reject) {
       try {

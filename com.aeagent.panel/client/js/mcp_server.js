@@ -1,9 +1,7 @@
-// MCP-сервер плагина. Внутри панели крутится HTTP-сервер на 127.0.0.1, но
-// Claude CLI к нему НЕ коннектится напрямую — у HTTP-транспорта в Claude
-// Code хардкод-таймаут 60с на tool-call (issue #20335). Вместо этого CLI
-// спаунит mcp_bridge.js по stdio, а тот проксирует JSON-RPC в наш HTTP.
-// Stdio-транспорт таймаута на tool-call не имеет, ae_ask_user может ждать
-// ответа юзера сколько угодно.
+// MCP-сервер плагина: HTTP на 127.0.0.1. Claude CLI коннектится НЕ напрямую —
+// у HTTP-транспорта в Claude Code хардкод-таймаут 60с на tool-call (issue #20335).
+// Вместо этого CLI спаунит mcp_bridge.js по stdio (без таймаута), тот проксирует
+// JSON-RPC в наш HTTP — чтобы ae_ask_user мог ждать ответа юзера сколько угодно.
 (function (global) {
   'use strict';
 
@@ -55,9 +53,8 @@
     catch (e) { throw new Error('zod not installed: ' + e.message); }
   }
 
-  // Closure-safe handler factory — captures jsxMethod + mutation flag into its
-  // own scope so a forEach over the catalog doesn't end up with all handlers
-  // calling the last method's name.
+  // Factory captures jsxMethod + mutation per-handler so the catalog loop doesn't
+  // leave every handler pointing at the last method's name.
   function makeHandler(jsxMethod, isMutation) {
     return async function (args) {
       var data = await Cs.call(jsxMethod, args, isMutation);
@@ -65,16 +62,13 @@
     };
   }
 
-  // Vision handler: renders frames via the JSX bridge, reads back the PNG(s),
-  // base64-encodes for the MCP image content block, deletes the temp files.
-  // Quality is server-side (read from user settings), never exposed to Claude.
-  // No frame budget — model is trusted to call this sparingly per its description.
+  // Quality is read from user settings, never exposed to Claude. No frame budget —
+  // model is trusted to call this sparingly per its tool description.
   function makeVisionHandler() {
     return async function (args) {
       var s = getVisionSettings();
       if (!s.enabled) {
-        // Defensive — disabled vision tools are filtered at registration; this
-        // only fires if settings flip between registration and call.
+        // Only fires if vision toggles off between registration and call.
         return { content: [{ type: 'text', text: '[error] vision disabled by user' }] };
       }
       var jsxArgs = {};
@@ -112,9 +106,8 @@
     };
   }
 
-  // Asking tool routes through AEAgentAskBus instead of the JSX bridge: the
-  // handler emits one event for the whole batch of questions, then awaits the
-  // user's combined answer.
+  // Routes through AEAgentAskBus, not the JSX bridge: one event per question batch,
+  // then awaits the user's combined answer.
   function makeAskHandler() {
     return async function (args) {
       var Bus = global.AEAgentAskBus;
@@ -141,12 +134,11 @@
     for (var i = 0; i < catalog.length; i++) {
       var t = catalog[i];
       if (typeof t.mutation !== 'boolean') {
-        // Loud failure — every tool MUST declare mutation explicitly.
+        // Every tool MUST declare mutation explicitly — fail loud, don't default.
         throw new Error('Tool ' + t.name + ' is missing mutation:bool field in tools_catalog.js');
       }
-      // Vision tools are hidden from Claude entirely when the user has the
-      // eye-toggle off — saves prompt tokens on the schema and prevents Claude
-      // from trying to call them in a disabled state.
+      // Hide vision tools from Claude when the eye-toggle is off: saves schema
+      // tokens and stops Claude calling them in a disabled state.
       if (VISION_TOOLS[t.name] && !visionOn) continue;
 
       var schema = (typeof t.inputSchema === 'function') ? t.inputSchema(z) : (t.inputSchema || {});
@@ -168,7 +160,7 @@
     log('registered tools:', registered, '(of', catalog.length, '; vision=' + (visionOn ? 'on' : 'off') + ')');
   }
 
-  // Парсим body POST-запроса — handleRequest принимает pre-parsed body вторым опц. аргументом.
+  // transport.handleRequest принимает pre-parsed body вторым опц. аргументом.
   function readBody(req) {
     return new Promise(function (resolve, reject) {
       var chunks = [];
@@ -183,10 +175,9 @@
     });
   }
 
-  // Каждый HTTP-запрос обслуживается СВЕЖЕЙ парой server+transport.
-  // Это требование SDK для stateless-режима (см. webStandardStreamableHttp.js:142-143):
-  //   "Stateless transport cannot be reused across requests."
-  // Иначе initialize проходит, а tools/list падает.
+  // СВЕЖАЯ пара server+transport на каждый запрос — требование SDK для stateless
+  // (webStandardStreamableHttp.js:142-143 "Stateless transport cannot be reused
+  // across requests"). Иначе initialize проходит, а tools/list падает.
   function handleOneRequest(sdk, req, res) {
     var server = new sdk.McpServer({ name: 'aebridge', version: '0.1.0' });
     registerTools(server);
@@ -238,7 +229,7 @@
       httpServer.listen(0, '127.0.0.1', function () {
         port = httpServer.address().port;
 
-        // Resolve absolute path to mcp_bridge.js (lives in the extension root).
+        // mcp_bridge.js lives in the extension root.
         var extPath = (Cs && Cs.csInterface && typeof Cs.csInterface.getSystemPath === 'function')
           ? Cs.csInterface.getSystemPath('extension')
           : null;

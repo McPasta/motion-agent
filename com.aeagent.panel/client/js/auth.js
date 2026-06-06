@@ -1,8 +1,4 @@
-// Авторизация через Claude Code CLI:
-//   - detectAuth() запускает `claude auth status --json` и читает результат
-//   - triggerLogin() стартует `claude auth login --claudeai` в отдельной консоли
-//     (CLI сам открывает браузер) и поллит auth status до 180с
-//   - logout() запускает `claude auth logout` (надёжнее чем переименование файла)
+// Авторизация через Claude Code CLI (auth status / login --claudeai / logout).
 (function (global) {
   'use strict';
 
@@ -25,7 +21,6 @@
     return Bootstrap.getResolvedClaudePath();
   }
 
-  // Синхронный вызов `claude auth status --json`. Возвращает распарсенный объект или null.
   function getStatus() {
     var claudePath;
     try { claudePath = getClaudePath(); } catch (e) { return null; }
@@ -42,7 +37,6 @@
     }
   }
 
-  // Возвращает { state: 'LOGGED_IN' | 'LOGGED_OUT', email?, subscriptionType?, orgId?, orgName? }.
   function detectAuth() {
     var s = getStatus();
     if (!s || !s.loggedIn) return { state: 'LOGGED_OUT' };
@@ -56,11 +50,9 @@
     };
   }
 
-  // Спавн `claude auth login --claudeai` без видимого окна.
-  // Ключ: stdio: 'pipe' + windowsHide: true + БЕЗ detached.
-  // Без detached child остаётся привязан к панели и наследует "input boost" —
-  // Windows позволяет ему поднять окно браузера на передний план без анти-focus-steal.
-  // С 'pipe' у CLI есть куда писать stdout, но физической консоли не появляется.
+  // Login без видимого окна. Ключ: stdio 'pipe' + windowsHide + БЕЗ detached.
+  // Без detached child наследует "input boost" панели — Windows даёт ему поднять
+  // браузер на передний план без анти-focus-steal. 'pipe' даёт stdout без консоли.
   function spawnLoginSilent(onLine) {
     var claudePath = getClaudePath();
     log('spawn silent:', claudePath, 'auth login --claudeai');
@@ -70,7 +62,6 @@
       // detached: НЕТ — иначе child вылетает из foreground-цепочки.
     });
 
-    // CLI сам откроет браузер. Мы только пишем stdout/stderr в лог для диагностики.
     if (child.stdout) {
       child.stdout.on('data', function (chunk) {
         var text = chunk.toString();
@@ -133,7 +124,7 @@
         var newMtime = 0;
         try { newMtime = fs.statSync(Config.CREDS_FILE).mtimeMs; } catch (e) {}
         if (newMtime === 0 && initialMtime === 0) {
-          // Файла не было и нет — но статус говорит LOGGED_IN? Доверяем CLI.
+          // Файла нет, но статус LOGGED_IN — доверяем CLI.
           settle(function () { resolve(info); });
           return;
         }
@@ -160,7 +151,7 @@
         log('fs.watch failed:', e.message);
       }
 
-      // Подстраховочный поллер каждые 2с (вызывает claude auth status — дороговато для 1с).
+      // Поллер-подстраховка; 2с, а не 1с — auth status дороговат для частого вызова.
       pollInterval = setInterval(recheck, 2000);
 
       timeoutId = setTimeout(function () {
@@ -178,8 +169,7 @@
         });
         if (onProgress) onProgress({ kind: 'spawned', pid: child.pid, mode: 'silent' });
 
-        // Если CLI выходит за <3с с ненулевым кодом — silent-спавн не работает,
-        // делаем фолбэк на видимое окно.
+        // Выход за <3с с ненулевым кодом => silent не сработал, фолбэк на видимое окно.
         var earlyExitTimer = setTimeout(function () { earlyExitTimer = null; }, 3000);
         child.on('exit', function (code) {
           if (settled) return;
@@ -196,7 +186,6 @@
         });
         child.on('error', function (err) {
           if (settled) return;
-          // Спавн не запустился вообще — пробуем фолбэк
           log('silent spawn error:', err.message, '— falling back to console');
           try {
             var fb = spawnLoginConsoleFallback();
@@ -211,8 +200,7 @@
     });
   }
 
-  // Логаут: предпочитаем `claude auth logout` (CLI чистит токены корректно).
-  // Фолбэк — переименование credentials.json.
+  // Предпочитаем `claude auth logout` (чистит токены корректно); фолбэк — rename credentials.json.
   function logout() {
     var claudePath;
     try { claudePath = getClaudePath(); } catch (e) {}
