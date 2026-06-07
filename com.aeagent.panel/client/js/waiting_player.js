@@ -1,13 +1,18 @@
 // Lottie state machine for the live status-row indicator.
 //
-// One state's segment renders at a time (`currentVisit`). A pending change
-// (`pendingState`) lands at the next segment boundary, never mid-segment.
-// setState() compares the new value against currentVisit ONLY (not against a
-// queued pending value): equal clears pending; different records pendingState,
-// and the next boundary plays <currentVisit>_exit then <pendingState>_enter.
+// Plays a QUEUE of states, each as a FULL cycle: <state>_enter -> <state>_loop
+// (repeated while it is the tail of the queue) -> <state>_exit. A queued state is
+// NEVER cancelled or skipped: once requested it always plays at least one full
+// enter->loop->exit. New requests append to the queue; the current state finishes
+// its loop, exits, then the next one enters. This guarantees, e.g., that a tool's
+// "working" animation always plays through even if the turn ends or text starts
+// the instant after the tool ran.
 //
-// `pendingState === null` means "stop after exit, idle on neutral pose".
-// `pendingState === undefined` means "no transition pending".
+// A single onTransition(state) callback fires when each state's _enter begins —
+// chat.js uses it to swap the status TEXT in sync with the animation phase.
+//
+// closeGracefully(cb) appends a stop marker; cb fires only after the last real
+// state's exit completes (so the tail is torn down once the animation wound down).
 (function (global) {
   'use strict';
 
@@ -19,16 +24,16 @@
   var segments = {};
   var fps = 60;                   // frame rate from the Lottie JSON (data.fr)
 
-  var currentVisit = null;        // state currently rendering
-  var pendingState = undefined;   // see header comment for meanings
+  var currentVisit = null;        // state currently rendering (null = idle)
   var currentSegment = null;      // 'thinking_enter' etc.
+  // Queue of upcoming items. Each item: { state: 'working'|...|null, done: fn|null }.
+  // state === null is a stop marker: when reached, fire done and idle on neutral.
+  var queue = [];
+  var transitionCb = null;        // fired (state) when a real state's _enter begins
+
   // Wall-clock timing of the current segment, for estimateCloseMs().
   var segStartTs = 0;
   var segDurMs = 0;
-
-  // One-shot, fired when an _exit segment completes. chat.js uses it to swap
-  // the marker Lottie -> final SVG icon only after exit has played out.
-  var exitDoneCb = null;
 
   function _log() {
     if (global.AEAgentConfig && global.AEAgentConfig.DEBUG) {
@@ -77,11 +82,9 @@
         anim.addEventListener('complete', _onComplete);
         anim.addEventListener('DOMLoaded', function () {
           loaded = true;
-          // Kick off any state requested before load finished.
-          if (pendingState !== undefined && !currentVisit) {
-            currentVisit = pendingState;
-            pendingState = undefined;
-            if (currentVisit) _playSegment(currentVisit + '_enter');
+          // Kick off anything requested before the JSON finished loading.
+          if (queue.length && currentVisit === null && currentSegment === null) {
+            _advance();
           }
         });
       })
@@ -91,33 +94,47 @@
   }
 
   function _onComplete() {
-    if (!currentSegment || !currentVisit) return;
+    if (!currentSegment || currentVisit === null) return;
     var stage = currentSegment.split('_').pop(); // 'enter'|'loop'|'exit'
-    _log('complete', currentSegment, 'pending=' + pendingState);
+    _log('complete', currentSegment, 'queue=' + queue.length);
 
     if (stage === 'enter') {
       _playSegment(currentVisit + '_loop');
     } else if (stage === 'loop') {
-      // Transition only if a pending change differs from current state.
-      if (pendingState !== undefined && pendingState !== currentVisit) {
-        _playSegment(currentVisit + '_exit');
-      } else {
-        pendingState = undefined; // consume a matched pending value
-        _playSegment(currentVisit + '_loop');
-      }
+      // Move on only when something is queued; otherwise keep looping in place.
+      if (queue.length) _playSegment(currentVisit + '_exit');
+      else              _playSegment(currentVisit + '_loop');
     } else if (stage === 'exit') {
-      if (exitDoneCb) {
-        var cb = exitDoneCb;
-        exitDoneCb = null;
-        try { cb(); } catch (e) { console.error(e); }
-      }
-      var next = pendingState;
-      pendingState = undefined;
       currentSegment = null;
-      currentVisit = (next === undefined) ? null : next;
-      if (currentVisit) _playSegment(currentVisit + '_enter');
-      // else: pauses on the last frame of exit (= neutral pose).
+      currentVisit = null;
+      _advance();
     }
+  }
+
+  // Start the next queued item. Called when idle (no segment rendering) or right
+  // after an exit completes.
+  function _advance() {
+    if (!queue.length) return;          // nothing pending: idle on neutral pose
+    var item = queue.shift();
+    if (item.state === null) {          // stop marker → the sequence is closing
+      currentVisit = null;
+      currentSegment = null;
+      if (item.done) { try { item.done(); } catch (e) { console.error(e); } }
+      // A close ends everything: drop any stragglers, but honor their teardown
+      // callbacks so no tail is left orphaned.
+      if (queue.length) {
+        for (var k = 0; k < queue.length; k++) {
+          if (queue[k].state === null && queue[k].done) {
+            try { queue[k].done(); } catch (e) { console.error(e); }
+          }
+        }
+        queue.length = 0;
+      }
+      return;
+    }
+    currentVisit = item.state;
+    if (transitionCb) { try { transitionCb(currentVisit); } catch (e) { console.error(e); } }
+    _playSegment(currentVisit + '_enter');
   }
 
   function _playSegment(name) {
@@ -140,54 +157,106 @@
     return (r[1] - r[0]) / fps * 1000;
   }
 
-  // Best-effort estimate (ms) until a graceful close finishes, from NOW:
-  // rest of current segment + remaining loop/exit stages. chat.js uses it to
-  // pace the status-word erase so it lands as the tail disappears.
+  // Best-effort estimate (ms) until a graceful close finishes, from NOW: the rest
+  // of the current segment + remaining stages of the current state + a full cycle
+  // for every real state still queued. chat.js uses it to pace the status-word
+  // erase so it lands as the tail disappears.
   function estimateCloseMs() {
-    if (!loaded || !currentVisit || !currentSegment) return 0;
-    var stage = currentSegment.split('_').pop();
-    var remainingCur = Math.max(0, segDurMs - (Date.now() - segStartTs));
-    var loopMs = _segMs(currentVisit + '_loop');
-    var exitMs = _segMs(currentVisit + '_exit');
-    if (stage === 'exit')  return remainingCur;                  // already exiting
-    if (stage === 'loop')  return remainingCur + exitMs;         // finish loop, then exit
-    if (stage === 'enter') return remainingCur + loopMs + exitMs; // enter → one loop → exit
-    return exitMs;
+    if (!loaded) return 0;
+    var total = 0;
+    if (currentVisit !== null && currentSegment) {
+      var stage = currentSegment.split('_').pop();
+      total += Math.max(0, segDurMs - (Date.now() - segStartTs));
+      if (stage === 'enter')      total += _segMs(currentVisit + '_loop') + _segMs(currentVisit + '_exit');
+      else if (stage === 'loop')  total += _segMs(currentVisit + '_exit');
+      // exit: just the remaining current segment.
+    }
+    for (var i = 0; i < queue.length; i++) {
+      var s = queue[i].state;
+      if (s === null) break;            // stop marker: the close lands here
+      total += _segMs(s + '_enter') + _segMs(s + '_loop') + _segMs(s + '_exit');
+    }
+    return total;
   }
 
-  // Public: request a state transition (null = graceful stop, idle on neutral).
-  // Lands at the next segment boundary; compared against currentVisit only.
-  function setState(state) {
-    _log('setState', state, 'currentVisit=' + currentVisit);
-
-    if (state === currentVisit) {
-      // Converged back to current — cancel any pending change.
-      pendingState = undefined;
-      return;
-    }
-    pendingState = state;
-
-    // Nothing rendering yet (just loaded, or fresh after reset): start now,
-    // there's no loop boundary to wait for.
-    if (loaded && !currentVisit && state !== null) {
-      currentVisit = state;
-      pendingState = undefined;
-      _playSegment(state + '_enter');
-    }
+  // Public: append a state to play. Never cancels what is already queued/playing.
+  // Consecutive duplicates are collapsed (no point re-playing the same state).
+  function play(state) {
+    if (state === null || state === undefined) return;
+    var lastWanted = queue.length ? queue[queue.length - 1].state : currentVisit;
+    if (state === lastWanted) return;   // already there / already heading there
+    queue.push({ state: state, done: null });
+    _coalesce();
+    _log('play', state, 'queue=' + queue.length, 'current=' + currentVisit);
+    if (loaded && currentVisit === null && currentSegment === null) _advance();
   }
 
-  // Public: exit current state, then fire cb (chat.js delays the Lottie ->
-  // SVG marker swap until exit plays out). If nothing renders, cb fires now.
+  // Keep only the LAST occurrence of each real state (stop markers untouched), so
+  // oscillating requests (working/recovering/working… or working/thinking/working…
+  // when tools and text interleave) can't pile up faster than the ~3s/cycle drain.
+  // Bounds the queue to a handful of items; a tool's working still survives because
+  // its latest request is kept.
+  function _coalesce() {
+    var lastIdx = {};
+    for (var i = queue.length - 1; i >= 0; i--) {
+      var s = queue[i].state;
+      if (s === null) continue;
+      if (lastIdx[s] === undefined) lastIdx[s] = i;
+    }
+    var out = [];
+    for (var j = 0; j < queue.length; j++) {
+      var sj = queue[j].state;
+      if (sj === null || lastIdx[sj] === j) out.push(queue[j]);
+    }
+    queue = out;
+  }
+
+  // Back-compat alias (lottie-only state change). Same as play().
+  function setState(state) { play(state); }
+
+  // Public: register the single callback fired when a state's _enter begins.
+  function onTransition(cb) { transitionCb = cb || null; }
+
+  // Public: current rendering state (or null when idle).
+  function currentState() { return currentVisit; }
+
+  // Public: exit cleanly after everything queued, then fire cb. Appends a stop
+  // marker so any pending state (e.g. a tool's working cycle) plays first.
   function closeGracefully(cb) {
-    if (!loaded || !currentVisit) {
-      currentVisit = null;
-      pendingState = undefined;
-      currentSegment = null;
-      if (cb) cb();
+    if (!loaded || (currentVisit === null && queue.length === 0)) {
+      currentVisit = null; currentSegment = null; queue.length = 0;
+      if (cb) { try { cb(); } catch (e) { console.error(e); } }
       return;
     }
-    exitDoneCb = cb;
-    setState(null);
+    queue.push({ state: null, done: cb || null });
+    if (loaded && currentVisit === null && currentSegment === null) _advance();
+  }
+
+  // A new live block claims the singleton player: finish any pending teardown of
+  // the previous one (fire queued stop callbacks so its tail is removed), then
+  // reset to a clean slate.
+  function takeOver() {
+    for (var i = 0; i < queue.length; i++) {
+      if (queue[i].state === null && queue[i].done) {
+        try { queue[i].done(); } catch (e) { console.error(e); }
+      }
+    }
+    queue.length = 0;
+    currentVisit = null;
+    currentSegment = null;
+    if (anim) { try { anim.stop(); } catch (e) {} }
+  }
+
+  // Drop pending states (firing any queued stop callbacks) but keep the current
+  // one — it still plays its exit on the following close. Used for a responsive
+  // user-initiated cancel, so we don't wait out a pending tool cycle.
+  function flushQueue() {
+    for (var i = 0; i < queue.length; i++) {
+      if (queue[i].state === null && queue[i].done) {
+        try { queue[i].done(); } catch (e) { console.error(e); }
+      }
+    }
+    queue.length = 0;
   }
 
   function attachTo(parent) {
@@ -200,22 +269,23 @@
     hostEl.parentNode.removeChild(hostEl);
   }
 
-  // Hard reset for "turn dropped without finalize" cases: forcibly stop
-  // playback and clear all state. Unlike setState(null), no graceful exit.
+  // Hard reset: forcibly stop playback and clear all state (no graceful exit).
   function reset() {
     currentVisit = null;
-    pendingState = undefined;
     currentSegment = null;
-    exitDoneCb = null;
-    if (anim) {
-      try { anim.stop(); } catch (e) {}
-    }
+    queue.length = 0;
+    if (anim) { try { anim.stop(); } catch (e) {} }
   }
 
   global.AEAgentWaitingPlayer = {
     init:             init,
+    play:             play,
     setState:         setState,
+    onTransition:     onTransition,
+    currentState:     currentState,
     closeGracefully:  closeGracefully,
+    flushQueue:       flushQueue,
+    takeOver:         takeOver,
     estimateCloseMs:  estimateCloseMs,
     attachTo:         attachTo,
     detach:           detach,

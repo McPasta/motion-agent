@@ -28,6 +28,24 @@
   var currentPendingAsk = null;
   var askAwayTimer = null;
   var ASK_AWAY_TIMEOUT_MS = 5 * 60 * 1000;
+  // Live status during a tool burst. The indicator stays on the tool animation and
+  // settles back to "Думаю" only after a real idle gap (no text, no tool) of
+  // SETTLE_IDLE_MS — the tiny gaps between back-to-back instant tools fall under it,
+  // so the status doesn't snap to thinking between them and same-state tool
+  // animations merge into one continuous play. The LABEL shows each tool name paced
+  // for TEXT_SLICE_MS (readable) for up to BURST_NAME_MAX tools; a bigger burst
+  // collapses to one generic line ("Работаю в проекте") so the text doesn't thrash.
+  var SETTLE_IDLE_MS   = 1000;
+  var TEXT_SLICE_MS    = 800;
+  var BURST_NAME_MAX   = 1;  // 1 tool → show its name; 2+ in a row → one generic line
+  var statusMode       = 'thinking'; // 'thinking' | 'typing' — both use the thinking lottie
+  var burstCount       = 0;
+  var burstLabels      = [];     // tool names collected this burst (≤max path)
+  var burstIdx         = 0;      // which collected name is shown (paced)
+  var burstGeneric     = false;  // burst exceeded BURST_NAME_MAX → showing generic line
+  var burstPaceTimer   = null;   // paces through burstLabels while the tool phase is visible
+  var burstSettleTimer = null;   // arms the return to "Думаю"
+  var specialLabel     = '';     // label for a standalone phase (vision/asking) — kept out of the burst
   var sending = false;
   // Chat the active CLI was spawned for. Decides whether a chat-mgmt action
   // (switch/delete) must kill the CLI or can let it run.
@@ -84,7 +102,12 @@
       });
     }
 
-    if (Waiting) Waiting.init('./assets/plugin_loops.json');
+    if (Waiting) {
+      Waiting.init('./assets/plugin_loops.json');
+      // Text follows the animation: set the status label when each lottie phase
+      // actually starts, so the word and the circle never disagree.
+      if (Waiting.onTransition) Waiting.onTransition(onStatusTransition);
+    }
 
     // Lock overlay CTA jumps to the chat the CLI is processing (only one CLI
     // turn runs at a time).
@@ -466,8 +489,9 @@
 
     // Immediate "Думаю…" indicator. Persist the empty turn now so switching
     // away and back can rebuild a live block; empty turns get pruned in onResult.
-    currentBlock = addAssistantBlock();
-    setStatusTail(currentBlock, AEAgentL10n.t('status.thinking_label'), 'thinking');
+    statusMode = 'thinking';
+    resetBurst();
+    currentBlock = addAssistantBlock();   // starts the thinking cycle + label
     Store.startTurn(chat.id, null);
     currentBlock.persisted = true;
 
@@ -489,12 +513,19 @@
         onText: function (delta) {
           Store.appendTextToLastTurn(chat.id, delta);
           if (!isViewingProcessingChat()) return;
-          if (Waiting) Waiting.setState('thinking');
+          statusMode = 'typing';                // visible text → "Печатаю"
           if (!currentBlock) currentBlock = addAssistantBlock();
           appendTextStepDelta(currentBlock, delta);
-          // Visible text is streaming → "Печатаю". Thinking tokens never reach
-          // onText, so the "Думаю" gaps (start, between tools) stay correct.
-          setStatusTailText(currentBlock, AEAgentL10n.t('status.typing_label'));
+          // Enqueue the thinking phase (it plays after any pending tool cycle); the
+          // transition sets "Печатаю". If thinking is already on screen, set it now.
+          if (Waiting) {
+            Waiting.play('thinking');
+            if (Waiting.currentState() === 'thinking') {
+              setStatusTailText(currentBlock, AEAgentL10n.t('status.typing_label'));
+            }
+          } else {
+            setStatusTailText(currentBlock, AEAgentL10n.t('status.typing_label'));
+          }
         },
         onToolUse: function (tool) {
           pendingTools[tool.id] = { name: tool.name, args: tool.input };
@@ -517,14 +548,23 @@
           Store.addEventToLastTurn(chat.id, ev);
 
           if (!isViewingProcessingChat()) return;
-          if (Waiting) {
-            var lookupKey = (Labels && Labels.stripPrefix) ? Labels.stripPrefix(tool.name) : tool.name;
-            var meta = global.AEAgentToolsByName && global.AEAgentToolsByName[lookupKey];
-            Waiting.setState((meta && meta.waitingState) || 'working');
-          }
+          cancelSettle();                       // a new tool cancels the pending settle to Думаю
+          var toolState = toolLottieState(tool.name);
+          if (Waiting) Waiting.play(toolState); // queued; always plays a full cycle
           if (currentBlock) {
             addPendingToolStep(currentBlock, ev);
-            setStatusTailText(currentBlock, activeLabel);
+            if (toolState === 'working') {
+              collectTool(activeLabel);
+              // Already on screen (merged burst)? refresh now; else shown on enter.
+              if (Waiting && Waiting.currentState() === 'working') showBurst(currentBlock);
+            } else {
+              // Render/preview ('vision') and ask-user ('asking'): standalone phase,
+              // its own animation + label, kept out of the working burst.
+              specialLabel = activeLabel;
+              if (Waiting && Waiting.currentState() === toolState) {
+                setStatusTailText(currentBlock, activeLabel);
+              }
+            }
           }
         },
         onToolResult: function (res) {
@@ -539,15 +579,21 @@
             ? { state: 'error', errorText: errText }
             : { state: 'done' });
           if (!isViewingProcessingChat() || !currentBlock) return;
-          if (res.is_error && Waiting) Waiting.setState('recovering');
+          cancelSettle();
           if (res.is_error) {
+            if (Waiting) Waiting.play('recovering');
             removePendingToolStep(currentBlock);
+            // Error → status reads "Анализирую"; set now if recovering is on screen.
+            if (Waiting && Waiting.currentState() === 'recovering') {
+              setStatusTailText(currentBlock, AEAgentL10n.t('status.analyzing'));
+            }
           } else {
             revealPendingToolStep(currentBlock);
-            // Back to "thinking" so the status reflects the gap before the next
-            // action, not the one that just finished.
-            setStatusTail(currentBlock, AEAgentL10n.t('status.thinking_label'), 'thinking');
           }
+          // Don't snap to "Думаю" now — the next tool usually follows within
+          // milliseconds. Settle only after a real idle gap, so back-to-back
+          // instant tools keep one continuous working animation.
+          armSettle(currentBlock);
         },
         onAssistantDone: function () {},
         onResult: function (evt) {
@@ -889,8 +935,11 @@
       el.appendChild(tail);
 
       if (Waiting) {
+        // Claim the singleton player for this block (finishing any prior teardown),
+        // then start the thinking cycle. The text follows via onStatusTransition.
+        Waiting.takeOver();
         Waiting.attachTo(tailIcon);
-        Waiting.setState('thinking');
+        Waiting.play('thinking');
       }
       statusTyper = createStatusTyper(tailText);
     }
@@ -910,7 +959,8 @@
       persisted: false,
       finalized: false
     };
-    if (statusTyper) statusTyper.setText(normalizeTailText(AEAgentL10n.t('status.thinking_label')));
+    if (statusTyper) statusTyper.setText(normalizeTailText(AEAgentL10n.t(
+      statusMode === 'typing' ? 'status.typing_label' : 'status.thinking_label')));
     return block;
   }
 
@@ -922,10 +972,108 @@
   function setStatusTail(block, text, lottieState) {
     if (!block) return;
     if (block.statusTyper) block.statusTyper.setText(normalizeTailText(text));
-    if (Waiting && lottieState) Waiting.setState(lottieState);
+    if (Waiting && lottieState) Waiting.play(lottieState);
   }
   function setStatusTailText(block, text) {
     if (block && block.statusTyper) block.statusTyper.setText(normalizeTailText(text));
+  }
+
+  function blockAlive(b) {
+    return b && !b.finalized && currentBlock === b && isViewingProcessingChat();
+  }
+  // Lottie phase for a tool. Render/preview ('vision') and ask-user ('asking') are
+  // standalone phases with their own animation + label; everything else is 'working'
+  // and shares the burst logic.
+  function toolLottieState(toolName) {
+    var key = (Labels && Labels.stripPrefix) ? Labels.stripPrefix(toolName) : toolName;
+    var meta = global.AEAgentToolsByName && global.AEAgentToolsByName[key];
+    return (meta && meta.waitingState) || 'working';
+  }
+
+  function cancelSettle() {
+    if (burstSettleTimer) { clearTimeout(burstSettleTimer); burstSettleTimer = null; }
+  }
+  function stopBurstPacing() {
+    if (burstPaceTimer) { clearTimeout(burstPaceTimer); burstPaceTimer = null; }
+  }
+  // Full reset of the tool-burst state — call when the burst is over for good
+  // (settled to Думаю, turn finalized, chat switched, new turn started).
+  function resetBurst() {
+    cancelSettle();
+    stopBurstPacing();
+    burstCount = 0; burstLabels.length = 0; burstIdx = 0; burstGeneric = false;
+    specialLabel = '';
+  }
+
+  // onToolUse collects names into the current burst; the text is shown later, in
+  // sync with the working animation (see showBurst). Up to BURST_NAME_MAX names
+  // are kept individually; beyond that the whole burst collapses to one generic
+  // line so the label doesn't thrash.
+  function collectTool(label) {
+    burstCount++;
+    if (burstGeneric) return;
+    if (burstCount > BURST_NAME_MAX) { burstGeneric = true; burstLabels.length = 0; return; }
+    burstLabels.push(label);
+  }
+  function burstText() {
+    if (burstGeneric) return AEAgentL10n.t('status.working_project');
+    var l = burstLabels[Math.min(burstIdx, burstLabels.length - 1)];
+    return l || AEAgentL10n.t('status.working_label');
+  }
+  // Called when the tool (working/vision/asking) lottie phase becomes visible, and
+  // again when new tools arrive while it stays visible: show the current name and
+  // pace through the rest. Pacing only runs while a tool phase is actually on screen.
+  function showBurst(block) {
+    if (!blockAlive(block)) return;
+    setStatusTailText(block, burstText());
+    pumpBurst(block);
+  }
+  function pumpBurst(block) {
+    stopBurstPacing();
+    if (burstGeneric) return;                          // generic line is static
+    if (burstIdx >= burstLabels.length - 1) return;    // already on the last name
+    burstPaceTimer = setTimeout(function () {
+      burstPaceTimer = null;
+      if (!blockAlive(block)) return;
+      if (!(Waiting && Waiting.currentState && Waiting.currentState() === 'working')) return; // phase not on screen
+      burstIdx++;
+      setStatusTailText(block, burstText());
+      pumpBurst(block);
+    }, TEXT_SLICE_MS);
+  }
+
+  // After a tool result: settle back to "Думаю" once nothing else happens for
+  // SETTLE_IDLE_MS. A new tool or text cancels it. This only enqueues the thinking
+  // phase; the player still plays any pending tool cycle to the end first, and the
+  // thinking transition then sets the text + resets the burst (see onStatusTransition).
+  function armSettle(block) {
+    cancelSettle();
+    burstSettleTimer = setTimeout(function () {
+      burstSettleTimer = null;
+      if (!blockAlive(block)) return;
+      statusMode = 'thinking';
+      if (Waiting) Waiting.play('thinking');
+      else { setStatusTailText(block, AEAgentL10n.t('status.thinking_label')); resetBurst(); }
+    }, SETTLE_IDLE_MS);
+  }
+
+  // Fired by the lottie player when a phase's _enter begins — keep the text in
+  // sync with the circle. One live block at a time, so it targets currentBlock.
+  function onStatusTransition(state) {
+    var block = currentBlock;
+    if (!blockAlive(block)) return;
+    if (state === 'working') {
+      showBurst(block);                                // regular tools: burst (name / generic)
+    } else if (state === 'vision' || state === 'asking') {
+      if (specialLabel) setStatusTailText(block, specialLabel); // standalone phase: its own label
+    } else if (state === 'recovering') {
+      setStatusTailText(block, AEAgentL10n.t('status.analyzing')); // error → always "Анализирую"
+    } else if (state === 'thinking') {
+      resetBurst();                                    // the tool phase (if any) has exited
+      setStatusTailText(block, AEAgentL10n.t(statusMode === 'typing'
+        ? 'status.typing_label' : 'status.thinking_label'));
+    }
+    // 'recovering' and others: leave the current text as-is.
   }
 
   // VS-Code-style status retype: on word change, delete back to the longest
@@ -1100,6 +1248,22 @@
     if (!block || block.finalized) return;
     block.finalized = true;
     opts = opts || {};
+    if (opts.cancelled) {
+      // Stop pressed: drop pending so only the CURRENT animation finishes, and show
+      // "Останавливаю" while it winds down (then it erases — see the close below).
+      if (Waiting && Waiting.flushQueue) Waiting.flushQueue();
+      setStatusTailText(block, AEAgentL10n.t('status.stopping'));
+    } else if (opts.forceErrorChip) {
+      if (Waiting && Waiting.flushQueue) Waiting.flushQueue();
+    } else if (burstCount > 0) {
+      // A tool cycle is still current/pending: keep its name on the label so it
+      // shows during that final "working" play instead of a stale "Думаю".
+      setStatusTailText(block, burstText());
+    } else if (specialLabel) {
+      // Same, for a standalone vision/asking phase still winding down.
+      setStatusTailText(block, specialLabel);
+    }
+    resetBurst();
 
     if (block.activeTypewriter) {
       if (opts.cancelled) block.activeTypewriter.abort();
@@ -1130,6 +1294,27 @@
       }
       scrollToBottom();
     };
+    // Stop pressed: let the circle reach its end first, THEN run the default
+    // word-erase and remove the tail (sequential, as requested).
+    if (opts.cancelled && Waiting && block.statusTyper) {
+      var typerC = block.statusTyper;
+      Waiting.closeGracefully(function () {
+        try { Waiting.detach(); } catch (e) {}
+        if (block.statusTyper !== typerC) { detachAndRemove(); return; }
+        typerC.eraseOver(450);
+        setTimeout(function () {
+          if (block.statusTyper === typerC) { typerC.destroy(); block.statusTyper = null; }
+          if (block.statusTailEl) {
+            try { block.statusTailEl.remove(); } catch (e) {}
+            block.statusTailEl = null;
+            block.statusTailIconEl = null;
+            block.statusTailTextEl = null;
+          }
+          scrollToBottom();
+        }, 530);
+      });
+      return;
+    }
     // Wipe the word in the LAST stretch of the Lottie close (stretching it over
     // the whole window looked sluggish): quick (≤ERASE_MS), delayed so it ends
     // as the indicator winds down.
@@ -1235,10 +1420,19 @@
 
   function destroyBlock(block) {
     if (!block) return;
+    resetBurst();
     if (block.activeTypewriter) { block.activeTypewriter.destroy(); block.activeTypewriter = null; }
-    if (block.statusTyper) { block.statusTyper.destroy(); block.statusTyper = null; }
-    if (Waiting && block.statusTailEl) { Waiting.detach(); Waiting.reset(); }
-    try { block.el.remove(); } catch (e) {}
+    if (Waiting && block.statusTailEl) {
+      // Let the indicator play its exit, then detach + remove (no hard cut).
+      Waiting.closeGracefully(function () {
+        if (block.statusTyper) { block.statusTyper.destroy(); block.statusTyper = null; }
+        try { Waiting.detach(); } catch (e) {}
+        try { block.el.remove(); } catch (e) {}
+      });
+    } else {
+      if (block.statusTyper) { block.statusTyper.destroy(); block.statusTyper = null; }
+      try { block.el.remove(); } catch (e) {}
+    }
   }
 
   function formatDoneSummary(n) {
@@ -1543,9 +1737,12 @@
     block.activeTypewriter = lastTextStreamer;
     block.activeCluster = openCluster;
     block.pendingChip = pendingChipEl;
-    // Drive the status-tail.
+    // Drive the status-tail (snapshot of the current state on switch-back).
+    resetBurst();
+    statusMode = 'thinking';
     if (currentPendingAsk) {
-      setStatusTail(block, AEAgentL10n.t('status.asking_label'), 'asking');
+      specialLabel = AEAgentL10n.t('status.asking_label');
+      setStatusTail(block, specialLabel, 'asking');
     } else if (events.length === 0) {
       setStatusTail(block, AEAgentL10n.t('status.thinking_label'), 'thinking');
     } else {
@@ -1554,7 +1751,11 @@
         if (events[k].kind === 'tool') { lastTool = events[k]; break; }
       }
       if (lastTool && lastTool.state === 'active') {
-        setStatusTail(block, lastTool.activeLabel || AEAgentL10n.t('status.working_label'), 'working');
+        var lbl = lastTool.activeLabel || AEAgentL10n.t('status.working_label');
+        var st = toolLottieState(lastTool.toolName);
+        if (st === 'working') collectTool(lbl);   // seed the burst
+        else                  specialLabel = lbl; // standalone phase label
+        setStatusTail(block, lbl, st);
       } else {
         setStatusTail(block, AEAgentL10n.t('status.thinking_label'), 'thinking');
       }
@@ -1580,6 +1781,7 @@
     if (!els.messages) return;
     els.messages.innerHTML = '';
     currentBlock = null;
+    resetBurst();
 
     var chat = Store.getActive();
     if (!chat || chat.messages.length === 0) {

@@ -378,9 +378,14 @@ button { font-family: inherit; }
   word-wrap: break-word;
 }
 .bubble.user {
+  /* Fixed width; max-width:100% lets it shrink with the panel when the window
+     gets narrower than 300px. Explicit width (not fit-content/auto) — a flex
+     item with auto width collapsed to min-content in this engine. On widening
+     the window the bubble stays 300px, so it doesn't re-wrap/re-render. */
+  width: 300px;
+  max-width: 100%;
   background: transparent;
   color: var(--text-primary);
-  width: 80%;                          /* fixed — same width regardless of content */
   white-space: pre-wrap;
   border: 1px solid var(--border);
   box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.25);
