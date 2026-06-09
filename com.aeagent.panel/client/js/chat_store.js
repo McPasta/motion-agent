@@ -46,6 +46,8 @@
           return ev;
         });
         var nt = { role: 'turn', events: events };
+        if (m.startedAt != null) nt.startedAt = m.startedAt;   // keep run-timer across reload
+        if (m.endedAt != null) nt.endedAt = m.endedAt;
         out.push(nt);
         lastTurn = nt;
       } else if (m.role === 'asst') {
@@ -90,6 +92,7 @@
       titleFromUser: false,
       createdAt: Date.now(),
       sessionId: null,
+      mentionsLatched: false,
       messages: []
     };
     chats.unshift(c);
@@ -147,8 +150,12 @@
     if (!c) return;
     c.messages = [];
     c.sessionId = null;
+    c.mentionsLatched = false;
     c.title = AEAgentL10n.t('empty.default_chat_title');
     c.titleFromUser = false;
+    // Clearing the chat starts a fresh CLI session → the token counter must
+    // start from zero too, otherwise the panel keeps showing stale totals.
+    c.usage = { cacheCreate: 0, cacheRead: 0, input: 0, output: 0, turns: 0 };
     save();
     notify();
   }
@@ -197,10 +204,25 @@
   // Bundles every event Claude fires for one user message.
   // Shape: { role: 'turn', events: [ {toolName, args, state, activeLabel,
   // doneLabel, errorText}, ... ] }.
-  function startTurn(id, firstEvent) {
+  function startTurn(id, firstEvent, startedAt) {
     var c = getChat(id);
     if (!c) return;
-    c.messages.push({ role: 'turn', events: firstEvent ? [firstEvent] : [] });
+    var turn = { role: 'turn', events: firstEvent ? [firstEvent] : [] };
+    if (startedAt != null) turn.startedAt = startedAt;   // run-timer origin (UI only)
+    c.messages.push(turn);
+    save();
+    notify();
+  }
+
+  // Stamp the open turn's end time exactly once, so its run-duration survives
+  // reload/chat-switch. Guards keep it from re-stamping an already-closed turn
+  // (e.g. when the last turn changed after an empty-turn prune).
+  function endTurn(id, endedAt) {
+    var c = getChat(id);
+    if (!c) return;
+    var t = lastTurn(c);
+    if (!t || t.startedAt == null || t.endedAt != null) return;
+    t.endedAt = endedAt;
     save();
     notify();
   }
@@ -312,6 +334,20 @@
     save();
   }
 
+  // Sticky per-chat flag: once @-mentions are used, the mentions_rule stays in
+  // the system prompt for the rest of the chat. Avoids the prompt flip-flopping
+  // (each change busts the cached prefix → full transcript reprocess).
+  function getMentionsLatched(id) {
+    var c = getChat(id);
+    return !!(c && c.mentionsLatched);
+  }
+  function setMentionsLatched(id) {
+    var c = getChat(id);
+    if (!c || c.mentionsLatched) return;
+    c.mentionsLatched = true;
+    save();
+  }
+
   function listAll() { return chats.slice(); }
 
   // Called once at boot. If the previous session ended abruptly the CLI process
@@ -397,12 +433,15 @@
     updateLastStatus: updateLastStatus,
     removeLastStatus: removeLastStatus,
     startTurn: startTurn,
+    endTurn: endTurn,
     addEventToLastTurn: addEventToLastTurn,
     updateLastEventInLastTurn: updateLastEventInLastTurn,
     removeLastTurn: removeLastTurn,
     hasOpenTurn: hasOpenTurn,
     appendTextToLastTurn: appendTextToLastTurn,
     setSessionId: setSessionId,
+    getMentionsLatched: getMentionsLatched,
+    setMentionsLatched: setMentionsLatched,
     listAll: listAll,
     updateAskAnswer: updateAskAnswer,
     cleanupActiveOnBoot: cleanupActiveOnBoot,

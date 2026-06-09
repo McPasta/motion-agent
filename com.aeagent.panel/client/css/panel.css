@@ -226,6 +226,7 @@ button { font-family: inherit; }
 
 .messages {
   overflow-y: auto; overflow-x: hidden;
+  overflow-anchor: none;           /* JS owns the scroll position; don't let the browser anchor against it */
   padding: 16px 16px 8px;
   display: flex; flex-direction: column; gap: 28px;
   min-height: 0;
@@ -301,7 +302,7 @@ button { font-family: inherit; }
 /* "Return to last session" — chip footprint, classic brand purple fill. */
 .chip--accent {
   align-items: center; justify-content: center;
-  padding: var(--sp-3) var(--sp-4);
+  padding: calc(var(--sp-3) - 1px) var(--sp-4) calc(var(--sp-3) + 1px);   /* label sits 1px higher; height unchanged */
   text-align: center;
   background: var(--accent-purple-press); border-color: var(--accent-purple-press); color: var(--accent-fg);
 }
@@ -560,15 +561,37 @@ button { font-family: inherit; }
   position: relative;
   z-index: 1;
   min-width: 0;
+  --dot: 11px;                     /* dot-centre offset from the row top; both connector halves are anchored to it */
 }
+/* Tool cells centre their dot on the body (~20px), not on a text first-line —
+   in EVERY state (live + finalized), so the connector never jumps on collapse. */
+.asst-tool-cluster,
+.asst-step.asst-end-cancelled,
+.asst-step.asst-end-error { --dot: 20px; }
+/* Timeline connector = TWO halves meeting at the gap midpoint (gap 24px → ±12px).
+   Each half is anchored to --dot, so a dot at ANY offset still joins its
+   neighbours exactly — no segment hard-codes where the next dot sits. */
 .asst-step:not(:last-child)::after,
 .asst-tool-cluster:not(:last-child)::after {
   content: '';
   position: absolute;
   left: 7px;
-  top: 11px;
   width: 2px;
-  height: calc(100% + 24px);
+  top: var(--dot);
+  height: calc(100% - var(--dot) + 12px);
+  background: var(--text-muted);
+  opacity: 0.45;
+  pointer-events: none;
+  z-index: 0;
+}
+.asst-step:not(:first-child)::before,
+.asst-tool-cluster:not(:first-child)::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  width: 2px;
+  top: -12px;
+  height: calc(var(--dot) + 12px);
   background: var(--text-muted);
   opacity: 0.45;
   pointer-events: none;
@@ -622,8 +645,18 @@ button { font-family: inherit; }
 .asst-tool-cluster__col {
   display: flex;
   flex-direction: column;
-  flex: 1;
   min-width: 0;
+  /* Cell look in EVERY state (live + finalized): the bordered surface-1 box that
+     used to appear only on collapse — so a running tool already looks final. */
+  flex: none;
+  width: 304px;                    /* 290 (chip) + 12 padding + 2 border */
+  max-width: 100%;
+  box-sizing: border-box;
+  gap: 6px;
+  padding: 3px 6px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
 }
 .asst-tool-cluster__chips {
   display: flex;
@@ -637,13 +670,13 @@ button { font-family: inherit; }
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  background: none;                /* fill lives on the surface-1 cell (the col), not the row */
+  border: 1px solid transparent;   /* transparent ring keeps the icon aligned, no double box */
   border-radius: var(--r-md);
   font-size: var(--fs-13);
   line-height: 1;
   color: var(--text-primary);
-  width: 290px;
+  width: 100%;
   max-width: 100%;
   min-width: 0;
   align-self: flex-start;
@@ -707,26 +740,37 @@ button.asst-tool-chip {
 }
 button.asst-tool-chip:hover { border-color: var(--border-strong); }
 
-/* Collapsed cluster (after finalize, 2+ chips): the chip list hides behind a
-   single summary chip; clicking the summary expands it back. */
+/* The end-of-block row (failed turn) reuses the same cell box — it isn't a
+   cluster col, so it needs its own copy of the look. */
+.asst-end-cell {
+  flex: none;
+  width: 304px;                    /* 290 (chip) + 12 padding + 2 border */
+  max-width: 100%;
+  box-sizing: border-box;
+  gap: 6px;
+  padding: 3px 6px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+/* Marker centred on the header/cell row: cell border 1 + pad 3 + chip border 1 +
+   pad 6 + half the 18px line-box (9) = 20px; dot half = 8 → margin-top 12. Same
+   row offset in every state, so the dot sits on the cell's centre line, no jump. */
+.asst-tool-cluster__marker { margin-top: 12px; }
 .asst-tool-cluster .asst-tool-cluster__summary { display: none; }
 .asst-tool-cluster.collapsible .asst-tool-cluster__summary { display: inline-flex; }
 .asst-tool-cluster.collapsible.collapsed .asst-tool-cluster__chips { display: none; }
-/* Expanded children: a bordered cell of child chips suspended below the
-   summary chip by two short vertical connector lines (the ::before/::after). */
+/* Expanded only: +2px bottom padding so the last inner cell isn't flush against
+   the container's bottom border (collapsed keeps the compact 3px). */
+.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__col { padding-bottom: 5px; }
+/* Only the detail cells animate in — the header + container stay put. */
 .asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips {
   display: flex;
-  position: relative;
-  width: 290px;                    /* same as a single chip — the hanging cell is one chip wide */
-  max-width: 100%;
+  width: 100%;
   box-sizing: border-box;
-  margin-top: 14px;                /* gap from summary chip (+ room for the ropes) */
-  padding: 10px;
-  border: 1px solid var(--text-muted);
-  border-radius: var(--r-md);
   animation: asst-cluster-drop 180ms var(--ease) both;
 }
-/* Inner chips fill the cell width with smaller 12px text (single chips + summary use 13px). */
+/* Inner chips fill the container width with smaller 12px text (single chips + summary use 13px). */
 .asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips .asst-tool-chip {
   width: 100%;
   align-self: stretch;
@@ -736,32 +780,22 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   from { opacity: 0; transform: translateY(-8px); }
   to   { opacity: 1; transform: translateY(0); }
 }
-.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips::before,
-.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips::after {
-  content: '';
-  position: absolute;
-  top: -15px;                      /* span the gap and bite 1px into the summary chip so the ropes "grow out" of it */
-  height: 15px;
-  width: 1px;
-  background: var(--text-muted);
-  pointer-events: none;
-}
-.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips::before { left: 36px; }
-.asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips::after  { right: 36px; }
-.asst-tool-cluster.collapsible.expanded  .asst-tool-chip__chev svg { transform: rotate(0deg); }
+.asst-tool-cluster.collapsible.expanded .asst-tool-chip__chev svg { transform: rotate(0deg); }
 
-/* End-of-block summary row (cancelled / failed turn): tool-cluster shape
-   with muted/red colouring + an optional "Send report" button. */
+/* End-of-block summary row (cancelled / failed turn): the chip sits in the same
+   .asst-end-cell container as a solo/group cell, with muted/red colouring + an
+   optional "Send report" button beside it. */
+/* Same geometry as a solo cluster: the marker is positioned by a fixed
+   margin-top (not flex-centred), so the dot lands on the cell centre (20px) and
+   the standard connector line (::after, top:11) meets it — one rule for all. */
 .asst-step.asst-end-cancelled,
 .asst-step.asst-end-error {
   display: flex;
-  align-items: center;             /* marker, chip and report button share one midline */
+  align-items: flex-start;
   gap: 10px;
 }
-/* Marker's default margin-top (aligns dot to a text first-line) would push it
-   off-centre in this centered end-row, so zero it. */
 .asst-step.asst-end-cancelled .asst-step__marker,
-.asst-step.asst-end-error .asst-step__marker { margin-top: 0; }
+.asst-step.asst-end-error .asst-step__marker { margin-top: 12px; }
 .asst-step.asst-end-cancelled .asst-step__marker::before {
   content: '';
   width: 8px; height: 8px;
@@ -775,21 +809,43 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   background: var(--error);
 }
 .asst-step.asst-end-cancelled .asst-tool-chip__icon { color: var(--text-secondary); }
-.asst-step.asst-end-error .asst-tool-chip { border-color: var(--error); }
+.asst-step.asst-end-error .asst-end-cell { border-color: var(--error); }
 .asst-step.asst-end-error .asst-tool-chip__icon { color: var(--error); }
+/* Error cell + report button = ONE body: the button is a flush section on the
+   right (divider + own bg, full cell height — see .asst-error-report), not a
+   detached chip. The cell HUGS its content so the text shows in full; it shrinks
+   (label ellipsis) only when the window is too narrow, and the button never does. */
+.asst-step.asst-end-error .asst-end-cell {
+  display: flex;
+  align-items: center;
+  width: auto;                     /* hug content (full text + button), not the fixed 304 */
+  max-width: 100%;                 /* shrink only when the window can't fit it */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;                /* clip the flush button to the cell's rounded corners */
+}
+.asst-step.asst-end-error .asst-tool-chip {
+  flex: 0 1 auto;                  /* size to the text; shrink (ellipsis) only when forced */
+  width: auto;                     /* override the flush row's width:100% */
+  min-width: 0;
+}
 
 .asst-error-report {
-  align-self: stretch;             /* match the chip's height exactly */
+  flex: none;                      /* always full size — the label gives way on a narrow window, never the button */
+  align-self: stretch;             /* fill the full cell height... */
+  margin: -3px -6px -3px 0;        /* ...by cancelling the cell's 3px vert + 6px right padding so it sits flush to the cell edges */
   box-sizing: border-box;
   display: inline-flex;
-  align-items: center;             /* centre the button label vertically */
-  padding: 0 12px;
-  font-size: var(--fs-11);
+  align-items: center;
+  padding: 0 12px 2px;             /* extra 2px bottom padding nudges the centred label up ~1px inside the full-height button */
+  font-size: var(--fs-12);
+  font-weight: 500;
   font-family: inherit;
   background: var(--surface-3);
   color: var(--text-primary);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
+  border: 0;
+  border-left: 1px solid var(--border);   /* divider between the text and the action section — reads as one body */
+  border-radius: 0;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -855,11 +911,24 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
    Tiny, muted, italic — matches the VS Code Claude-extension style. */
 .chat-interrupt {
   align-self: flex-start;
+  margin-top: -16px;               /* tighten the gap to the run-timer above (container gap is 28px) */
   padding: 2px 4px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--text-muted);
+  font-weight: 500;
   font-style: italic;
 }
+
+/* Run-timer: ticks under the status-tail while the turn runs, then freezes as
+   the final duration under the message. Same muted family as .chat-interrupt
+   (left-aligned, so digit-count growth never shifts anything). */
+.asst-duration {
+  align-self: flex-start;
+  padding: 2px 4px;
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+.asst-duration:empty { display: none; }   /* before the first tick paints */
 
 /* ───────── COMPOSER ───────── */
 .composer {
@@ -2036,6 +2105,51 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 }
 .ctx-table tr.ctx-total td { font-weight: 600; }
 .ctx-table tr.ctx-ratio td { color: var(--accent); font-weight: 600; }
+
+/* Session-id diagnostics block under the context table (copy → transcript file). */
+.ctx-session {
+  display: flex; flex-direction: column; gap: 6px;
+  margin-top: 10px; padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.ctx-session__label { font-size: var(--fs-12); color: var(--text-2); text-align: center; }
+/* The id plate IS the copy button (click → copy). The text never changes — copy
+   feedback is just a brief colour flash — so the plate never resizes. Symmetric
+   box (equal L/R padding, border-box, full width, no margin) + text-align center
+   = visually dead-centre at any panel width. */
+.ctx-copy {
+  position: relative;
+  display: block; width: 100%; box-sizing: border-box;
+  font-family: var(--font-mono); font-size: var(--fs-11);
+  text-align: center; word-break: break-all; line-height: 1.5;
+  color: var(--text-1);
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border); border-radius: 6px;
+  padding: 8px 10px; cursor: pointer;
+  transition: border-color .15s;
+}
+.ctx-copy:hover { border-color: var(--accent); }
+/* "Скопировано ✓" bubble — pops up above the plate's top-right corner for ~1s on
+   copy. Absolutely positioned, so the plate itself never resizes or shifts. */
+.ctx-copy__toast {
+  position: absolute; bottom: 100%; right: 0; margin-bottom: 6px;
+  padding: 4px 12px; border-radius: 999px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-11); font-weight: 600; white-space: nowrap;
+  color: #fff; background: rgba(80, 80, 80, 0.5);
+  box-shadow: var(--shadow-popover);
+  opacity: 0; pointer-events: none;
+  transform: translateY(4px) scale(0.92);
+  transform-origin: bottom right;
+  transition: opacity .18s ease, transform .18s ease;
+}
+.ctx-copy.copied .ctx-copy__toast {
+  opacity: 1; transform: translateY(0) scale(1);
+}
+
+/* Metric labels carry hover descriptions — signal it with a help cursor + dotted underline. */
+.ctx-table td[title] { cursor: help; }
+.ctx-table td[title]:first-child { text-decoration: underline dotted var(--text-2); text-underline-offset: 3px; }
 
 /* Chat-row settings menu — positioned via inline top/right relative to viewport. */
 .chat-menu-popover {

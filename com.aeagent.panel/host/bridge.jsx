@@ -26,7 +26,7 @@ function _stringify(v) {
   if (v === null || v === undefined) return 'null';
   var t = typeof v;
   if (t === 'string')  return '"' + _strEscape(v) + '"';
-  if (t === 'number')  return (isFinite(v) ? String(v) : 'null');
+  if (t === 'number')  return (isFinite(v) ? String(Math.round(v * 1000) / 1000) : 'null');
   if (t === 'boolean') return v ? 'true' : 'false';
   if (_isArray(v)) {
     var parts = [];
@@ -310,38 +310,67 @@ var AEAgent = {};
 // Undo grouping is driven per-call by the mutation flag (see aeagent_call),
 // not a whitelist here.
 
-AEAgent.getProjectSummary = function () {
+// Default: project header + every composition (lean) + counts of other item
+// types. include:{footage|folders} pulls those as lists when their identities
+// are actually needed.
+AEAgent.getProjectSummary = function (args) {
+  args = args || {};
+  var inc = (args.include && typeof args.include === 'object') ? args.include : {};
   var p = app.project;
-  var items = [];
+  var comps = [];
+  var footage = [];
+  var folders = [];
+  var counts = { compositions: 0, footage: 0, folders: 0, other: 0 };
   for (var i = 1; i <= p.numItems; i++) {
     try {
       var it = p.item(i);
-      var entry = {
-        id:   _safeProp(it, 'id', null),
-        name: _safeProp(it, 'name', '?'),
-        type: _itemTypeShort(it)
-      };
-      var pf = _safeProp(it, 'parentFolder', null);
-      entry.parentFolder = pf ? _safeProp(pf, 'name', null) : null;
-      if (it instanceof CompItem) {
-        entry.width     = _safeProp(it, 'width', 0);
-        entry.height    = _safeProp(it, 'height', 0);
-        entry.duration  = _safeProp(it, 'duration', 0);
-        entry.frameRate = _safeProp(it, 'frameRate', 0);
-        entry.numLayers = _safeProp(it, 'numLayers', 0);
+      var type = _itemTypeShort(it);
+      if (type === 'comp') {
+        counts.compositions++;
+        comps.push({
+          id:        _safeProp(it, 'id', null),
+          name:      _safeProp(it, 'name', '?'),
+          width:     _safeProp(it, 'width', 0),
+          height:    _safeProp(it, 'height', 0),
+          duration:  _safeProp(it, 'duration', 0),
+          frameRate: _safeProp(it, 'frameRate', 0),
+          numLayers: _safeProp(it, 'numLayers', 0)
+        });
+      } else if (type === 'footage') {
+        counts.footage++;
+        if (inc.footage === true) {
+          var pf1 = _safeProp(it, 'parentFolder', null);
+          footage.push({
+            id:   _safeProp(it, 'id', null),
+            name: _safeProp(it, 'name', '?'),
+            parentFolder: pf1 ? _safeProp(pf1, 'name', null) : null
+          });
+        }
+      } else if (type === 'folder') {
+        counts.folders++;
+        if (inc.folders === true) {
+          var pf2 = _safeProp(it, 'parentFolder', null);
+          folders.push({
+            id:   _safeProp(it, 'id', null),
+            name: _safeProp(it, 'name', '?'),
+            parentFolder: pf2 ? _safeProp(pf2, 'name', null) : null
+          });
+        }
+      } else {
+        counts.other++;
       }
-      items.push(entry);
-    } catch (eItem) {
-      items.push({ index: i, error: String(eItem && eItem.message || eItem) });
-    }
+    } catch (eItem) {}
   }
   var summary = {
     file: (p.file ? p.file.fsName : null),
     activeItemId:   _safeProp(p.activeItem || {}, 'id', null),
     activeItemName: _safeProp(p.activeItem || {}, 'name', null),
     itemCount: p.numItems,
-    items: items
+    counts: counts,
+    compositions: comps
   };
+  if (inc.footage === true) summary.footage = footage;
+  if (inc.folders === true) summary.folders = folders;
   return _okStr(_stringify(summary));
 };
 
@@ -1315,15 +1344,22 @@ AEAgent.setEffectProperty = function (args) {
 };
 
 // args: { query?: string (substring match against name/matchName/category),
-//         maxResults?: int (default 500) }
+//         maxResults?: int (default 100) }
+// Empty query is cheap: returns a count + hint, never the full catalog.
 AEAgent.listAvailableEffects = function (args) {
   args = args || {};
   if (!app.effects) throw new Error('app.effects API not available in this AE.');
-  var q = String(args.query || '').toLowerCase();
-  var max = (typeof args.maxResults === 'number') ? args.maxResults : 500;
   var collection = app.effects;
   var n = 0;
   try { n = collection.length; } catch (eLen) { n = 0; }
+  var q = String(args.query || '').toLowerCase();
+  if (q.length === 0) {
+    return _okStr(_stringify({
+      total: n,
+      hint: 'Pass a keyword in `query` to search installed effects by name/matchName/category, e.g. "blur", "shadow", "glow". An empty query returns no list.'
+    }));
+  }
+  var max = (typeof args.maxResults === 'number') ? args.maxResults : 100;
   var out = [];
   for (var i = 0; i < n && out.length < max; i++) {
     try {
@@ -1332,10 +1368,8 @@ AEAgent.listAvailableEffects = function (args) {
       try { name = e.displayName || ''; } catch (e1) {}
       try { matchName = e.matchName || ''; } catch (e2) {}
       try { category = e.category || ''; } catch (e3) {}
-      if (q.length > 0) {
-        var hay = (name + ' ' + matchName + ' ' + category).toLowerCase();
-        if (hay.indexOf(q) === -1) continue;
-      }
+      var hay = (name + ' ' + matchName + ' ' + category).toLowerCase();
+      if (hay.indexOf(q) === -1) continue;
       out.push({ name: name, matchName: matchName, category: category });
     } catch (eIt) {}
   }
@@ -1656,20 +1690,24 @@ AEAgent.getMaskInfo = function (args) {
   try { opacity = mask.property('ADBE Mask Opacity').value; } catch (eO) {}
   var expansion = null;
   try { expansion = mask.property('ADBE Mask Offset').value; } catch (eE) {}
+  var maskObj = {
+    index: mask.propertyIndex, name: mask.name,
+    mode: modeRev[modeIdx], inverted: mask.inverted,
+    pathHasKeyframes: pathProp.numKeys > 0,
+    shape: shape ? {
+      vertices:    shape.vertices,
+      inTangents:  shape.inTangents,
+      outTangents: shape.outTangents,
+      closed:      shape.closed
+    } : null
+  };
+  // Only emit feather/opacity/expansion when the read actually succeeded (null = access failed).
+  if (feather   !== null) maskObj.feather   = feather;
+  if (opacity   !== null) maskObj.opacity   = opacity;
+  if (expansion !== null) maskObj.expansion = expansion;
   return _okStr(_stringify({
     layer: { index: ctx.layer.index, name: ctx.layer.name },
-    mask: {
-      index: mask.propertyIndex, name: mask.name,
-      mode: modeRev[modeIdx], inverted: mask.inverted,
-      feather: feather, opacity: opacity, expansion: expansion,
-      pathHasKeyframes: pathProp.numKeys > 0,
-      shape: shape ? {
-        vertices:    shape.vertices,
-        inTangents:  shape.inTangents,
-        outTangents: shape.outTangents,
-        closed:      shape.closed
-      } : null
-    }
+    mask: maskObj
   }));
 };
 
@@ -1895,8 +1933,9 @@ function _collectKeyframes(prop) {
     try { k.value = prop.keyValue(i); } catch (eV) {}
     try { k.interpIn  = _interpName(prop.keyInInterpolationType(i));  } catch (eI) {}
     try { k.interpOut = _interpName(prop.keyOutInterpolationType(i)); } catch (eO) {}
-    try { k.easeIn  = _easeArr(prop.keyInTemporalEase(i));  } catch (eEi) {}
-    try { k.easeOut = _easeArr(prop.keyOutTemporalEase(i)); } catch (eEo) {}
+    // Ease curves carry meaning only on bezier sides; linear/hold sides omit them.
+    if (k.interpIn  === 'bezier') { try { k.easeIn  = _easeArr(prop.keyInTemporalEase(i));  } catch (eEi) {} }
+    if (k.interpOut === 'bezier') { try { k.easeOut = _easeArr(prop.keyOutTemporalEase(i)); } catch (eEo) {} }
     out.push(k);
   }
   return out;
@@ -1972,14 +2011,20 @@ AEAgent.getLayerInfo = function (args) {
     outPoint:     _safeProp(L, 'outPoint', 0),
     startTime:    _safeProp(L, 'startTime', 0),
     stretch:      _safeProp(L, 'stretch', 100),
-    threeDLayer:  _safeProp(L, 'threeDLayer', false),
     solo:         _safeProp(L, 'solo', false),
     shy:          _safeProp(L, 'shy', false),
     locked:       _safeProp(L, 'locked', false),
     parentIndex:  null,
-    timeRemapEnabled: _safeProp(L, 'timeRemapEnabled', false),
     comp: { id: _safeProp(ctx.comp, 'id', null), name: _safeProp(ctx.comp, 'name', '?') }
   };
+  // Type-gated flags: 3D toggle is meaningless (and throws) for cameras/lights;
+  // Time Remap exists only for footage/precomp (AV) layers.
+  if (info.kind !== 'camera' && info.kind !== 'light') {
+    info.threeDLayer = _safeProp(L, 'threeDLayer', false);
+  }
+  if (info.kind === 'av') {
+    info.timeRemapEnabled = _safeProp(L, 'timeRemapEnabled', false);
+  }
   try { var par = L.parent; if (par) info.parentIndex = par.index; } catch (eP) {}
   try {
     if (L instanceof AVLayer) {
@@ -2069,7 +2114,6 @@ AEAgent.getSelection = function () {
   } catch (eSl) {}
   return _okStr(_stringify({
     comp: { id: _safeProp(comp, 'id', null), name: _safeProp(comp, 'name', '?') },
-    selectedCount: sel.length,
     selectedLayers: sel
   }));
 };
@@ -2102,8 +2146,58 @@ function _availableCompositionsList() {
   return list;
 }
 
-// args: { compIndex?|compName? }  (defaults to active comp)
-// Returns metadata + flat layer list.
+// One lean layer entry (matches the legacy flat-list shape).
+function _compLayerEntry(L, i) {
+  var ld = {
+    index:    i,
+    name:     _safeProp(L, 'name', '?'),
+    kind:     _layerKindStr(L),
+    enabled:  _safeProp(L, 'enabled', false),
+    inPoint:  _safeProp(L, 'inPoint', 0),
+    outPoint: _safeProp(L, 'outPoint', 0)
+  };
+  try { var par = L.parent; if (par) ld.parentIndex = par.index; } catch (ePp) {}
+  try {
+    if (L instanceof AVLayer) {
+      var src = L.source;
+      if (src instanceof CompItem) {
+        ld.isPrecomp = true;
+        ld.sourceCompId = _safeProp(src, 'id', null);
+        ld.sourceCompName = _safeProp(src, 'name', null);
+      } else if (src) {
+        ld.sourceName = _safeProp(src, 'name', null);
+      }
+    }
+  } catch (eSrc) {}
+  return ld;
+}
+
+// Flat layer list for a comp; precompDepth>0 nests precomp layers that many
+// levels deep under a `sourceLayers` key (distinct from the top-level `layers`,
+// so a nested layer's index can't be mistaken for the parent comp's index).
+function _collectCompLayers(c, precompDepth) {
+  var layers = [];
+  for (var i = 1; i <= c.numLayers; i++) {
+    try {
+      var L = c.layer(i);
+      var ld = _compLayerEntry(L, i);
+      if (precompDepth > 0 && ld.isPrecomp) {
+        try {
+          var srcComp = L.source;
+          if (srcComp instanceof CompItem) ld.sourceLayers = _collectCompLayers(srcComp, precompDepth - 1);
+        } catch (eDeep) {}
+      }
+      layers.push(ld);
+    } catch (eLayer) {
+      layers.push({ index: i, error: String(eLayer && eLayer.message || eLayer) });
+    }
+  }
+  return layers;
+}
+
+// args: { compIndex?|compName?, include?: { layers, precompDepth } }
+// Default returns comp metadata + numLayers; include.layers adds the flat layer
+// list, include.precompDepth expands precomp layers in the same call.
 // Soft-fail on a bad compIndex: returns SUCCESS with `resolved:false` plus the
 // list of real comps, so the model can retry without a red error to the user.
 AEAgent.getCompInfo = function (args) {
@@ -2125,37 +2219,8 @@ AEAgent.getCompInfo = function (args) {
   }
   var ctx = _resolveCompAndLayer({ compIndex: args.compIndex, compName: args.compName });
   var c = ctx.comp;
-  var layers = [];
-  for (var i = 1; i <= c.numLayers; i++) {
-    try {
-      var L = c.layer(i);
-      var ld = {
-        index:    i,
-        name:     _safeProp(L, 'name', '?'),
-        kind:     _layerKindStr(L),
-        enabled:  _safeProp(L, 'enabled', false),
-        inPoint:  _safeProp(L, 'inPoint', 0),
-        outPoint: _safeProp(L, 'outPoint', 0)
-      };
-      try { var par = L.parent; if (par) ld.parentIndex = par.index; } catch (ePp) {}
-      try {
-        if (L instanceof AVLayer) {
-          var src = L.source;
-          if (src instanceof CompItem) {
-            ld.isPrecomp = true;
-            ld.sourceCompId = _safeProp(src, 'id', null);
-            ld.sourceCompName = _safeProp(src, 'name', null);
-          } else if (src) {
-            ld.sourceName = _safeProp(src, 'name', null);
-          }
-        }
-      } catch (eSrc) {}
-      layers.push(ld);
-    } catch (eLayer) {
-      layers.push({ index: i, error: String(eLayer && eLayer.message || eLayer) });
-    }
-  }
-  return _okStr(_stringify({
+  var inc = (args.include && typeof args.include === 'object') ? args.include : {};
+  var result = {
     id:               _safeProp(c, 'id', null),
     name:             _safeProp(c, 'name', '?'),
     width:            c.width,
@@ -2166,14 +2231,18 @@ AEAgent.getCompInfo = function (args) {
     workAreaStart:    _safeProp(c, 'workAreaStart', 0),
     workAreaDuration: _safeProp(c, 'workAreaDuration', 0),
     bgColor:          _safeProp(c, 'bgColor', null),
-    numLayers:        c.numLayers,
-    layers:           layers
-  }));
+    numLayers:        c.numLayers
+  };
+  var depth = (typeof inc.precompDepth === 'number' && inc.precompDepth > 0) ? inc.precompDepth : 0;
+  if (inc.layers === true || depth > 0) {
+    result.layers = _collectCompLayers(c, depth);
+  }
+  return _okStr(_stringify(result));
 };
 
 // Full structural tree of a property (matchName, name, kind, numKeys,
 // optionally value). Ground truth when building paths.
-function _dumpPropTree(prop, depth, maxDepth, includeValues) {
+function _dumpPropTree(prop, depth, maxDepth, includeValues, includePermissions) {
   var node = {
     name:      _safeProp(prop, 'name', '?'),
     matchName: _safeProp(prop, 'matchName', '?')
@@ -2187,8 +2256,10 @@ function _dumpPropTree(prop, depth, maxDepth, includeValues) {
   node.kind = kind;
   if (kind === 'property') {
     node.numKeys = _safeProp(prop, 'numKeys', 0);
-    node.canSetValue = _safeProp(prop, 'canSetValue', false);
-    node.canSetExpression = _safeProp(prop, 'canSetExpression', false);
+    if (includePermissions) {
+      node.canSetValue = _safeProp(prop, 'canSetValue', false);
+      node.canSetExpression = _safeProp(prop, 'canSetExpression', false);
+    }
     if (includeValues) {
       try { node.value = prop.value; } catch (eV) {}
     }
@@ -2200,7 +2271,7 @@ function _dumpPropTree(prop, depth, maxDepth, includeValues) {
       node.children = [];
       for (var i = 1; i <= n; i++) {
         try {
-          node.children.push(_dumpPropTree(prop.property(i), depth + 1, maxDepth, includeValues));
+          node.children.push(_dumpPropTree(prop.property(i), depth + 1, maxDepth, includeValues, includePermissions));
         } catch (eIt) {}
       }
     }
@@ -2336,12 +2407,14 @@ AEAgent.renderCompFrames = function (args) {
 // args: { layerIndex?|layerName?, compIndex?|compName?,
 //         propertyPath?: string (optional — start from this sub-path; default
 //                       starts from the layer root), maxDepth?: int (default 4),
-//         includeValues?: bool (default false) }
+//         includeValues?: bool (default false),
+//         includePermissions?: bool (default false) }
 AEAgent.dumpPropertyTree = function (args) {
   args = args || {};
   var ctx = _requireLayer(args);
   var maxDepth = (typeof args.maxDepth === 'number') ? args.maxDepth : 4;
   var includeValues = (args.includeValues === true);
+  var includePermissions = (args.includePermissions === true);
   var startProp = ctx.layer;
   if (typeof args.propertyPath === 'string' && args.propertyPath.length) {
     startProp = _walkPropertyPath(ctx.layer, args.propertyPath);
@@ -2351,7 +2424,7 @@ AEAgent.dumpPropertyTree = function (args) {
     layer: { index: ctx.layer.index, name: ctx.layer.name },
     rootName: startName,
     rootMatchName: (startProp === ctx.layer) ? null : _safeProp(startProp, 'matchName', null),
-    tree: _dumpPropTree(startProp, 0, maxDepth, includeValues)
+    tree: _dumpPropTree(startProp, 0, maxDepth, includeValues, includePermissions)
   }));
 };
 
@@ -2397,4 +2470,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v39'; }
+function aeagent_loaded() { return 'aeagent_bridge_v40'; }

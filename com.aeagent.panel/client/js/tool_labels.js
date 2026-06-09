@@ -27,9 +27,18 @@
     return AEAgentL10n.t('tools.done_label_default', { name: r.key });
   }
 
+  // Count label for tools that collapse repeated identical calls into one chip.
+  // Returns the localized "…: N" string, or null if the tool is not countable.
+  function countLabel(toolName, n) {
+    var r = resolve(toolName);
+    if (r.labels && typeof r.labels.count === 'function') return r.labels.count(n);
+    return null;
+  }
+
   global.AEAgentToolLabels = {
     active: activeLabel,
     done: doneLabel,
+    count: countLabel,
     stripPrefix: stripPrefix
   };
 })(window);

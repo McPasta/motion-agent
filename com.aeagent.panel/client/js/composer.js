@@ -1174,6 +1174,24 @@
     });
   }
 
+  // Clipboard copy that works inside CEP/CEF (navigator.clipboard is often
+  // blocked there) — hidden textarea + execCommand. Returns true on success.
+  function copyToClipboard(s) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = String(s == null ? '' : s);
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus(); ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) { return false; }
+  }
+
   // Compact label for the plus-menu row: e.g. "23k". Active chat's
   // accumulated tokens (cache_create + cache_read + input + output).
   function formatContextLabel() {
@@ -1205,14 +1223,23 @@
       function fmt(n) { return n.toLocaleString('ru-RU'); }
       rows =
         '<table class="ctx-table">' +
-          '<tr><td>' + AEAgentL10n.t('usage.context_turns_label') + '</td><td class="num">' + u.turns + '</td></tr>' +
-          '<tr><td>' + AEAgentL10n.t('usage.context_cache_read_label') + '</td><td class="num">' + fmt(u.cacheRead) + '</td></tr>' +
-          '<tr><td>' + AEAgentL10n.t('usage.context_cache_create_label') + '</td><td class="num">' + fmt(u.cacheCreate) + '</td></tr>' +
-          '<tr><td>' + AEAgentL10n.t('usage.context_input_label') + '</td><td class="num">' + fmt(u.input) + '</td></tr>' +
-          '<tr><td>Output</td><td class="num">' + fmt(u.output) + '</td></tr>' +
-          '<tr class="ctx-total"><td>' + AEAgentL10n.t('usage.context_total_label') + '</td><td class="num">' + fmt(total) + '</td></tr>' +
-          '<tr class="ctx-ratio"><td>Cache hit ratio</td><td class="num">' + hitPct + '%</td></tr>' +
-        '</table>';
+          '<tr><td title="' + AEAgentL10n.t('usage.ctx_help_turns') + '">' + AEAgentL10n.t('usage.context_turns_label') + '</td><td class="num">' + u.turns + '</td></tr>' +
+          '<tr><td title="' + AEAgentL10n.t('usage.ctx_help_cache_read') + '">' + AEAgentL10n.t('usage.context_cache_read_label') + '</td><td class="num">' + fmt(u.cacheRead) + '</td></tr>' +
+          '<tr><td title="' + AEAgentL10n.t('usage.ctx_help_cache_create') + '">' + AEAgentL10n.t('usage.context_cache_create_label') + '</td><td class="num">' + fmt(u.cacheCreate) + '</td></tr>' +
+          '<tr><td title="' + AEAgentL10n.t('usage.ctx_help_input') + '">' + AEAgentL10n.t('usage.context_input_label') + '</td><td class="num">' + fmt(u.input) + '</td></tr>' +
+          '<tr><td title="' + AEAgentL10n.t('usage.ctx_help_output') + '">Output</td><td class="num">' + fmt(u.output) + '</td></tr>' +
+          '<tr class="ctx-total"><td title="' + AEAgentL10n.t('usage.ctx_help_total') + '">' + AEAgentL10n.t('usage.context_total_label') + '</td><td class="num">' + fmt(total) + '</td></tr>' +
+          '<tr class="ctx-ratio"><td title="' + AEAgentL10n.t('usage.ctx_help_ratio') + '">Cache hit ratio</td><td class="num">' + hitPct + '%</td></tr>' +
+        '</table>' +
+        (act && act.sessionId
+          ? '<div class="ctx-session">' +
+              '<span class="ctx-session__label">' + AEAgentL10n.t('usage.context_session_id_label') + '</span>' +
+              '<button type="button" class="ctx-copy" data-action="copy-session" data-session="' + act.sessionId + '" ' +
+                'title="' + AEAgentL10n.t('usage.context_copy_session_title') + '">' + act.sessionId +
+                '<span class="ctx-copy__toast" aria-hidden="true">' + AEAgentL10n.t('usage.context_session_copied') + '</span>' +
+              '</button>' +
+            '</div>'
+          : '');
     }
 
     modal.innerHTML =
@@ -1226,6 +1253,16 @@
       '</div>' +
       '<div class="modal-body">' + rows + '</div>';
     modal.querySelector('[data-action="close"]').addEventListener('click', closeModal);
+    var copyBtn = modal.querySelector('[data-action="copy-session"]');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        if (!copyToClipboard(copyBtn.getAttribute('data-session') || '')) return;
+        // Toggling .copied pops the "Скопировано ✓" bubble (CSS) for ~1s; the
+        // plate's own text/size never change.
+        copyBtn.classList.add('copied');
+        setTimeout(function () { copyBtn.classList.remove('copied'); }, 1100);
+      });
+    }
     backdrop.addEventListener('click', closeModal, { once: true });
 
     backdrop.hidden = false;

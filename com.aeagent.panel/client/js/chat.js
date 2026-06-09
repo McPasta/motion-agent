@@ -21,10 +21,21 @@
 
   var els = {};
   var mcpConfigPath = null;
+  // Auto-scroll only while the user sits at the bottom. Upward INTENT (wheel/touch)
+  // disengages it instantly — before the next stream tick — so the start of a
+  // scroll-up never gets yanked back. Our own programmatic scrolls are ignored via
+  // a stored expected scrollTop; returning to the bottom zone re-arms it.
+  var stickToBottom = true;
+  var STICK_THRESHOLD_PX = 64;     // re-engage zone; wide enough that streaming line-growth won't trip it
+  var expectedScrollTop = null;    // last scrollTop WE wrote — so our own scroll isn't read as user intent
+  var lastScrollTop = 0;
   // The active assistant-block for the running turn (DOM refs, current
   // typewriter, open tool-cluster, live status-tail). Shape: see addAssistantBlock.
   var currentBlock = null;
   var pendingTools = {};
+  // Latest `result`-event usage for the current turn; committed once on onExit
+  // (the CLI may emit several result events per turn — summing double-counts).
+  var lastTurnUsage = null;
   var currentPendingAsk = null;
   var askAwayTimer = null;
   var ASK_AWAY_TIMEOUT_MS = 5 * 60 * 1000;
@@ -90,6 +101,38 @@
 
     els.input.addEventListener('keydown', onKeyDown);
     els.sendBtn.addEventListener('click', onSendBtnClick);
+
+    // Stick-to-bottom while streaming, without fighting the user. Upward input
+    // disengages on the FIRST event (beats the next stream tick); the scroll
+    // listener only re-engages near the bottom and ignores our own scrolls.
+    if (els.messages) {
+      var msgs = els.messages;
+      msgs.addEventListener('wheel', function (e) {
+        if (e.deltaY < 0 && msgs.scrollHeight > msgs.clientHeight) stickToBottom = false;
+      }, { passive: true });
+      var touchY = 0;
+      msgs.addEventListener('touchstart', function (e) {
+        if (e.touches && e.touches.length) touchY = e.touches[0].clientY;
+      }, { passive: true });
+      msgs.addEventListener('touchmove', function (e) {
+        if (e.touches && e.touches.length) {
+          if (e.touches[0].clientY > touchY && msgs.scrollHeight > msgs.clientHeight) stickToBottom = false;
+          touchY = e.touches[0].clientY;
+        }
+      }, { passive: true });
+      msgs.addEventListener('scroll', function () {
+        // Our own scrollToBottom write — not a user action.
+        if (expectedScrollTop !== null && Math.abs(msgs.scrollTop - expectedScrollTop) <= 2) {
+          expectedScrollTop = null;
+          lastScrollTop = msgs.scrollTop;
+          return;
+        }
+        var dist = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight;
+        if (msgs.scrollTop < lastScrollTop) stickToBottom = false;      // scrolled up (e.g. scrollbar drag)
+        else if (dist <= STICK_THRESHOLD_PX) stickToBottom = true;       // back at the bottom → follow again
+        lastScrollTop = msgs.scrollTop;
+      }, { passive: true });
+    }
 
     // Links open via CEP in the system browser — target="_blank" is a no-op in CEF panels.
     if (els.messages) {
@@ -215,13 +258,13 @@
     }
     var targetChatId = processingChatId || (Store.getActive() && Store.getActive().id);
     if (currentBlock) {
-      var lastActiveTool = lastActiveToolEvent(targetChatId);
-      if (lastActiveTool) {
-        if (targetChatId) {
-          Store.updateLastEventInLastTurn(targetChatId, {
-            state: 'cancelled', errorText: null
-          });
+      if (targetChatId) {
+        // Mark an interrupted tool cancelled (store integrity), then ALWAYS
+        // record a stop marker so replay rebuilds the "Запрос остановлен" row.
+        if (lastActiveToolEvent(targetChatId)) {
+          Store.updateLastEventInLastTurn(targetChatId, { state: 'cancelled', errorText: null });
         }
+        Store.addEventToLastTurn(targetChatId, userCancelMarker());
       }
       finalizeBlock(currentBlock, { cancelled: true });
     }
@@ -313,6 +356,19 @@
     return [];
   }
 
+  // Start time of the open turn — origin for the live run-timer.
+  function getOpenTurnStartedAt(chatId) {
+    var c = Store.getChat(chatId);
+    if (!c) return null;
+    for (var i = c.messages.length - 1; i >= 0; i--) {
+      if (c.messages[i].role === 'turn') {
+        return c.messages[i].startedAt != null ? c.messages[i].startedAt : null;
+      }
+      if (c.messages[i].role === 'user') return null;
+    }
+    return null;
+  }
+
   // Show the lock overlay in any chat that isn't currently being processed.
   // Hidden when nothing is running OR the user is in the processing chat.
   function updateLockOverlay() {
@@ -353,7 +409,18 @@
   function subscriptionCancelMarker() {
     return {
       kind: 'tool', toolName: '_subscription_cancel', state: 'cancelled',
+      labelKey: 'status.request_cancelled_alt',   // store the key, not the text → re-localizes on render
       activeLabel: AEAgentL10n.t('status.request_cancelled_alt'), doneLabel: AEAgentL10n.t('status.request_cancelled_alt'), errorText: null
+    };
+  }
+
+  // User pressed Stop. Persisted so reopening the chat rebuilds the
+  // "Запрос остановлен" row even if no tool was mid-flight at stop time.
+  function userCancelMarker() {
+    return {
+      kind: 'tool', toolName: '_user_cancel', state: 'cancelled',
+      labelKey: 'status.request_cancelled',   // store the key, not the text → re-localizes on render
+      activeLabel: AEAgentL10n.t('status.request_cancelled'), doneLabel: AEAgentL10n.t('status.request_cancelled'), errorText: null
     };
   }
 
@@ -384,7 +451,9 @@
   // do NOT spawn the CLI. Persist the cancel marker, show the ephemeral notice.
   function blockSendNoPlan(chat) {
     Store.startTurn(chat.id, subscriptionCancelMarker());
+    Store.addMessage(chat.id, { role: 'interrupt' });   // gray "Процесс прерван" — persists in place of the cancel cell
     renderSubscriptionNotice();
+    addInterruptRow();                                   // show it live too (send happens in the active chat)
   }
 
   function proceedOrBlock(chat, structuredText, pendingAttachments, hasMentions) {
@@ -404,8 +473,13 @@
       if (noPlan) {
         agentUnavailable = true;
         finalizeBlock(block);
-        if (chatId) Store.addEventToLastTurn(chatId, subscriptionCancelMarker());
+        if (chatId) {
+          Store.addEventToLastTurn(chatId, subscriptionCancelMarker());
+          Store.addMessage(chatId, { role: 'interrupt' });   // gray note in place of the cancel cell
+        }
         renderSubscriptionNotice();
+        var act = Store.getActive();
+        if (act && act.id === chatId) addInterruptRow();      // show it live too
       } else {
         onRed();
       }
@@ -483,16 +557,25 @@
     processingChatId = chat.id;
     setSending(true);
 
+    // Mentions rule is sticky per chat: once @-mentions appear, keep it on for
+    // the rest of the chat. Otherwise the system prompt flip-flops turn to turn,
+    // and every change busts the cached prefix → full transcript reprocess.
+    if (hasMentions) Store.setMentionsLatched(chat.id);
+    var mentionsActive = !!hasMentions || Store.getMentionsLatched(chat.id);
+
     currentBlock = null;
     pendingTools = {};
+    lastTurnUsage = null;
     userAborted = false;
 
     // Immediate "Думаю…" indicator. Persist the empty turn now so switching
     // away and back can rebuild a live block; empty turns get pruned in onResult.
     statusMode = 'thinking';
     resetBurst();
-    currentBlock = addAssistantBlock();   // starts the thinking cycle + label
-    Store.startTurn(chat.id, null);
+    // Persist the turn (with its start time) BEFORE building the block, so the
+    // block reads startedAt from the open turn and the run-timer ticks from 0.
+    Store.startTurn(chat.id, null, Date.now());
+    currentBlock = addAssistantBlock();   // starts the thinking cycle + label + timer
     currentBlock.persisted = true;
 
     var opts = {
@@ -502,7 +585,7 @@
       model:         Composer.getModelId(),
       effort:        Composer.getEffort(),
       sessionId:     chat.sessionId,
-      hasMentions:   !!hasMentions
+      hasMentions:   mentionsActive
     };
 
     try {
@@ -597,7 +680,10 @@
         },
         onAssistantDone: function () {},
         onResult: function (evt) {
-          if (evt && evt.usage) Store.addUsage(chat.id, evt.usage);
+          // Don't add per result event — the CLI can fire several result events
+          // per turn, which would double-count tokens and inflate the request
+          // count. Keep the latest; commit once in onExit.
+          if (evt && evt.usage) lastTurnUsage = evt.usage;
 
           // Tool still active with no error result → treat as done.
           var storeEvents = getOpenTurnEvents(chat.id);
@@ -681,10 +767,18 @@
           });
         },
         onExit: function () {
+          // The run-timer is closed by finalizeBlock (stamp + freeze together).
+          // Only when the turn ends while the user is in ANOTHER chat is there no
+          // in-view finalize — stamp the end here so the duration still persists.
+          if (!isViewingProcessingChat()) Store.endTurn(chat.id, Date.now());
+          // Commit this turn's token usage exactly once (latest result snapshot),
+          // so "Запросов" counts turns and tokens aren't double-summed.
+          if (lastTurnUsage) { Store.addUsage(chat.id, lastTurnUsage); lastTurnUsage = null; }
           // Defer "turn finished" UI (release stop button etc.) until the
           // typewriter has drained.
           var blockAtExit = currentBlock;
           withTypewriterDone(blockAtExit, function () {
+            stopDurationTimer();   // safety net — finalize already froze the display
             processingChatId = null;
             setSending(false);
             currentBlock = null;
@@ -693,6 +787,8 @@
         }
       });
     } catch (e) {
+      // Synchronous spawn failure → onExit never fires, but finalizeBlock closes
+      // the run-timer (stamp + freeze) on its own.
       var failBlock = addAssistantBlock();
       finalizeBlock(failBlock, { forceErrorChip: AEAgentL10n.t('errors.spawn_error') + (e.message || e) });
       setSending(false);
@@ -723,6 +819,7 @@
 
   // ── Bubbles ────────────────────────────────────────────
   function addUserBubble(text, attachments) {
+    stickToBottom = true;   // a new user message (send or replay) re-anchors to the bottom
     var row = document.createElement('div');
     row.className = 'msg-row user';
     var b = document.createElement('div');
@@ -910,6 +1007,58 @@
   //   persisted, finalized
   // }
 
+  // ── Run-timer ─────────────────────────────────────────
+  // A muted line under the status-tail that ticks while the turn runs, then
+  // freezes under the message as the final duration. The element lives on the
+  // block (separate from the tail) so it survives finalize, when the tail is
+  // removed. One timer at a time → module-level handle + target block.
+  var durationTimer = null;
+  var durationBlock = null;
+
+  // "5с" / "1м 5с" / "1ч 2м 3с" (RU) — units come from L10n so it follows the
+  // language; bigger units are dropped while zero ("не показывать лишнее").
+  function formatDuration(ms) {
+    var total = Math.floor((ms > 0 ? ms : 0) / 1000);
+    var sec = total % 60;
+    var min = Math.floor(total / 60) % 60;
+    var hr  = Math.floor(total / 3600);
+    var us = AEAgentL10n.t('status.unit_sec');
+    var um = AEAgentL10n.t('status.unit_min');
+    var uh = AEAgentL10n.t('status.unit_hour');
+    if (hr > 0)  return hr + uh + ' ' + min + um + ' ' + sec + us;
+    if (min > 0) return min + um + ' ' + sec + us;
+    return sec + us;
+  }
+  function paintDuration(nowMs) {
+    var b = durationBlock;
+    if (b && b.durationEl && b.startedAt != null) {
+      b.durationEl.textContent = formatDuration(nowMs - b.startedAt);
+    }
+  }
+  function startDurationTimer(block) {
+    stopDurationTimer();
+    durationBlock = block;
+    if (!block || !block.durationEl || block.startedAt == null) return;
+    paintDuration(Date.now());
+    durationTimer = setInterval(function () { paintDuration(Date.now()); }, 1000);
+  }
+  function stopDurationTimer() {
+    if (durationTimer) { clearInterval(durationTimer); durationTimer = null; }
+  }
+  // Turn ended: stop ticking and freeze on the canonical end time so the shown
+  // value matches what a later re-render computes from the stored timestamps.
+  function freezeDuration(endedAt) {
+    stopDurationTimer();
+    paintDuration(endedAt);
+  }
+  // Static duration line for finalized/replayed blocks (no live timer).
+  function appendDurationRow(block, ms) {
+    var d = document.createElement('div');
+    d.className = 'asst-duration';
+    d.textContent = formatDuration(ms);
+    block.el.appendChild(d);
+  }
+
   // live=true builds the status tail and binds the shared Lottie player.
   // Finalized/history blocks pass live=false: static, no tail, and must NOT
   // touch the singleton player — doing so leaves its state machine on a stray
@@ -922,7 +1071,7 @@
     steps.className = 'asst-steps';
     el.appendChild(steps);
 
-    var tail = null, tailIcon = null, tailText = null, statusTyper = null;
+    var tail = null, tailIcon = null, tailText = null, statusTyper = null, durationEl = null;
     if (live) {
       tail = document.createElement('div');
       tail.className = 'asst-status-tail';
@@ -933,6 +1082,10 @@
       tail.appendChild(tailIcon);
       tail.appendChild(tailText);
       el.appendChild(tail);
+      // Run-timer line, after the tail so it stays put when the tail is removed.
+      durationEl = document.createElement('div');
+      durationEl.className = 'asst-duration';
+      el.appendChild(durationEl);
 
       if (Waiting) {
         // Claim the singleton player for this block (finishing any prior teardown),
@@ -953,6 +1106,8 @@
       statusTailIconEl: tailIcon,
       statusTailTextEl: tailText,
       statusTyper: statusTyper,
+      durationEl: durationEl,
+      startedAt: null,
       activeCluster: null,
       pendingChip: null,
       activeTypewriter: null,
@@ -961,6 +1116,12 @@
     };
     if (statusTyper) statusTyper.setText(normalizeTailText(AEAgentL10n.t(
       statusMode === 'typing' ? 'status.typing_label' : 'status.thinking_label')));
+    // Bind the run-timer to this block: origin from the open turn (set in store
+    // at startTurn) so it survives chat-switch and resumes on rebuild.
+    if (live) {
+      block.startedAt = getOpenTurnStartedAt(processingChatId);
+      startDurationTimer(block);
+    }
     return block;
   }
 
@@ -1200,7 +1361,7 @@
       block.activeCluster = createToolCluster();
       block.stepsEl.appendChild(block.activeCluster);
     }
-    block.activeCluster.querySelector('.asst-tool-cluster__chips').appendChild(block.pendingChip);
+    appendToolChipMerged(block.activeCluster.querySelector('.asst-tool-cluster__chips'), block.pendingChip);
     block.pendingChip = null;
     scrollToBottom();
   }
@@ -1233,20 +1394,53 @@
     icon.innerHTML = CHECK_SVG;
     var label = document.createElement('span');
     label.className = 'asst-tool-chip__label';
-    label.textContent = ev.doneLabel || ev.activeLabel || '';
+    // Re-derive the label from the tool name + args at render time so it follows
+    // the current language; fall back to the stored text for legacy/unknown tools.
+    var byName = global.AEAgentToolsByName || {};
+    var known  = ev.toolName && byName[Labels.stripPrefix(ev.toolName)];
+    label.textContent = (known ? Labels.done(ev.toolName, ev.args) : (ev.doneLabel || ev.activeLabel)) || '';
     chip.appendChild(icon);
     chip.appendChild(label);
+    // Countable read-tools merge consecutive repeats into one chip + running
+    // count; tag so appendToolChipMerged can find/extend a prior run of the same tool.
+    if (ev.toolName && Labels.count && Labels.count(ev.toolName, 2) != null) {
+      chip._countTool = ev.toolName;
+      chip._count = 1;
+      chip._countLabelEl = label;
+    }
+    return chip;
+  }
+
+  // Append a chip to a cluster's chips row, merging into the previous chip when
+  // both are the same countable tool — so N identical reads collapse into one
+  // "Изучено слоёв: N" chip instead of N identical rows. Mutations (no count
+  // label) and a different tool break the run and get their own chip.
+  function appendToolChipMerged(chipsEl, chip) {
+    var last = chipsEl.lastElementChild;
+    if (chip._countTool && last && last._countTool === chip._countTool) {
+      last._count += (chip._count || 1);
+      last._countLabelEl.textContent = Labels.count(last._countTool, last._count);
+      return last;
+    }
+    chipsEl.appendChild(chip);
     return chip;
   }
 
   // Finalize the live block. opts: { cancelled?, forceErrorChip? }
   // - cancelled: append "Запрос остановлен" row.
   // - forceErrorChip: whole turn failed; append red error row.
-  // - default: collapse each tool-cluster with 2+ chips behind a summary; solo
-  //   chips and text-steps stay as-is.
+  // - default: collapse each tool-cluster with 2+ chips behind a summary; a
+  //   single-chip cluster is tagged .solo for the same container cell look.
   function finalizeBlock(block, opts) {
     if (!block || block.finalized) return;
     block.finalized = true;
+    // Close the run-timer at the VISIBLE end of the turn (here, as the indicator
+    // winds down) — not at process-exit, which can precede the last typewriter
+    // ticks. Stamp the end time (survives reload) + freeze the shown value on it.
+    // endTurn is first-write-wins, so a trailing onExit won't move it.
+    var endedAt = Date.now();
+    if (processingChatId) Store.endTurn(processingChatId, endedAt);
+    freezeDuration(endedAt);
     opts = opts || {};
     if (opts.cancelled) {
       // Stop pressed: drop pending so only the CURRENT animation finishes, and show
@@ -1275,10 +1469,17 @@
 
     collapseClusters(block.stepsEl);
 
-    if (opts.cancelled) {
-      block.stepsEl.appendChild(makeEndChip('cancelled', AEAgentL10n.t('status.request_cancelled'), null));
-    } else if (opts.forceErrorChip) {
+    // Cancelled turns get NO end-cell — the gray "Процесс прерван" note below the
+    // block already conveys it. Only failed turns get the red end-chip.
+    if (opts.forceErrorChip) {
       block.stepsEl.appendChild(makeEndChip('error', AEAgentL10n.t('errors.request_failed'), opts.forceErrorChip));
+    }
+
+    // Nothing visible was produced (e.g. interrupted before the agent wrote a
+    // word) → drop the run-timer; a lone "1с" over the gray note reads as junk.
+    if (block.durationEl && block.stepsEl.children.length === 0) {
+      try { block.durationEl.remove(); } catch (e) {}
+      block.durationEl = null;
     }
 
     // Let Lottie finish its _exit segment, then tear down the whole tail. Fires
@@ -1345,10 +1546,19 @@
       var chipsEl = cluster.querySelector('.asst-tool-cluster__chips');
       if (!chipsEl) continue;
       var visibleChips = chipsEl.querySelectorAll('.asst-tool-chip:not(.pending)');
-      if (visibleChips.length < 2) continue;
+      if (visibleChips.length < 2) {
+        // Single step: same container cell as a collapsed group (just no toggle).
+        if (visibleChips.length === 1) cluster.classList.add('solo');
+        continue;
+      }
+
+      // Sum real action counts so a merged "Изучено слоёв: 4" chip contributes 4,
+      // not 1, to the "N действий" summary.
+      var realCount = 0;
+      for (var j = 0; j < visibleChips.length; j++) realCount += (visibleChips[j]._count || 1);
 
       var col = cluster.querySelector('.asst-tool-cluster__col');
-      var summary = makeClusterSummary(visibleChips.length, cluster);
+      var summary = makeClusterSummary(realCount, cluster);
       col.insertBefore(summary, chipsEl);
       cluster.classList.add('collapsible', 'collapsed');
     }
@@ -1392,6 +1602,9 @@
     step.className = 'asst-step asst-end-' + kind;
     var marker = document.createElement('span');
     marker.className = 'asst-step__marker';
+    // Same container cell as a solo/group tool-step, so height + style match.
+    var cell = document.createElement('div');
+    cell.className = 'asst-end-cell';
     var chip = document.createElement('span');
     chip.className = 'asst-tool-chip';
     var icon = document.createElement('span');
@@ -1402,10 +1615,12 @@
     label.textContent = text;
     chip.appendChild(icon);
     chip.appendChild(label);
+    cell.appendChild(chip);
     step.appendChild(marker);
-    step.appendChild(chip);
+    step.appendChild(cell);
     if (kind === 'error') {
-      // "Quick report" button — currently a stub (logs only).
+      // "Quick report" button — currently a stub (logs only). Lives INSIDE the
+      // cell so cell + button read as one body and adapt to the window together.
       var reportBtn = document.createElement('button');
       reportBtn.type = 'button';
       reportBtn.className = 'asst-error-report';
@@ -1413,13 +1628,14 @@
       reportBtn.addEventListener('click', function () {
         try { console.warn('[asst-block] report stub:', errorDetails || text); } catch (e) {}
       });
-      step.appendChild(reportBtn);
+      cell.appendChild(reportBtn);
     }
     return step;
   }
 
   function destroyBlock(block) {
     if (!block) return;
+    stopDurationTimer();   // empty turn → no duration row; kill its orphan ticker
     resetBurst();
     if (block.activeTypewriter) { block.activeTypewriter.destroy(); block.activeTypewriter = null; }
     if (Waiting && block.statusTailEl) {
@@ -1630,7 +1846,7 @@
 
   // Replay a finalised block from stored events: text via Markdown.render,
   // consecutive done tools into one cluster, then collapseClusters.
-  function renderFinalizedBlock(events) {
+  function renderFinalizedBlock(events, meta) {
     var block = addAssistantBlock(false);   // static — no live tail, no player
     var openCluster = null;
     var hadAttempt = false;
@@ -1660,18 +1876,27 @@
             openCluster = createToolCluster();
             block.stepsEl.appendChild(openCluster);
           }
-          openCluster.querySelector('.asst-tool-cluster__chips').appendChild(makeToolChip(ev));
+          appendToolChipMerged(openCluster.querySelector('.asst-tool-cluster__chips'), makeToolChip(ev));
         } else if (ev.state === 'cancelled') {
-          cancelledLabel = ev.doneLabel || ev.activeLabel || AEAgentL10n.t('status.request_cancelled_alt');
+          cancelledLabel = ev.labelKey
+            ? AEAgentL10n.t(ev.labelKey)
+            : (ev.doneLabel || ev.activeLabel || AEAgentL10n.t('status.request_cancelled_alt'));
         }
         // failed (error) — not rendered (per design)
       }
     }
     collapseClusters(block.stepsEl);
-    if (cancelledLabel) {
-      block.stepsEl.appendChild(makeEndChip('cancelled', cancelledLabel, null));
-    } else if (hadAttempt && !anyDone) {
+    // No cancel end-cell on replay either — the persisted "Процесс прерван" note
+    // carries it. cancelledLabel is still detected (above) only to keep a
+    // cancelled turn from being mistaken for a failed one (red error chip).
+    if (!cancelledLabel && hadAttempt && !anyDone) {
       block.stepsEl.appendChild(makeEndChip('error', AEAgentL10n.t('errors.request_failed'), null));
+    }
+    // Replayed run-duration: only when both timestamps survived (legacy turns
+    // and turns that never closed cleanly have none → no row) AND the turn showed
+    // something — an empty interrupted turn must not replay a lone "1с".
+    if (meta && meta.startedAt != null && meta.endedAt != null && block.stepsEl.children.length > 0) {
+      appendDurationRow(block, meta.endedAt - meta.startedAt);
     }
     block.finalized = true;
     return block;
@@ -1723,7 +1948,7 @@
             openCluster = createToolCluster();
             block.stepsEl.appendChild(openCluster);
           }
-          openCluster.querySelector('.asst-tool-cluster__chips').appendChild(makeToolChip(ev));
+          appendToolChipMerged(openCluster.querySelector('.asst-tool-cluster__chips'), makeToolChip(ev));
           lastTextStreamer = null;
         } else if (ev.state === 'active') {
           // Running tool: chip kept in memory only. Live onToolResult either
@@ -1781,7 +2006,9 @@
     if (!els.messages) return;
     els.messages.innerHTML = '';
     currentBlock = null;
+    stickToBottom = true;  // switching/reloading a chat lands at the bottom
     resetBurst();
+    stopDurationTimer();   // old block is gone; rebuildLiveBlock restarts it if open
 
     var chat = Store.getActive();
     if (!chat || chat.messages.length === 0) {
@@ -1816,6 +2043,7 @@
             toolName:     ev.toolName,
             args:         ev.args,
             state:        ev.state || 'done',
+            labelKey:     ev.labelKey    || null,
             activeLabel:  ev.activeLabel || '',
             doneLabel:    ev.doneLabel   || ev.activeLabel || '',
             errorText:    ev.errorText   || null
@@ -1824,7 +2052,7 @@
         if (idx === openTurnIdx) {
           currentBlock = rebuildLiveBlock(events);
         } else {
-          renderFinalizedBlock(events);
+          renderFinalizedBlock(events, { startedAt: m.startedAt, endedAt: m.endedAt });
         }
       } else if (m.role === 'status') {
         // Legacy single-row status format from older chat history.
@@ -2035,7 +2263,11 @@
   }
 
   function scrollToBottom() {
-    if (els.messages) els.messages.scrollTop = els.messages.scrollHeight;
+    if (!els.messages || !stickToBottom) return;
+    var m = els.messages;
+    m.scrollTop = m.scrollHeight - m.clientHeight;
+    expectedScrollTop = m.scrollTop;   // clamped value — the matching scroll event is then ignored as our own
+    lastScrollTop = m.scrollTop;
   }
 
   // Silent kill when the user destroys the chat that owns the running CLI
@@ -2049,6 +2281,7 @@
     setSending(false);
     currentBlock = null;
     processingChatId = null;
+    stopDurationTimer();
     if (askAwayTimer) { clearTimeout(askAwayTimer); askAwayTimer = null; }
     if (currentPendingAsk) {
       if (global.AEAgentAskBus) global.AEAgentAskBus.answer(currentPendingAsk.askId, '[cancelled]');
@@ -2126,7 +2359,7 @@
     showUsage: showUsage,
     refreshSubscriptionGate: refreshSubscriptionGate,
     // Re-render the empty state in the active language (no-op if a chat is open).
-    refreshLang: refreshEmptyState,
+    refreshLang: rerenderFromStore,
     // Back-compat shim used by main.js logout flow.
     resetChat: function () { startNewChat(); }
   };

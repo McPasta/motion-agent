@@ -1,93 +1,95 @@
-# AE-AI-Agent — навигатор по документации (v1.1.2)
+# AE-AI-Agent — навигатор по коду (v1.1.2)
 
-Входная точка. Тонкий указатель: что это, где лежит код, как он работает и куда идти за деталями.
+Точка входа для агента: что это, где лежит код, как он работает, куда идти за деталями.
+
+> **Как пользоваться:** начни с этого файла (карта кода + пайплайн), дальше открывай ТОЛЬКО профильный файл под свою задачу. Не тяни всю папку в контекст.
+>
+> Эти доки — **навигатор, не копия кода**. Правило: гоча/инвариант = одна строка, указатель = «файл + имя функции» (не номер строки). Построчного пересказа кода тут нет — за деталями идём в сам файл.
+>
+> **Только текущее состояние.** Папка описывает, как плагин работает СЕЙЧАС, и помогает в нём ориентироваться — больше ничего. Никакой истории изменений и отклонённых решений: это идёт в commit message, не сюда.
 
 ## Что это
 
-**AE-AI-Agent** — CEP-плагин для Adobe After Effects 2026 (Windows). В AE появляется панель с чатом: юзер (моушн-дизайнер, не программист) пишет промпт на естественном языке («сделай этот слой как тот», «создай фон»). Плагин общается с моделью **Claude** через локально установленный CLI-клиент Anthropic'а (`claude` в PATH), модель дёргает MCP-инструменты, а те исполняют действия в AE через ExtendScript-bridge. Авторизация — через OAuth Pro/Max-подписку Anthropic'а, без API-ключа: используется уже залогиненная сессия Claude CLI.
-
-Полный перечень того, что плагин умеет в AE (слои, transform, кейфреймы и easing, эффекты, выражения, маски, shape-пути, текст-аниматоры, Time Remap, маркеры, vision-рендер, read-only исследование проекта, escape-hatch `ae_eval_jsx`) — в [tools.md](./tools.md).
+**AE-AI-Agent** — CEP-плагин для Adobe After Effects 2026 (Windows). В AE появляется панель с чатом: моушн-дизайнер пишет промпт на естественном языке («сделай этот слой как тот»), плагин гоняет его через локальный Claude CLI (`claude` в PATH), модель вызывает MCP-инструменты, а те исполняют действия в AE через ExtendScript-мост `bridge.jsx`. Авторизация — OAuth Pro/Max-подписки Anthropic, без API-ключа: берётся уже залогиненная сессия Claude CLI. Полный список того, что плагин умеет в AE — в [tools.md](./tools.md).
 
 ## Карта кода
 
-Реальная структура `com.aeagent.panel/` (плюс корневые доки и скрипты).
+Структура `com.aeagent.panel/` плюс корневые доки/скрипты.
 
 | Папка / файл | Назначение |
 | --- | --- |
-| `PLUGIN_OVERVIEW/` | Документация (эта папка): навигатор `README.md` + профильные доки |
-| `BACKLOG.md` | План будущих фич |
-| `docs/`, `scripts/` | Доп. документация; install-dev / probe-claude / uninstall-dev (PS1) |
-| `com.aeagent.panel/` | Собственно CEP-extension |
-| `com.aeagent.panel/CSXS/manifest.xml` | CEP-манифест: ID, версии, panel-параметры |
-| `com.aeagent.panel/package.json` | Зависимости (MCP SDK / zod), своя версия 0.1.0 |
-| `com.aeagent.panel/icons/` | Иконки плагина для AE |
-| `com.aeagent.panel/mcp_bridge.js` | stdio↔HTTP JSON-RPC прокси: CLI спавнит как stdio-клиент к локальному MCP-серверу |
-| `com.aeagent.panel/scripts/smoke-mcp.js` | Smoke-тест MCP-сервера |
-| `com.aeagent.panel/host/bridge.jsx` | ExtendScript bridge — ВСЕ AE-операции (~2400 строк) |
-| `com.aeagent.panel/host/jsx_includes/` | Вспомогательные JSX-фрагменты |
-| `com.aeagent.panel/client/index.html` | UI shell, подключает скрипты в нужном порядке |
-| `com.aeagent.panel/client/lib/CSInterface.js` | Adobe CEP-библиотека (в репо) |
-| `com.aeagent.panel/client/css/tokens.css` | Дизайн-токены (цвета, отступы, шрифты) |
-| `com.aeagent.panel/client/css/panel.css` | Общие стили компонентов |
-| `com.aeagent.panel/client/css/ask_block.css` | Стили ask-блока (single/multi/rank, табы, drag) |
-| `com.aeagent.panel/client/js/config.js` | Пути к Claude binary, MIN_CLAUDE_VERSION, install-URL |
-| `com.aeagent.panel/client/js/settings.js` | Store настроек над `localStorage['ae_settings_v1']` |
-| `com.aeagent.panel/client/js/cs.js` | CSInterface helper (evalScript + JSON parse + ok-валидация) |
-| `com.aeagent.panel/client/js/bootstrap.js` | Probe Claude binary + авто-загрузка если не найден |
-| `com.aeagent.panel/client/js/auth.js` | OAuth-логин из панели, watcher credentials.json, статус |
-| `com.aeagent.panel/client/js/cli.js` | Запуск `claude`, парсинг JSONL stream, system prompt |
-| `com.aeagent.panel/client/js/tools_catalog.js` | Single source of truth для всех MCP-tools |
-| `com.aeagent.panel/client/js/mcp_server.js` | Локальный HTTP MCP-сервер (stateless, loopback-only) |
-| `com.aeagent.panel/client/js/tool_labels.js` | RU-фразы для tool-chip / status-tail из каталога |
-| `com.aeagent.panel/client/js/chat_store.js` | Персистенс чатов (`ae_chats_v1`), Store.subscribe |
-| `com.aeagent.panel/client/js/attachments_store.js` | Хранилище вложений сообщения (multimodal) |
-| `com.aeagent.panel/client/js/ask_bus.js` | Async pending-bus для `ae_ask_user` (Promise + listeners) |
-| `com.aeagent.panel/client/js/ask_block.js` | Рендерер ask-блока (single/multi/rank, табы, FLIP drag) |
-| `com.aeagent.panel/client/js/sidebar.js` | Drawer: блок аккаунта + блок чатов |
-| `com.aeagent.panel/client/js/composer.js` | Input + send, model picker, effort slider, thinking toggle |
-| `com.aeagent.panel/client/js/mention_picker.js` | @-mention picker (слои/композиции в инпуте) |
-| `com.aeagent.panel/client/js/waiting_player.js` | Lottie-плеер статус-индикатора (state machine) |
-| `com.aeagent.panel/client/js/typewriter.js` | Char-by-char reveal текста с паузами |
-| `com.aeagent.panel/client/js/markdown.js` | marked + DOMPurify обёртка для рендера ответов |
-| `com.aeagent.panel/client/js/usage.js` | Учёт лимитов / usage подписки |
-| `com.aeagent.panel/client/js/chat.js` | Основная логика чата, timeline-рендер, send pipeline, multi-chat инвариант |
-| `com.aeagent.panel/client/js/main.js` | Wire-up: cep_node-чек, bootstrap, sidebar, composer, chat |
+| `PLUGIN_OVERVIEW/` | Эта документация: навигатор `README.md` + профильные доки |
+| `scripts/` | install-dev / probe-claude / uninstall-dev (PS1) |
+| `com.aeagent.panel/CSXS/manifest.xml` | CEP-манифест: ID, версии, параметры панели |
+| `com.aeagent.panel/package.json` | Зависимости (MCP SDK / zod), своя версия `0.1.0` |
+| `com.aeagent.panel/mcp_bridge.js` | stdio↔HTTP прокси: CLI как stdio-клиент к локальному MCP-серверу |
+| `com.aeagent.panel/host/bridge.jsx` | ExtendScript-мост — ВСЕ AE-операции |
+| `com.aeagent.panel/client/index.html` | UI shell, порядок подключения скриптов |
+| `client/lib/CSInterface.js` | Adobe CEP-библиотека (вендор, в репо) |
+| `client/css/tokens.css`, `panel.css`, `ask_block.css` | Дизайн-токены и стили компонентов |
+| `client/js/config.js` | Пути к Claude binary, MIN_CLAUDE_VERSION, install-URL |
+| `client/js/settings.js` | Store настроек над `localStorage` |
+| `client/js/cs.js` | CSInterface-хелпер (`evalScript` + JSON-parse + ok-валидация) |
+| `client/js/bootstrap.js` | Проба Claude binary + авто-загрузка если нет |
+| `client/js/auth.js` | OAuth-логин из панели, watcher credentials, статус |
+| `client/js/cli.js` | Запуск `claude`, парсинг JSONL-стрима, system prompt |
+| `client/js/tools_catalog.js` | Single source of truth для всех MCP-tools |
+| `client/js/mcp_server.js` | Локальный HTTP MCP-сервер (stateless, loopback-only) |
+| `client/js/tool_labels.js` | RU-фразы для tool-chip / status-tail из каталога |
+| `client/js/chat_store.js` | Персистенс чатов (`ae_chats_v1`), Store.subscribe |
+| `client/js/attachments_store.js` | Хранилище вложений сообщения (multimodal) |
+| `client/js/ask_bus.js`, `ask_block.js` | `ae_ask_user`: async-шина + рендер ask-блока |
+| `client/js/sidebar.js` | Drawer: блок аккаунта + блок чатов |
+| `client/js/composer.js` | Инпут+send, пикер модели, effort, thinking-тоггл |
+| `client/js/mention_picker.js` | @-mention пикер (слои/композиции в инпуте) |
+| `client/js/waiting_player.js` | Lottie-плеер статус-индикатора |
+| `client/js/typewriter.js` | Поштучный reveal текста с паузами |
+| `client/js/markdown.js` | marked + DOMPurify обёртка |
+| `client/js/usage.js` | Учёт лимитов / usage подписки |
+| `client/js/chat.js` | Логика чата, timeline-рендер, send-пайплайн |
+| `client/js/main.js` | Wire-up: cep_node-чек, bootstrap, sidebar, composer, chat |
+
+## Важные моменты при работе с проектом:
+- У After Effects есть своя специфика, которая описана в файле [ae-quirks.md](./ae-quirks.md), знание этих особенностей поможет избежать типичных ошибок и сэкономить время на их поиск
+- **Локализация:** любой видимый пользователю текст обязан иметь и русскую, и английскую версию. Переводы — в [`localization.js`](../com.aeagent.panel/client/js/localization.js): каждая фраза это `{ ru, en }` под ключом `group.key`, в UI берётся через `AEAgentL10n.t('group.key', { параметры })` (RU — источник правды). Текст, который видит МОДЕЛЬ (system prompt, tool-`description`), сюда НЕ относится — он в `cli.js` / `tools_catalog.js` и только на английском.
 
 ## Как это работает
 
-1. **Bootstrap** — probe Claude binary, авто-загрузка если нет → [runtime.md](./runtime.md).
-2. **Auth** — OAuth-логин, watcher credentials.json, детект статуса сессии → [runtime.md](./runtime.md).
-3. **Chat** — юзер пишет промпт, формируется сообщение (текст + вложения), уходит в CLI → [chat.md](./chat.md).
-4. **CLI** — спавн процесса `claude`, стриминг JSONL, сборка system prompt → [runtime.md](./runtime.md).
-5. **MCP** — локальный HTTP MCP-сервер отдаёт каталог tools; модель выбирает и вызывает tool → [tools.md](./tools.md).
-6. **Bridge** — tool через `mcp_bridge.js` доходит до `bridge.jsx`, который исполняет операцию в AE → [bridge.md](./bridge.md).
+Пайплайн от загрузки до действия в AE:
+
+1. **Bootstrap** — проба Claude binary, авто-загрузка если нет → [runtime.md](./runtime.md)
+2. **Auth** — OAuth-логин, watcher credentials, статус сессии → [runtime.md](./runtime.md)
+3. **Chat** — юзер пишет промпт (текст + вложения), уходит в CLI → [chat.md](./chat.md)
+4. **CLI** — спавн `claude`, стриминг JSONL, сборка system prompt → [runtime.md](./runtime.md)
+5. **MCP** — локальный сервер отдаёт каталог tools; модель выбирает и вызывает → [tools.md](./tools.md)
+6. **Bridge** — вызов доходит до `bridge.jsx`, тот исполняет операцию в AE → [bridge.md](./bridge.md)
+
+**Жизнь одного tool-call:** запись в `tools_catalog.js` → `mcp_server.js` отдаёт её Claude → модель вызывает → `cs.js` (`evalScript`) → метод в `bridge.jsx` → результат событием в `chat.js` → рендер в ленте ([rendering.md](./rendering.md)).
 
 ## Сквозные инварианты
 
-- **Multi-chat / chat-scoped UI** — несколько чатов, UI и рендер привязаны к активному чату; не «протекать» между чатами → [rendering.md](./rendering.md).
-- **Permission + undo** — действия проходят через подтверждение и группируются для отката → [runtime.md](./runtime.md).
-- **Порядок подключения скриптов** (`index.html`): зависимость раньше потребителя — `marked`+`DOMPurify` до `markdown.js`, `config.js` до `cs.js`, `settings.js` до `composer.js`, `tools_catalog.js` до `mcp_server.js`, `ask_bus.js`+`ask_block.js` до `chat.js`; `main.js` — последним.
+- **Multi-chat** — несколько чатов; UI и рендер привязаны к активному чату, не «протекают» между ними → [rendering.md](./rendering.md).
+- **Permission + undo** — mutation-действия проходят подтверждение и группируются в один Ctrl+Z → [tools.md](./tools.md), [runtime.md](./runtime.md).
+- **Порядок скриптов** (`index.html`): зависимость раньше потребителя — `marked`+`DOMPurify` до `markdown.js`, `config.js` до `cs.js`, `tools_catalog.js` до `mcp_server.js`, `main.js` последним.
 
-## Где лежит версия
+## Версия
 
-Версия плагина дублируется в нескольких местах (manifest.xml, бейдж в `index.html`, заголовок этого README и др.) — это сознательное решение. Рецепт корректного бампа — [recipes.md](./recipes.md).
+Версия дублируется в нескольких местах (manifest, бейдж в `index.html`, заголовок этого README) — сознательно, единого источника нет. Как бампать — [recipes.md](./recipes.md).
 
 ## Ограничения
 
-- Один JSX-вызов = одна activeLabel в status-tail: ExtendScript однопоточный, прогресс долгих операций не приходит — покрывается status-tail (Lottie + activeLabel) и pending tool-chip.
-- `activeItem` нестабилен при первом обращении после старта AE / re-open плагина (Vulcan async race) — закрыт цепочкой фолбэков в `_resolveCompAndLayer` → [ae-quirks.md](./ae-quirks.md) (quirk #9).
-- Sidebar и popover'ы без анимированной иерархии — намеренно, чтобы не отвлекать.
-- Продуктовый backlog (hotkeys, авто-suggestions, локализация UI, multi-provider, Mac, ZXP-релиз) — в `BACKLOG.md`.
+- ExtendScript однопоточный: прогресс долгих операций не приходит — закрыт status-tail (Lottie + active-label).
+- `activeItem` нестабилен при первом обращении после старта AE — закрыт фолбэками в `bridge.jsx` → [ae-quirks.md](./ae-quirks.md) (quirk #9).
 
 ## Документация
 
 | Док | О чём |
 | --- | --- |
-| [runtime.md](./runtime.md) | Рантайм-пайплайн: bootstrap, авторизация, CLI runner, MCP server, permission/undo, error handling |
-| [chat.md](./chat.md) | Чат-данные и поведение: хранение, типы сообщений, multimodal, multi-turn, @-mention picker |
-| [rendering.md](./rendering.md) | Рендер ответа агента: timeline-блок, Lottie-индикатор, markdown, ask-block + multi-chat инвариант |
-| [ui.md](./ui.md) | UI и дизайн: структура DOM, дизайн-токены, топ-бар, sidebar, composer, model picker, settings |
-| [bridge.md](./bridge.md) | ExtendScript-мост bridge.jsx: принципы, точка входа, helpers, mutation/read-only методы |
-| [ae-quirks.md](./ae-quirks.md) | Эмпирически проверенные особенности AE 2026 ExtendScript |
-| [tools.md](./tools.md) | MCP-tools: устройство каталога, полный перечень, логика выбора нужного tool'а |
-| [recipes.md](./recipes.md) | How-to рецепты (bump версии, добавить tool…) и контакты по багам |
+| [runtime.md](./runtime.md) | Рантайм: bootstrap, авторизация, CLI runner, MCP server, permission/undo |
+| [chat.md](./chat.md) | Чат-данные: хранение, типы сообщений, multimodal, multi-turn, @-mention |
+| [rendering.md](./rendering.md) | Рендер ответа: timeline-блок, Lottie-индикатор, markdown, multi-chat |
+| [ui.md](./ui.md) | UI/дизайн: DOM, токены, топ-бар, sidebar, composer, model picker |
+| [bridge.md](./bridge.md) | ExtendScript-мост: принципы, диспетчер, helpers, mutation/read-only |
+| [ae-quirks.md](./ae-quirks.md) | Эмпирические особенности AE 2026 ExtendScript |
+| [tools.md](./tools.md) | MCP-tools: устройство каталога, логика выбора инструмента |
+| [recipes.md](./recipes.md) | How-to (bump версии, добавить tool…) и диагностика багов |

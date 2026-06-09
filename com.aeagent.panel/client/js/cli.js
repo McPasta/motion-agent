@@ -18,7 +18,10 @@
     'Read', 'Write', 'Edit', 'NotebookEdit',
     'Glob', 'Grep',
     'WebSearch', 'WebFetch',
-    'Task', 'SlashCommand', 'TodoWrite',
+    // Built-in planner/todo family — the CLI renamed 'Task'/'TodoWrite' into a
+    // TaskCreate/TaskUpdate/... set, so the old names alone no longer block it.
+    'Task', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TaskOutput', 'TaskStop',
+    'SlashCommand', 'TodoWrite',
     'ToolSearch'
   ].join(',');
 

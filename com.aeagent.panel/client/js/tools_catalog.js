@@ -35,10 +35,19 @@
       category: 'GetInfo',
       jsxMethod: 'getProjectSummary',
       title: 'AE: project summary',
-      description: 'Returns a list of all project items (compositions, footage, ' +
-                   'folders) with their parameters — use this to discover what comps ' +
-                   'and footage exist in the project. Read-only.',
-      inputSchema: function () { return {}; },
+      description: 'Map of the project for orientation. By default returns the ' +
+                   'project header (file, active item) plus every composition with ' +
+                   'its key parameters (id, name, width, height, duration, frameRate, ' +
+                   'numLayers), and counts of the remaining item types. Compositions ' +
+                   'are the usual navigation target, so they come back in full; footage ' +
+                   'and folders are summarized as counts and pulled in as full lists ' +
+                   'only via the include flags, when their identities are needed. Read-only.',
+      inputSchema: function (z) { return {
+        include: z.object({
+          footage: z.boolean().optional().describe('Also list footage items.'),
+          folders: z.boolean().optional().describe('Also list folders.')
+        }).optional().describe('Opt-in lists. Omit for the default skeleton.')
+      }; },
       labels: {
         active: function () { return AEAgentL10n.t('status.active_get_project_summary'); },
         done:   function () { return AEAgentL10n.t('status.done_get_project_summary'); }
@@ -50,14 +59,16 @@
       category: 'GetInfo',
       jsxMethod: 'dumpPropertyTree',
       title: 'AE: dump property tree',
-      description: 'Read-only introspection — returns the recursive property tree ' +
-                   'of a layer (or sub-property if propertyPath is given). Each node has ' +
-                   '`name`, `matchName`, `kind` (property/namedGroup/indexedGroup), ' +
-                   '`childCount`, and for leaf properties also numKeys/canSetValue/canSetExpression. ' +
-                   'USE THIS when you are unsure about AE\'s internal property hierarchy ' +
-                   'before constructing paths for ae_set_keyframe / ae_set_property / etc. ' +
-                   'For example, dump a text layer to see exact names of animator children ' +
-                   '(Selectors group, Range Selector children) before animating.',
+      description: 'Read-only introspection — the recursive property tree of a layer ' +
+                   '(or of a sub-property when propertyPath is given). Each node carries ' +
+                   '`name`, `matchName`, `kind` (property/namedGroup/indexedGroup) and ' +
+                   '`childCount`; leaf properties also report numKeys. This is the ground ' +
+                   'truth for AE\'s internal property hierarchy — reach for it before ' +
+                   'building paths for ae_set_keyframe / ae_set_property when the exact ' +
+                   'child names are unknown (e.g. the names inside a text animator\'s ' +
+                   'Selectors / Range Selector group). includeValues adds each leaf\'s ' +
+                   'current value; includePermissions adds canSetValue / canSetExpression ' +
+                   'flags per leaf when you need to know up front what is writable.',
       inputSchema: function (z) { return {
         layerIndex:    z.number().int().positive().optional(),
         layerName:     z.string().optional(),
@@ -65,11 +76,13 @@
         compIndex:     z.number().int().positive().optional(),
         propertyPath:  z.string().optional().describe('Start from this path; omit for layer root.'),
         maxDepth:      z.number().int().min(1).max(8).optional().describe('Default 4.'),
-        includeValues: z.boolean().optional().describe('Include current values for leaf properties. Default false.')
+        includeValues: z.boolean().optional().describe('Include current values for leaf properties. Default false.'),
+        includePermissions: z.boolean().optional().describe('Include canSetValue / canSetExpression per leaf. Default false.')
       }; },
       labels: {
         active: function () { return AEAgentL10n.t('status.active_dump_property_tree'); },
-        done:   function () { return AEAgentL10n.t('status.done_dump_property_tree'); }
+        done:   function () { return AEAgentL10n.t('status.done_dump_property_tree'); },
+        count:  function (n) { return AEAgentL10n.t('status.count_dump_property_tree', { n: n }); }
       }
     },
     {
@@ -78,11 +91,11 @@
       category: 'GetInfo',
       jsxMethod: 'getSelection',
       title: 'AE: get selection',
-      description: 'Read-only. Returns the active comp and the layers the user ' +
-                   'has currently selected in the timeline. Use this FIRST when ' +
-                   'the user refers to "this layer", "these layers", "selected", ' +
-                   '"выделенный", "выделенные" — to find out which layer(s) they ' +
-                   'mean. Returns {comp:{id,name}, selectedCount, selectedLayers:[{index,name,kind}]}.',
+      description: 'Read-only. Reports the active comp and exactly which layers are ' +
+                   'selected in the timeline right now — the ground truth for resolving any ' +
+                   'reference to the current selection ("this layer", "these", "выделенные") ' +
+                   'when no explicit name or index is given. Returns {comp:{id,name}, ' +
+                   'selectedLayers:[{index,name,kind}]}; empty selectedLayers means nothing is selected.',
       inputSchema: function () { return {}; },
       labels: {
         active: function () { return AEAgentL10n.t('status.active_get_selection'); },
@@ -95,25 +108,35 @@
       category: 'GetInfo',
       jsxMethod: 'getCompInfo',
       title: 'AE: composition info',
-      description: 'Read-only. Returns full metadata for ONE composition ' +
-                   '(id, name, width, height, pixelAspect, frameRate, duration, ' +
-                   'workArea, bgColor) plus a flat layer list with ' +
-                   '{index, name, kind, enabled, inPoint, outPoint, parentIndex}. ' +
-                   'Defaults to the active comp if compIndex/compName omitted. ' +
-                   'Use ae_get_layer_info for per-layer detail (keyframes, effects, etc.). ' +
-                   'NOTE on compIndex: it is the project-item-index — the position of the ' +
-                   'item in the Project panel (compositions, footage, folders are all ' +
-                   'numbered together). It is NOT "the Nth composition". If unsure of ' +
-                   'the right index, call ae_get_project_summary first to see all items. ' +
-                   'If the response has `resolved: false`, the requested item was not a ' +
-                   'composition — pick an itemIndex from `available_compositions` and call again.',
+      description: 'Read-only. Metadata for ONE composition: id, name, width, height, ' +
+                   'pixelAspect, frameRate, duration, workArea, bgColor, and numLayers as a count. ' +
+                   'The layer list is opt-in: set include.layers for the flat list ({index, name, ' +
+                   'kind, enabled, inPoint, outPoint, parentIndex, plus source info for precomp/footage ' +
+                   'layers}). include.precompDepth additionally expands precomp layers that many levels ' +
+                   'deep in the same call, exposing each one\'s inner layers under `sourceLayers`; a ' +
+                   'precomp layer already reports isPrecomp and sourceCompName without expansion, so ' +
+                   'raise precompDepth only to work inside one. Defaults to the active comp when ' +
+                   'compIndex/compName are omitted. This is comp-level shape; per-layer detail ' +
+                   '(keyframes, effects, masks) comes from ae_get_layer_info.\n\n' +
+                   'AE specifics: compIndex is the project-item-index — the position in the Project ' +
+                   'panel where comps, footage and folders are numbered together — not "the Nth ' +
+                   'composition"; ae_get_project_summary lists these indices. A nested layer\'s `index` ' +
+                   'is relative to ITS OWN source comp (named in the parent\'s sourceCompName), not the ' +
+                   'parent comp — to read or edit a nested layer, address that source comp by name. If ' +
+                   'the response is `resolved: false`, the targeted item was not a composition — pick an ' +
+                   'itemIndex from `available_compositions` and call again.',
       inputSchema: function (z) { return {
         compIndex: z.number().int().positive().optional().describe('Project-item-index (position in Project panel, mixed across all item types). Default: active comp.'),
-        compName:  z.string().optional().describe('Comp name. Alternative to compIndex.')
+        compName:  z.string().optional().describe('Comp name. Alternative to compIndex.'),
+        include:   z.object({
+          layers:       z.boolean().optional().describe('Return the flat layer list.'),
+          precompDepth: z.number().int().min(0).max(5).optional().describe('Expand precomp layers this many levels deep (implies layers). Default 0.')
+        }).optional().describe('Opt-in scope. Omit for comp metadata only.')
       }; },
       labels: {
         active: function () { return AEAgentL10n.t('status.active_get_comp_info'); },
-        done:   function () { return AEAgentL10n.t('status.done_get_comp_info'); }
+        done:   function () { return AEAgentL10n.t('status.done_get_comp_info'); },
+        count:  function (n) { return AEAgentL10n.t('status.count_get_comp_info', { n: n }); }
       }
     },
     {
@@ -125,19 +148,18 @@
       description: 'Read-only. Returns info about a single layer. ' +
                    'WITHOUT `include` — lightweight base only (kind, name, ' +
                    'in/out, startTime, stretch, 3D flag, parent, etc.). ' +
-                   'Pass `include` flags to pull deeper sections — Claude pays ' +
-                   'tokens only for what it actually needs:\n' +
+                   'Pass `include` flags to pull deeper sections, so tokens are spent ' +
+                   'only on what is needed:\n' +
                    '  • transform — Transform group (Position/Scale/Rotation/Anchor/Opacity)\n' +
                    '  • effects — recursive effects tree with all properties\n' +
                    '  • masks — mask paths and properties\n' +
                    '  • text — text doc + text animators (TextLayer only)\n' +
                    '  • timeRemap — Time Remap property (only if enabled)\n' +
                    '  • audio — audio group (levels)\n' +
-                   '  • keyframes — for any included section, also include keyframes per property: ' +
-                   '[{keyIndex, time, value, easeIn[], easeOut[], interpIn, interpOut}]\n' +
-                   '  • expressions — for any included section, also include expression text per property\n' +
-                   'TYPICAL: for animation-clone or "describe everything" use include: ' +
-                   '{transform:true, effects:true, keyframes:true, expressions:true}.',
+                   '  • keyframes — modifier: adds keyframe arrays [{keyIndex, time, value, easeIn[], ' +
+                   'easeOut[], interpIn, interpOut}] to every included section that has them\n' +
+                   '  • expressions — modifier: adds expression text to every included section that has it\n' +
+                   'Flags compose freely — request all the sections you need in one call.',
       inputSchema: function (z) { return {
         layerIndex: z.number().int().positive().optional(),
         layerName:  z.string().optional(),
@@ -156,7 +178,8 @@
       }; },
       labels: {
         active: function () { return AEAgentL10n.t('status.active_get_layer_info'); },
-        done:   function () { return AEAgentL10n.t('status.done_get_layer_info'); }
+        done:   function () { return AEAgentL10n.t('status.done_get_layer_info'); },
+        count:  function (n) { return AEAgentL10n.t('status.count_get_layer_info', { n: n }); }
       }
     },
 
@@ -210,16 +233,16 @@
       category: 'Animation',
       jsxMethod: 'setExpression',
       title: 'AE: set expression',
-      description: 'Sets or removes expressions on layer properties. Batch via `operations`. ' +
-                   'Pass an empty string ("") in `expression` to REMOVE an existing expression. ' +
-                   'Common patterns: `wiggle(freq, amp, octaves?, ampMult?)`, ' +
-                   '`loopOut("cycle"|"pingpong"|"offset"|"continue", numKeyframes?)`, ' +
-                   '`loopIn(...)`, `thisComp.layer("Null 1").transform.position`, `time*N`, ' +
-                   '`thisComp.layer("Ctrl").effect("Slider")("Slider")` — rig-driven via Expression Control effects ' +
-                   '(create those via ae_apply_effect with matchName "ADBE Slider Control" / "ADBE Point Control" / ' +
-                   '"ADBE Angle Control" / "ADBE Checkbox Control" / "ADBE Color Control" / "ADBE Layer Control" / ' +
-                   '"ADBE Point3D Control"). Property must support expressions (most do; checked via canSetExpression). ' +
-                   'Whole batch is atomic.',
+      description: 'Sets or removes expressions on layer properties; batch via `operations`. ' +
+                   '`expression` holds arbitrary AE expression-language code; an empty string ("") ' +
+                   'removes the existing expression. Common forms: `wiggle(freq, amp, octaves?, ampMult?)`, ' +
+                   '`loopOut("cycle"|"pingpong"|"offset"|"continue", numKeyframes?)`, `loopIn(...)`, ' +
+                   'cross-layer links like `thisComp.layer("Null 1").transform.position`, and rig reads ' +
+                   'like `thisComp.layer("Ctrl").effect("Slider")("Slider")`. Rigging through Expression ' +
+                   'Controls means first creating the control with ae_apply_effect (matchName "ADBE Slider ' +
+                   'Control" / "ADBE Point Control" / "ADBE Angle Control" / "ADBE Checkbox Control" / ' +
+                   '"ADBE Color Control" / "ADBE Layer Control" / "ADBE Point3D Control"), then referencing ' +
+                   'it. A property must support expressions (canSetExpression); most do. Whole batch is atomic.',
       inputSchema: function (z) { return {
         operations: z.array(z.object({
           propertyPath: z.string().describe('Dotted path. Example: "Transform.Position"'),
@@ -246,15 +269,14 @@
       mutation: true,
       jsxMethod: 'evalRaw',
       title: 'AE: run raw JSX (escape hatch)',
-      description: 'Executes raw ExtendScript code inside After Effects. ' +
-                   'USE ONLY when no bounded tool fits — prefer the dedicated ae_* tools ' +
-                   'for typical operations. ' +
-                   'The code runs as a function body — return a value to get it back. ' +
-                   'Has full AE scripting access (app.project, layers, render queue, etc.). ' +
-                   'IMPORTANT: AE 26 ExtendScript on this user\'s machine has NO native JSON object — ' +
-                   'do NOT use JSON.stringify or JSON.parse in your code. ' +
-                   'IMPORTANT: AE collections are 1-based — use app.project.item(N) and comp.layer(N) directly; ' +
-                   'do NOT subtract 1 from compIndex/layerIndex/itemIndex, they are already 1-based and pass straight to .item()/.layer().',
+      description: 'Executes raw ExtendScript inside After Effects — the escape hatch for operations ' +
+                   'that no dedicated ae_* tool covers. The full AE scripting surface is available ' +
+                   '(app.project, layers, render queue, etc.). The code runs as a function body: ' +
+                   'return a value to get it back.\n\n' +
+                   'AE specifics (this user\'s AE 26): ExtendScript has NO native JSON object — do not ' +
+                   'call JSON.stringify or JSON.parse. AE collections are 1-based — use app.project.item(N) ' +
+                   'and comp.layer(N) directly; compIndex/layerIndex/itemIndex are already 1-based and pass ' +
+                   'straight to .item()/.layer() without subtracting 1.',
       inputSchema: function (z) { return {
         code: z.string().describe('ExtendScript code body. Last expression is returned.')
       }; },
@@ -271,11 +293,11 @@
       category: 'Text & Create',
       jsxMethod: 'createText',
       title: 'AE: create text layer',
-      description: 'Creates one or more text layers. Pass an array in `operations` — batch independent ' +
-                   'creations in a single call. Color is RGB 0..1 (NOT 0..255). Position is [x, y] in ' +
-                   'comp pixels. fontFamily uses PostScript names (e.g., "ArialMT", "HelveticaNeue-Bold"); ' +
-                   'omit to use AE\'s default — do NOT guess "Arial" since it may not be installed. ' +
-                   'alignment: left|center|right. The whole batch is atomic.',
+      description: 'Creates one or more text layers; batch independent creations through the `operations` ' +
+                   'array in one call. position is [x, y] in comp pixels. color is RGB 0..1. alignment is ' +
+                   'left|center|right. fontFamily takes PostScript names (e.g. "ArialMT", "HelveticaNeue-Bold"), ' +
+                   'which differ from the menu names; omit it to use AE\'s default font, which always resolves. ' +
+                   'The whole batch is atomic.',
       inputSchema: function (z) { return {
         operations: z.array(z.object({
           text:       z.string().describe('Text content. Example: "Hello"'),
@@ -482,14 +504,13 @@
       category: 'Effects',
       jsxMethod: 'applyEffect',
       title: 'AE: apply effect',
-      description: 'Applies one or more effects to layers. Batch via `operations`. ' +
-                   'Each operation passes `matchName` (preferred — stable across AE versions/locales, ' +
-                   'e.g. "ADBE Gaussian Blur 2", "ADBE Drop Shadow", "ADBE CurvesCustom") OR `name` ' +
-                   '(display name) OR generic `identifier` (tried as both). ' +
-                   'Optional `settings` — a {propertyName: value} dict applied right after creation. ' +
-                   'Use ae_list_available_effects if unsure of the matchName. ' +
-                   'For "add this effect with defaults" cases, just pass the matchName with the values you want — ' +
-                   'no separate template tool exists. Whole batch is atomic.',
+      description: 'Applies one or more effects to layers; batch via `operations`. ' +
+                   'Identify the effect by `matchName` (preferred — stable across AE versions and locales, ' +
+                   'e.g. "ADBE Gaussian Blur 2", "ADBE Drop Shadow", "ADBE CurvesCustom"), or `name` ' +
+                   '(display name), or generic `identifier` (tried as both). Optional `settings` is a ' +
+                   '{propertyName: value} dict applied right after creation; omit it to add the effect ' +
+                   'with its AE defaults. ae_list_available_effects resolves a matchName from a keyword. ' +
+                   'Whole batch is atomic.',
       inputSchema: function (z) { return {
         operations: z.array(z.object({
           matchName:  z.string().optional().describe('Stable internal name. Preferred. e.g. "ADBE Gaussian Blur 2".'),
@@ -560,17 +581,20 @@
       category: 'Effects & GetInfo',
       jsxMethod: 'listAvailableEffects',
       title: 'AE: list available effects',
-      description: 'Read-only: lists every effect installed in this AE (built-ins + ' +
-                   'third-party plugins) with their displayName / matchName / category. ' +
-                   'Use this to discover the right matchName for ae_apply_effect when ' +
-                   'unsure. Optional `query` filters by substring match against name+matchName+category.',
+      description: 'Search the effects installed in this AE (built-ins + third-party) ' +
+                   'to find the exact matchName that ae_apply_effect needs. Always pass a ' +
+                   'keyword in `query`; it matches case-insensitively against each effect\'s ' +
+                   'display name, matchName and category, so a word like "blur", "shadow" or ' +
+                   '"glow" narrows the whole install down to a handful of candidates. An ' +
+                   'empty query returns only a count and a hint, never the full catalog. Read-only.',
       inputSchema: function (z) { return {
-        query:      z.string().optional().describe('Case-insensitive substring filter. e.g. "blur".'),
-        maxResults: z.number().int().positive().optional().describe('Default 500.')
+        query:      z.string().optional().describe('Case-insensitive keyword matched against name + matchName + category. Required in practice — empty returns no list.'),
+        maxResults: z.number().int().positive().optional().describe('Cap on returned matches. Default 100.')
       }; },
       labels: {
         active: function () { return AEAgentL10n.t('status.active_list_available_effects'); },
-        done:   function () { return AEAgentL10n.t('status.done_list_available_effects'); }
+        done:   function () { return AEAgentL10n.t('status.done_list_available_effects'); },
+        count:  function (n) { return AEAgentL10n.t('status.count_list_available_effects', { n: n }); }
       }
     },
 
@@ -662,15 +686,16 @@
       category: 'Shape & Create',
       jsxMethod: 'setShapePath',
       title: 'AE: set shape path',
-      description: 'Sets the vector path on a shape-layer Path property (the leaf under ' +
-                   '"ADBE Vector Shape - Group", reached via a Pen-tool path). Batch via `operations`. ' +
-                   'Each operation: `propertyPath` dotted path to the Path leaf inside Contents ' +
-                   '(e.g. "Contents.Shape 1.Path 1.Path"); `vertices` as [x,y] points (layer-local). ' +
-                   'Optional `inTangents`/`outTangents` (same length, [tx,ty]) — omit for sharp corners. ' +
-                   '`closed` defaults to true. Pass `time` to set a KEYFRAME at that time (path morphing). ' +
-                   'Without `time`, sets the static value. Whole batch is atomic. ' +
-                   'NOTE: parametric primitives (rectangle/ellipse/star/polygon) are NOT paths — use ' +
-                   'ae_set_property on Size/Position/etc. for those.',
+      description: 'Sets the vector path on a shape-layer Path property — the bezier Path leaf inside ' +
+                   'Contents (e.g. "Contents.Shape 1.Path 1.Path"), the kind a Pen-tool drawing produces. ' +
+                   'Batch via `operations`. Each operation takes `propertyPath` (dotted path to the Path ' +
+                   'leaf), `vertices` as [x,y] points in layer-local coords, and optional `inTangents`/' +
+                   '`outTangents` (same length, [tx,ty]) — omit tangents for sharp corners. `closed` ' +
+                   'defaults to true. Pass `time` to set a keyframe at that time (path morphing); without ' +
+                   '`time` it sets the static value. Whole batch is atomic.\n\n' +
+                   'AE specifics: parametric primitives (rectangle/ellipse/star/polygon) are not bezier ' +
+                   'paths — their shape comes from Size/Position/etc., edited via ae_set_property. This ' +
+                   'tool is for actual Path leaves only.',
       inputSchema: function (z) { return {
         operations: z.array(z.object({
           propertyPath: z.string().min(1).describe('Dotted path to the Path leaf inside Contents.'),
@@ -763,15 +788,18 @@
       category: 'Text & Animation',
       jsxMethod: 'addTextAnimator',
       title: 'AE: add text animator',
-      description: 'Adds Text Animator groups to TEXT layers. Batch via `operations`. Each operation: ' +
-                   'one animatable property + default Range Selector — basis of motion typography. ' +
-                   'propertyType: position (value [x,y,z]), scale ([sx,sy,sz] %), rotation (degrees), ' +
-                   'opacity (0..100), color ([r,g,b] 0..1), stroke-color, stroke-width (px), ' +
-                   'tracking (units), blur ([bx,by] px). ' +
-                   '`value` is the value at 100% selector amount. ' +
-                   'selectorStart/End/Offset and offsetKeyframes.value are PERCENT 0..100 (or -100..100 for offset). ' +
-                   'For letter-by-letter reveal pass offsetKeyframes (e.g. [{time:0,value:0},{time:2,value:100}] ' +
-                   'with selectorEnd=0). Whole batch is atomic.',
+      description: 'Adds Text Animator groups to TEXT layers; batch via `operations`. Each operation adds ' +
+                   'one animatable property plus a default Range Selector — the basis of motion typography. ' +
+                   'propertyType selects what animates and fixes the value\'s shape: position ([x,y,z]), ' +
+                   'scale ([sx,sy,sz] %), rotation (degrees), opacity (0..100), color ([r,g,b] 0..1), ' +
+                   'stroke-color, stroke-width (px), tracking (units), blur ([bx,by] px). `value` is the ' +
+                   'property\'s value at full (100%) selector amount; the Range Selector controls how much ' +
+                   'of the text reaches that value. offsetKeyframes animate the selector\'s offset over time, ' +
+                   'sweeping the affected character range — this is how progressive per-character reveals ' +
+                   'are built. Whole batch is atomic.\n\n' +
+                   'AE specifics: Range Selector amounts — selectorStart, selectorEnd, selectorOffset, and ' +
+                   'offsetKeyframes.value — are stored in PERCENT 0..100 (offset spans -100..100), not ' +
+                   'character counts.',
       inputSchema: function (z) { return {
         operations: z.array(z.object({
           propertyType:    z.enum(['position','scale','rotation','opacity','color','stroke-color','stroke-width','tracking','blur']),
@@ -810,15 +838,15 @@
       category: 'Timeremap',
       jsxMethod: 'animateTimeRemap',
       title: 'AE: animate time remap',
-      description: 'Sets keyframes on Time Remap properties — slow-motion, speed-up, freeze-frame, ' +
-                   'scrubbing. Batch via `operations` (each operation animates one layer\'s Time Remap). ' +
-                   'Auto-enables timeRemapEnabled if not yet on. ' +
-                   'Each operation\'s keyframes: array of {time, value, interpolation?}: ' +
-                   'time = comp time (s), value = source time mapping, ' +
-                   'optional interpolation = ease curve applied to that keyframe (saves a second turn for smooth ramps). ' +
-                   'Examples: [{time:0,value:0},{time:2,value:1}] = 50% speed. ' +
-                   '[{time:0,value:0},{time:1,value:0}] = freeze first second. ' +
-                   'replaceExisting=true wipes prior keyframes first. Whole batch is atomic.',
+      description: 'Sets keyframes on a layer\'s Time Remap property — the tool for slow-motion, speed ' +
+                   'ramps, freeze-frames, reverse, and scrubbing. Batch via `operations`, each animating ' +
+                   'one layer\'s Time Remap. Enables timeRemapEnabled automatically if it is off. Each ' +
+                   'keyframe is {time, value, interpolation?}: time is comp time (s), value is the source ' +
+                   'time (s) shown at that comp time. The slope between consecutive keyframes is playback ' +
+                   'speed — matching wall-clock is normal speed, shallower is slow-motion, flat (no change ' +
+                   'in value) is a freeze, and decreasing is reverse. Optional per-keyframe interpolation ' +
+                   'eases that point for smooth ramps. replaceExisting=true clears prior Time Remap keys ' +
+                   'first. Whole batch is atomic.',
       inputSchema: function (z) {
         var easeSpec = z.object({
           speed:     z.number(),
@@ -867,8 +895,11 @@
       waitingState: 'vision',
       title: 'AE: render comp frames (vision)',
       description:
-        'Получает рендер N кадров композиции как картинки, которые ты ВИДИШЬ как image-блоки. ' +
-        'Используй когда нужно реально увидеть результат\n\n',
+        'Renders frames of a composition at the requested times and returns them as image blocks you ' +
+        'can actually see — the only visual channel into the comp\'s rendered output (everything else is ' +
+        'numeric metadata). `times` is an array of timestamps in seconds: one for a spot check, several to ' +
+        'read motion across an interval. Targets the active comp unless compIndex/compName is given. ' +
+        'Read-only; render quality is fixed server-side.',
       inputSchema: function (z) { return {
         times:     z.array(z.number().min(0)).min(1).max(4)
                     .describe('Array of timestamps in seconds. Use 1 element for spot checks, multiple for motion evaluation.'),
