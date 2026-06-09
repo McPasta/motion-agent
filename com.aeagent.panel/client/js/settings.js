@@ -37,12 +37,6 @@
         }
       }
       writeAll(all);
-    },
-    // mapper(currentObj) -> newObj. For shape migrations on schema bumps.
-    migrate: function (mapper) {
-      writeAll(mapper(readAll()) || {});
-    },
-    _readAll: readAll,
-    _writeAll: writeAll
+    }
   };
 })(window);

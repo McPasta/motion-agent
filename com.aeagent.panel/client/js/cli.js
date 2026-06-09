@@ -18,6 +18,7 @@
     'Read', 'Write', 'Edit', 'NotebookEdit',
     'Glob', 'Grep',
     'WebSearch', 'WebFetch',
+    'AskUserQuestion',   // use the panel's own ae_ask_user instead
     // Built-in planner/todo family — the CLI renamed 'Task'/'TodoWrite' into a
     // TaskCreate/TaskUpdate/... set, so the old names alone no longer block it.
     'Task', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TaskOutput', 'TaskStop',
@@ -235,6 +236,9 @@
     var stderrBuf = '';
 
     child.stdout.on('data', function (chunk) {
+      // Ignore late events from a killed child draining its pipe — abort() sets
+      // this flag so a stopped turn can't fire callbacks into the new turn.
+      if (child._aeDead) return;
       buf += chunk.toString('utf8');
       var nl;
       while ((nl = buf.indexOf('\n')) >= 0) {
@@ -255,13 +259,15 @@
     });
 
     child.on('error', function (err) {
-      currentChild = null;
+      // Only clear the ref if this child is still the active one — a stale
+      // child (Stop-then-Send) must not wipe the reference to the new turn.
+      if (currentChild === child) currentChild = null;
       log('spawn error:', err.message);
       if (cb.onError) cb.onError(err);
     });
 
     child.on('exit', function (code) {
-      currentChild = null;
+      if (currentChild === child) currentChild = null;
       log('exit code=' + code);
       if (code !== 0 && cb.onError) {
         cb.onError(new Error('claude exited with code ' + code +
@@ -362,6 +368,9 @@
 
   function abort() {
     if (!currentChild) return;
+    // Mark dead before killing so the draining pipe's late stdout 'data' events
+    // are ignored (see the guard in the stdout handler).
+    currentChild._aeDead = true;
     try { currentChild.kill(); } catch (e) {}
     currentChild = null;
   }

@@ -25,7 +25,6 @@
            'fill="none" stroke="currentColor" stroke-width="2" ' +
            'stroke-linecap="round" stroke-linejoin="round">' + path + '</svg>';
   }
-  var ICON_PLUS    = svg('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>');
 
   // Wrap inner HTML with the custom-tooltip wrapper.
   // pos: '' (default = above) | 'left' | 'right' | 'bottom'
@@ -212,6 +211,9 @@
 
   function render() {
     if (!els.drawer) return;
+    // innerHTML below destroys the row that owns an open menu; close it first so
+    // the body-level popover and its capture-phase handlers don't leak.
+    closeChatMenu();
     els.drawer.innerHTML =
       '<div class="drawer-head">' +
         '<span class="sb-label">' + AEAgentL10n.t('sidebar.menu_header') + '</span>' +
@@ -351,7 +353,8 @@
     // Capture phase: scroll doesn't bubble, so catch it on ANY ancestor.
     function onAnyScroll() { reposition(); }
     window.addEventListener('scroll', onAnyScroll, { passive: true, capture: true });
-    setTimeout(function () {
+    var armTimer = setTimeout(function () {
+      armTimer = null;
       document.addEventListener('mousedown', onDocMouseDown, true);
     }, 0);
 
@@ -359,6 +362,8 @@
       pop: pop,
       rowEl: rowEl,
       cleanup: function () {
+        // Menu closed before the listener was armed → cancel the pending add so it never leaks.
+        if (armTimer) { clearTimeout(armTimer); armTimer = null; }
         try { window.removeEventListener('scroll', onAnyScroll, { capture: true }); } catch (e) {}
         try { document.removeEventListener('mousedown', onDocMouseDown, true); } catch (e) {}
       }

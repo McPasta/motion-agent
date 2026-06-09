@@ -19,9 +19,16 @@
           enriched[k] = payload[k];
         }
       }
+      var claimed = false;
       for (var i = 0; i < listeners.length; i++) {
-        try { listeners[i](enriched); }
+        try { if (listeners[i](enriched) === true) claimed = true; }
         catch (e) { console.error('[ask-bus] listener threw:', e); }
+      }
+      // No handler rendered the ask (e.g. it fired while no chat was processing)
+      // → resolve with a marker so the CLI turn finishes instead of hanging forever.
+      if (!claimed && pending[id]) {
+        delete pending[id];
+        resolve('[ask dropped]');
       }
     });
   }
@@ -42,22 +49,9 @@
     };
   }
 
-  function isPending() {
-    for (var k in pending) {
-      if (Object.prototype.hasOwnProperty.call(pending, k)) return true;
-    }
-    return false;
-  }
-
-  function reset() {
-    pending = {};
-  }
-
   global.AEAgentAskBus = {
     emit: emit,
     answer: answer,
-    on: on,
-    isPending: isPending,
-    reset: reset
+    on: on
   };
 })(window);

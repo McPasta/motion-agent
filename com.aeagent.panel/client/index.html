@@ -29,7 +29,7 @@
         </svg>
         <span class="logo-wm">AE-AI-Agent</span>
       </div>
-      <span class="ver tabular">v1.1.2</span>
+      <span class="ver tabular">v1.1.3</span>
       <div style="flex:1"></div>
       <span class="tt-wrap tt-left" hidden id="newChatTip" style="margin-right: 3px;">
         <button id="newChatBtn" class="icon-btn" type="button" aria-label="Новый чат" data-i18n-aria="composer.new_chat_button">
@@ -153,10 +153,10 @@
                     <circle cx="12" cy="12" r="3"/>
                   </svg>
                 </button>
-                <span class="tt tt-multiline" data-i18n-html="composer.vision_tooltip">AI Зрение<br>ПКМ — настройки</span>
+                <span class="tt tt-multiline" id="visionBtnTip" data-i18n-html="composer.vision_tooltip">AI Зрение<br>ПКМ — настройки</span>
               </span>
               <input type="file" id="composerFileInput" hidden multiple
-                     accept="image/*,text/*,application/json,application/pdf">
+                     accept="image/*,text/*,application/json">
             </div>
             <div class="composer-right">
               <button id="modelPill" class="model-pill" type="button">
@@ -177,11 +177,8 @@
 
     </main>
 
-    <!-- ─── DIAGNOSTICS — hidden, toggled via Ctrl+Shift+D ─── -->
-    <details id="diagWrap" class="diag" hidden>
-      <summary data-i18n="sidebar.diagnostics_label">Диагностика</summary>
-      <pre id="diag" class="panel__diag"></pre>
-    </details>
+    <!-- ─── DIAGNOSTICS — off-screen text buffer; read into the diagnostics modal ─── -->
+    <pre id="diag" class="panel__diag" hidden></pre>
   </div>
 
   <!-- ─── DRAWER (sidebar overlay) — outside .app for fixed positioning ─── -->

@@ -62,8 +62,15 @@
           }
         });
       });
-      req.on('error', function (e) { reject(new Error(AEAgentL10n.t('usage.error_network', { error: (e && e.message || e) }))); });
-      req.setTimeout(10000, function () { req.destroy(new Error(AEAgentL10n.t('usage.error_timeout'))); });
+      // destroy()-on-timeout fires 'error'; flag it so the handler rejects with
+      // the dedicated timeout string instead of wrapping it in the network one.
+      var timedOut = false;
+      req.on('error', function (e) {
+        reject(timedOut
+          ? new Error(AEAgentL10n.t('usage.error_timeout'))
+          : new Error(AEAgentL10n.t('usage.error_network', { error: (e && e.message || e) })));
+      });
+      req.setTimeout(10000, function () { timedOut = true; req.destroy(); });
       req.end();
     });
   }

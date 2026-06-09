@@ -89,7 +89,7 @@
       shell: true,
       stdio: 'ignore',
       detached: true,
-      windowsHide: true
+      windowsHide: false
     });
     child.unref();
     return child;
@@ -116,6 +116,7 @@
       var watcher = null;
       var pollInterval = null;
       var timeoutId = null;
+      var earlyExitTimer = null;
 
       function recheck() {
         var info = detectAuth();
@@ -137,6 +138,7 @@
         if (watcher) { try { watcher.close(); } catch (e) {} watcher = null; }
         if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
         if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; }
+        if (earlyExitTimer) { clearTimeout(earlyExitTimer); earlyExitTimer = null; }
       }
 
       try {
@@ -167,20 +169,33 @@
         });
         if (onProgress) onProgress({ kind: 'spawned', pid: child.pid, mode: 'silent' });
 
-        // Выход за <3с с ненулевым кодом => silent не сработал, фолбэк на видимое окно.
-        var earlyExitTimer = setTimeout(function () { earlyExitTimer = null; }, 3000);
+        // Выход за <3с => silent не сработал, фолбэк на видимое окно.
+        earlyExitTimer = setTimeout(function () { earlyExitTimer = null; }, 3000);
+        function startConsoleFallback() {
+          try {
+            var fb = spawnLoginConsoleFallback();
+            if (onProgress) onProgress({ kind: 'spawned', pid: fb.pid, mode: 'console-fallback' });
+          } catch (e2) {
+            settle(function () { reject(new Error(AEAgentL10n.t('errors.fallback_spawn_failed') + e2.message)); });
+          }
+        }
         child.on('exit', function (code) {
           if (settled) return;
-          if (earlyExitTimer && code !== 0) {
+          if (!earlyExitTimer) return;   // вышел после 3с — дальше решает watcher/таймаут
+          if (code !== 0) {
+            // Явный сбой silent-входа — сразу видимое окно (как было раньше).
             log('silent spawn early-exit code=' + code + ', falling back to console');
-            try {
-              var fb = spawnLoginConsoleFallback();
-              if (onProgress) onProgress({ kind: 'spawned', pid: fb.pid, mode: 'console-fallback' });
-            } catch (e2) {
-              settle(function () { reject(new Error(AEAgentL10n.t('errors.fallback_spawn_failed') + e2.message)); });
-            }
+            startConsoleFallback();
+            return;
           }
-          // Если успех — credentials появятся, watcher/recheck подхватит.
+          // code===0, но учётные данные могли не записаться: ждём недолго их
+          // появления; если не появились — фолбэк, а не вечное ожидание до таймаута.
+          log('silent spawn early-exit code=0, waiting briefly for credentials');
+          setTimeout(function () {
+            if (settled) return;   // успех: watcher/recheck уже подхватил creds
+            log('no credentials after code=0 early-exit, falling back to console');
+            startConsoleFallback();
+          }, 1500);
         });
         child.on('error', function (err) {
           if (settled) return;

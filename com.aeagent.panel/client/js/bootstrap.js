@@ -93,10 +93,8 @@
       ], { windowsHide: true });
 
       var stderrBuf = '';
-      var lastLine = '';
       ps.stdout.on('data', function (chunk) {
         var text = chunk.toString();
-        lastLine = text.split(/\r?\n/).filter(Boolean).pop() || lastLine;
         if (progressCb) progressCb({ kind: 'log', text: text });
       });
       ps.stderr.on('data', function (chunk) {

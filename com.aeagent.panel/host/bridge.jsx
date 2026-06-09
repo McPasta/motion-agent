@@ -1197,41 +1197,6 @@ function _findEffectOnLayer(layer, ref) {
   return null;
 }
 
-// Recursive snapshot of an Effect or its sub-property tree.
-function _serializeEffectProperty(prop, includeValues, depth, maxDepth) {
-  var out = {
-    name: _safeProp(prop, 'name', '?'),
-    matchName: _safeProp(prop, 'matchName', '?'),
-    propertyType: (function () {
-      try {
-        if (prop.propertyType === PropertyType.PROPERTY)        return 'property';
-        if (prop.propertyType === PropertyType.NAMED_GROUP)     return 'namedGroup';
-        if (prop.propertyType === PropertyType.INDEXED_GROUP)   return 'indexedGroup';
-      } catch (e) {}
-      return 'unknown';
-    })()
-  };
-  if (prop.propertyType === PropertyType.PROPERTY) {
-    if (includeValues) {
-      try { out.value = prop.value; } catch (eVal) {}
-    }
-    out.numKeys = _safeProp(prop, 'numKeys', 0);
-    out.canSetExpression = _safeProp(prop, 'canSetExpression', false);
-    var expr = _safeProp(prop, 'expression', '');
-    if (expr) out.expression = expr;
-  } else {
-    if (depth < maxDepth) {
-      out.children = [];
-      for (var i = 1; i <= prop.numProperties; i++) {
-        try {
-          out.children.push(_serializeEffectProperty(prop.property(i), includeValues, depth + 1, maxDepth));
-        } catch (eC) {}
-      }
-    }
-  }
-  return out;
-}
-
 // op: { layerIndex?|layerName?, compIndex?|compName?,
 //       identifier?, matchName?, name?, settings? }
 function _applyEffectOne(op) {
@@ -2462,12 +2427,14 @@ function aeagent_call(method, argsJson, isMutation) {
     if (doWrap) {
       try { app.endUndoGroup(); } catch (eEnd) {}
       // Method requested rollback (partial-batch failure): undo the group.
+      // Command id 16 = Undo. Numeric id is locale-independent, unlike
+      // findMenuCommandId('Undo') which returns 0 on non-English AE.
       if (result && result.indexOf('"rollback":true') !== -1) {
-        try { app.executeCommand(app.findMenuCommandId('Undo')); } catch (eU) {}
+        try { app.executeCommand(16); } catch (eU) {}
       }
     }
   }
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v40'; }
+function aeagent_loaded() { return 'aeagent_bridge_v41'; }

@@ -19,6 +19,7 @@
   var hostEl = null;
   var anim = null;
   var loaded = false;
+  var initStarted = false;        // synchronous re-entrancy guard for init()
 
   // Marker name -> [startFrame, endFrame].
   var segments = {};
@@ -43,11 +44,12 @@
   }
 
   function init(jsonPath) {
-    if (anim) return;
+    if (anim || initStarted) return;
     if (typeof lottie === 'undefined') {
       console.error('[waiting_player] lottie-web not loaded');
       return;
     }
+    initStarted = true;
 
     hostEl = document.createElement('div');
     hostEl.className = 'waiting-player';
@@ -89,6 +91,7 @@
         });
       })
       .catch(function (err) {
+        initStarted = false;        // allow a retry on load failure
         console.error('[waiting_player] failed to load JSON:', err);
       });
   }
@@ -211,9 +214,6 @@
     queue = out;
   }
 
-  // Back-compat alias (lottie-only state change). Same as play().
-  function setState(state) { play(state); }
-
   // Public: register the single callback fired when a state's _enter begins.
   function onTransition(cb) { transitionCb = cb || null; }
 
@@ -269,18 +269,9 @@
     hostEl.parentNode.removeChild(hostEl);
   }
 
-  // Hard reset: forcibly stop playback and clear all state (no graceful exit).
-  function reset() {
-    currentVisit = null;
-    currentSegment = null;
-    queue.length = 0;
-    if (anim) { try { anim.stop(); } catch (e) {} }
-  }
-
   global.AEAgentWaitingPlayer = {
     init:             init,
     play:             play,
-    setState:         setState,
     onTransition:     onTransition,
     currentState:     currentState,
     closeGracefully:  closeGracefully,
@@ -288,7 +279,6 @@
     takeOver:         takeOver,
     estimateCloseMs:  estimateCloseMs,
     attachTo:         attachTo,
-    detach:           detach,
-    reset:            reset
+    detach:           detach
   };
 })(window);

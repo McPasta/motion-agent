@@ -64,6 +64,7 @@
 
   // Skip the typewriter (history replay): reveal everything instantly.
   TextStreamer.prototype.flush = function () {
+    if (this.finished) return;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.shown += this.queue;
     this.queue = '';

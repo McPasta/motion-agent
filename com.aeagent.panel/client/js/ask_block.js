@@ -11,7 +11,6 @@
        allowOther: boolean,        // default true
        otherPlaceholder: string,   // default 'Something else'
        onSubmit: function(answer), // {type, value, other}
-       onSkip: function(),
        onClose: function()
      }
    ============================================================ */
@@ -65,10 +64,6 @@
       '<path d="M22.987,5.452c-.028-.177-.312-1.767-1.464-2.928-1.157-1.132-2.753-1.412-2.931-1.44-.237-.039-.479,.011-.682,.137-.071,.044-1.114,.697-3.173,2.438,1.059,.374,2.428,1.023,3.538,2.109,1.114,1.09,1.78,2.431,2.162,3.471,1.72-2.01,2.367-3.028,2.41-3.098,.128-.205,.178-.45,.14-.689Z"/>' +
       '<path d="M12.95,5.223c-1.073,.968-2.322,2.144-3.752,3.564C3.135,14.807,1.545,17.214,1.48,17.313c-.091,.14-.146,.301-.159,.467l-.319,4.071c-.022,.292,.083,.578,.29,.785,.188,.188,.443,.293,.708,.293,.025,0,.051,0,.077-.003l4.101-.316c.165-.013,.324-.066,.463-.155,.1-.064,2.523-1.643,8.585-7.662,1.462-1.452,2.668-2.716,3.655-3.797-.151-.649-.678-2.501-2.005-3.798-1.346-1.317-3.283-1.833-3.927-1.975Z"/>';
     return s;
-  }
-  function iconCornerEnter() {
-    /* empty span, no visible marker */
-    return document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   }
   function iconCheck() {
     return svg(10, 10,
@@ -215,7 +210,7 @@
     var rootChildren = (cfg.tabs && cfg.tabs.length)
       ? [header, titleEl, bodySlot, footer]
       : [header, bodySlot, footer];
-    var root = el('div', { 'class': 'ask-block ask-block--' + (cfg.type || 'tabs') },
+    var root = el('div', { 'class': 'ask-block' },
       rootChildren.filter(Boolean));
 
     bodySlot.appendChild(optionsSlot);
@@ -299,14 +294,12 @@
         }
         var main = el('span', { 'class': 'ask-option__main' }, mainChildren);
 
-        var enter = el('span', { 'class': 'ask-option__enter' }, [iconCornerEnter()]);
-
         var row = el('button', {
           'class': 'ask-option',
           'type': 'button',
           'role': 'option',
           'data-id': opt.id
-        }, [num, main, enter]);
+        }, [num, main]);
 
         row.addEventListener('click', function () { commitSelection(opt.id, row); });
 
@@ -320,18 +313,6 @@
         }
       })(opts[i], i);
     }
-
-    /* digit shortcuts — but not while typing in an input */
-    shell.root.addEventListener('keydown', function (e) {
-      var t = e.target;
-      var tag = t && t.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || (t && t.isContentEditable)) return;
-      var n = parseInt(e.key, 10);
-      if (!isNaN(n) && n >= 1 && n <= rows.length) {
-        rows[n - 1].click();
-        rows[n - 1].focus();
-      }
-    });
 
     shell.updateFooter();
   }
@@ -424,18 +405,6 @@
         }
       })(opts[i], i);
     }
-
-    /* digit shortcuts → toggle, but not while typing in an input */
-    shell.root.addEventListener('keydown', function (e) {
-      var t = e.target;
-      var tag = t && t.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || (t && t.isContentEditable)) return;
-      var n = parseInt(e.key, 10);
-      if (!isNaN(n) && n >= 1 && n <= rows.length) {
-        rows[n - 1].click();
-        rows[n - 1].focus();
-      }
-    });
 
     shell.updateFooter();
   }

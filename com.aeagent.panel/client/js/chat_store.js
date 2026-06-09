@@ -174,32 +174,6 @@
     notify();
   }
 
-  function updateLastStatus(id, patch) {
-    var c = getChat(id);
-    if (!c) return;
-    for (var i = c.messages.length - 1; i >= 0; i--) {
-      if (c.messages[i].role === 'status') {
-        Object.keys(patch).forEach(function (k) { c.messages[i][k] = patch[k]; });
-        save();
-        notify();
-        return;
-      }
-    }
-  }
-
-  function removeLastStatus(id) {
-    var c = getChat(id);
-    if (!c) return;
-    for (var i = c.messages.length - 1; i >= 0; i--) {
-      if (c.messages[i].role === 'status') {
-        c.messages.splice(i, 1);
-        save();
-        notify();
-        return;
-      }
-    }
-  }
-
   // ── Turn (multi-event status row) ─────────────────────────────────────────
   // Bundles every event Claude fires for one user message.
   // Shape: { role: 'turn', events: [ {toolName, args, state, activeLabel,
@@ -266,13 +240,6 @@
         return;
       }
     }
-  }
-
-  function hasOpenTurn(id) {
-    var c = getChat(id);
-    if (!c) return false;
-    var t = lastTurn(c);
-    return !!t;
   }
 
   function lastTurn(c) {
@@ -385,8 +352,7 @@
             state: 'cancelled',
             activeLabel: AEAgentL10n.t('status.process_interrupted'),
             doneLabel: AEAgentL10n.t('status.process_interrupted'),
-            errorText: null,
-            indexInGroup: 1
+            errorText: null
           });
         }
       }
@@ -430,14 +396,11 @@
     renameChat: renameChat,
     clearMessages: clearMessages,
     addMessage: addMessage,
-    updateLastStatus: updateLastStatus,
-    removeLastStatus: removeLastStatus,
     startTurn: startTurn,
     endTurn: endTurn,
     addEventToLastTurn: addEventToLastTurn,
     updateLastEventInLastTurn: updateLastEventInLastTurn,
     removeLastTurn: removeLastTurn,
-    hasOpenTurn: hasOpenTurn,
     appendTextToLastTurn: appendTextToLastTurn,
     setSessionId: setSessionId,
     getMentionsLatched: getMentionsLatched,

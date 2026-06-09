@@ -252,12 +252,12 @@
       context_empty_state: { ru: 'В этом чате ещё не было запросов.', en: 'No requests in this chat yet.' },
       diagnostics_empty: { ru: '(пусто)', en: '(empty)' },
       unknown_type_placeholder: { ru: 'Дизайн этого типа вопросов ещё не готов. Используйте поле ниже.', en: 'The design for this question type is not yet ready. Use the field below.' },
-      quick_action_solid: { ru: 'Создать солид', en: 'Create solid' },
-      quick_action_solid_prompt: { ru: 'Создай красный солид «TEST»', en: 'Create a red solid named TEST' },
+      quick_action_comp: { ru: 'Создать композицию', en: 'Create composition' },
+      quick_action_comp_prompt: { ru: 'Создай композицию, но перед этим предложи мне варианты настроек композиции', en: 'Create a composition, but first suggest composition settings options to me' },
       quick_action_overview: { ru: 'Обзор проекта', en: 'Project overview' },
       quick_action_overview_prompt: { ru: 'Расскажи, что находится в моём проекте', en: "Tell me what's in my project" },
-      quick_action_wiggle: { ru: 'Wiggle на позицию', en: 'Wiggle on position' },
-      quick_action_wiggle_prompt: { ru: 'Применить выражение wiggle на позицию активного слоя', en: 'Apply wiggle expression to active layer position' },
+      quick_action_help: { ru: 'Чем ты можешь быть полезен?', en: 'What can you help with?' },
+      quick_action_help_prompt: { ru: 'Расскажи, чем ты можешь быть полезен', en: 'Tell me what you can help with' },
       empty_state_title: { ru: 'Жду ваших указаний', en: 'Awaiting your instructions' },
       return_to_last_session: { ru: 'Вернуться к последней сессии', en: 'Return to last session' },
       default_chat_title: { ru: 'Новый чат', en: 'New chat' },
@@ -429,7 +429,7 @@
 
   global.AEAgentL10n = {
     t: t, setLang: setLang, getLang: getLang, onChange: onChange,
-    plural: plural, applyStatic: applyStatic, PHRASES: PHRASES
+    plural: plural, applyStatic: applyStatic
   };
 
   // Fill static markup as early as possible (covers boot/auth screens that

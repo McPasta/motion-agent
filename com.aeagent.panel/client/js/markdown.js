@@ -24,12 +24,15 @@
     'h1','h2','h3','h4','h5','h6','table','thead','tbody','tr','td','th',
     'hr','del','span','div'
   ];
-  var ALLOWED_ATTR = ['href','class','title'];
+  var ALLOWED_ATTR = ['href','title'];
 
   function _closeUnclosed(text) {
     if (!text) return text;
     var fences = (text.match(/^```/gm) || []).length;
-    return (fences % 2 === 1) ? (text + '\n```') : text;
+    if (fences % 2 === 1) return text + '\n```';
+    var tildes = (text.match(/^~~~/gm) || []).length;
+    if (tildes % 2 === 1) return text + '\n~~~';
+    return text;
   }
 
   // Wrap each <table> in a horizontally-scrollable div so wide tables

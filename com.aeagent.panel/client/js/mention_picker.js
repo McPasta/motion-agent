@@ -90,7 +90,6 @@
       // different parents without state collision.
       var keyBase = prefixKey || ('c:' + comp.id);
       var key = keyBase + '/l:' + layer.index;
-      var compInfo = { id: comp.id, itemIndex: comp.itemIndex, name: comp.name };
       // Only precomp layers expand (to show inner layers). Regular layers are
       // terminal — the picker is layer-level only, no deeper property tagging.
       var hasChildren = !!(layer.isPrecomp && layer.sourceCompId != null);
@@ -275,7 +274,6 @@
       if (inFilterSpan && !pathSegMatch(layer.name, query)) return;
       var keyBase = prefixKey || ('c:' + comp.id);
       var key = keyBase + '/l:' + layer.index;
-      var compInfo = { id: comp.id, itemIndex: comp.itemIndex, name: comp.name };
       var isPrecompKid = !!(layer.isPrecomp && layer.sourceCompId != null);
       // Auto-expand only inside the filter span with a deeper segment to
       // consume; past the span, manual twirl only.
@@ -529,7 +527,6 @@
     var d = row.data || {};
     if (d.t === 'comp')     return '@' + d.compName;
     if (d.t === 'layer')    return '@' + d.compName + '\\' + d.layerName;
-    if (d.t === 'property') return '@' + d.compName + '\\' + d.layerName + '\\' + d.propertyPath;
     return '@' + (row.label || '?');
   }
 
@@ -633,6 +630,9 @@
     if (opts.contextRef) preExpandForContext(opts.contextRef);
 
     fetchTree().then(function () {
+      // Picker may have been closed before the async fetch resolved — skip the
+      // stale DOM work / rebuild against a closed picker.
+      if (!state.open) return;
       els.loading.hidden = true;
       els.list.hidden = false;
       rebuild();

@@ -61,16 +61,6 @@
             }
           };
         }
-        if (att.kind === 'pdf') {
-          return {
-            type: 'document',
-            source: {
-              type: 'base64',
-              media_type: 'application/pdf',
-              data: ab2base64(ab)
-            }
-          };
-        }
         // Text-like — embed with a file-name header so Claude knows the source.
         var decoded = ab2text(ab);
         return {
@@ -118,21 +108,6 @@
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
   }
 
-  function cleanupMessage(chatId, msgId) {
-    if (!chatId || !msgId) return;
-    var dir = path.join(BASE_DIR, chatId, msgId);
-    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
-  }
-
-  // Open via the system's default app (Windows `start`). Used for PDFs to avoid
-  // bundling a viewer.
-  function openInSystem(filePath) {
-    if (!filePath) return;
-    var cp = cep_node.require('child_process');
-    // Empty-string title arg keeps `start` happy on Windows when the path is quoted.
-    cp.exec('start "" "' + filePath.replace(/"/g, '') + '"', { windowsHide: true }, function () {});
-  }
-
   // Synchronous read of a persisted text file (used by the preview modal).
   function readTextFile(filePath) {
     try { return fs.readFileSync(filePath, 'utf8'); }
@@ -141,32 +116,20 @@
 
   // In-panel preview modal. Accepts either a composer-side attachment with a
   // transient HTML5 File ref (`att.file`) or a persisted one with a disk path
-  // (`att.path`). Image → lightbox, text → modal, PDF → openInSystem.
+  // (`att.path`). Image → lightbox, text → modal.
   function openPreview(att) {
     if (!att) return;
     // Empty files (0 bytes): nothing to preview.
     if (typeof att.size === 'number' && att.size === 0) return;
-    if (att.kind === 'pdf') {
-      if (att.path) { openInSystem(att.path); return; }
-      // Composer PDF has no disk path yet — spill the File to a tmp file so the
-      // system viewer has something to open.
-      if (att.file) {
-        var tmpDir = path.join(Config.PLUGIN_DATA_DIR, 'tmp');
-        ensureDir(tmpDir);
-        readArrayBuffer(att.file).then(function (ab) {
-          var tmpPath = path.join(tmpDir, Date.now() + '_' + safeName(att.name));
-          fs.writeFileSync(tmpPath, Buffer.from(ab));
-          openInSystem(tmpPath);
-        }).catch(function (e) {
-          console.warn('[attachments] tmp PDF write failed:', e && e.message);
-        });
-      }
-      return;
-    }
 
     var backdrop = document.createElement('div');
     backdrop.className = 'att-preview-backdrop';
-    function close() { try { backdrop.remove(); } catch (e) {} }
+    // Holds an object URL (image previews) so close() can free the blob bytes.
+    var objectUrl = null;
+    function close() {
+      if (objectUrl) { try { URL.revokeObjectURL(objectUrl); } catch (e) {} objectUrl = null; }
+      try { backdrop.remove(); } catch (e) {}
+    }
     backdrop.addEventListener('click', function (e) {
       if (e.target === backdrop) close();
     });
@@ -188,7 +151,8 @@
       var img = document.createElement('img');
       if (att.file) {
         // Composer-side: blob URL gives full resolution instantly.
-        img.src = URL.createObjectURL(att.file);
+        objectUrl = URL.createObjectURL(att.file);
+        img.src = objectUrl;
       } else if (att.path) {
         img.src = 'file:///' + String(att.path).replace(/\\/g, '/');
       }
@@ -226,8 +190,6 @@
     buildContentBlocks: buildContentBlocks,
     persist:            persist,
     cleanupChat:        cleanupChat,
-    cleanupMessage:     cleanupMessage,
-    openInSystem:       openInSystem,
     readTextFile:       readTextFile,
     openPreview:        openPreview
   };

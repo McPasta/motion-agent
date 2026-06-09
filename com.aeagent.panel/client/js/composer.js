@@ -64,7 +64,7 @@
     status: 'idle', // 'idle' | 'thinking' | 'streaming'
     onClearChat: null,
     // Pending attachments for the next message. Cleared after send. Each entry:
-    //   { id, name, type, size, kind: 'image'|'text'|'pdf', file: File, thumb?: dataURL }
+    //   { id, name, type, size, kind: 'image'|'text', file: File, thumb?: dataURL }
     attachments: [],
     // Persisted under key 'vision'. No per-turn budget — model is trusted to
     // call sparingly per its tool description.
@@ -381,7 +381,6 @@
     els.attachBtn   = opts.attachBtn;
     els.slashBtn    = opts.slashBtn;
     els.visionBtn   = opts.visionBtn;
-    els.visionTip   = opts.visionTip;
     els.fileInput   = opts.fileInput;
     els.attachments = opts.attachments;
     els.dropOverlay = opts.dropOverlay;
@@ -391,6 +390,9 @@
     loadPersistedState();
     updatePillLabel();
     refreshDotLevel();
+    // Re-localize the pill suffix ("Thinking"/"Мышление") on a runtime language
+    // switch — it's set via JS, so the generic data-i18n pass doesn't touch it.
+    if (global.AEAgentL10n && AEAgentL10n.onChange) AEAgentL10n.onChange(updatePillLabel);
     if (els.pill) els.pill.addEventListener('click', function (e) {
       e.stopPropagation();
       popoverEl ? closePopover() : openPopover();
@@ -451,7 +453,7 @@
       // Set up the picker — composer is the anchor (positioned above it).
       if (global.AEAgentMentionPicker) {
         global.AEAgentMentionPicker.init({
-          anchor:   els.composerEl || els.input.closest('.composer') || els.input.parentNode,
+          anchor:   els.input.closest('.composer') || els.input.parentNode,
           input:    els.input,
           onSelect: function (refData, label) {
             insertMentionChip(refData, label);
@@ -459,8 +461,12 @@
           onDismiss: function () {
             // Esc on an active @-query: remember the scope so further typing
             // doesn't re-open the picker until the user moves off this position.
+            // Carry type/chipEl too, so an after-chip mention is recognized by
+            // its guard (it keys on chipEl, not atOffset).
             if (state.activeMention && state.activeMention.textNode) {
               state.dismissedMention = {
+                type:     state.activeMention.type,
+                chipEl:   state.activeMention.chipEl,
                 textNode: state.activeMention.textNode,
                 atOffset: state.activeMention.atOffset
               };
@@ -506,13 +512,11 @@
     if (t.indexOf('image/') === 0) return 'image';
     if (t.indexOf('text/') === 0)  return 'text';
     if (t === 'application/json')  return 'text';
-    if (t === 'application/pdf')   return 'pdf';
     // Fallback for files where MIME is empty/unknown: check extension.
     var name = String(file.name || '').toLowerCase();
     var ext = name.indexOf('.') >= 0 ? name.split('.').pop() : '';
     if (['md','log','csv','yaml','yml'].indexOf(ext) >= 0) return 'text';
     if (ext === 'json') return 'text';
-    if (ext === 'pdf')  return 'pdf';
     return null;
   }
 
@@ -595,7 +599,7 @@
       if (att.kind === 'image' && att.thumb) {
         thumb.style.backgroundImage = 'url(' + att.thumb + ')';
       } else {
-        thumb.textContent = att.kind === 'pdf' ? 'PDF' : 'TXT';
+        thumb.textContent = 'TXT';
       }
       var name = document.createElement('div');
       name.className = 'attach-chip__name';
@@ -700,7 +704,6 @@
       if (t.indexOf('image/') === 0) return true;
       if (t.indexOf('text/') === 0)  return true;
       if (t === 'application/json')  return true;
-      if (t === 'application/pdf')   return true;
     }
     return false;
   }
@@ -1174,6 +1177,16 @@
     });
   }
 
+  // Escape a string for safe insertion into innerHTML (text or quoted attribute
+  // value). CLI-provided IDs can in theory carry quotes/markup.
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
   // Clipboard copy that works inside CEP/CEF (navigator.clipboard is often
   // blocked there) — hidden textarea + execCommand. Returns true on success.
   function copyToClipboard(s) {
@@ -1219,7 +1232,8 @@
       rows = '<div class="ctx-empty">' + AEAgentL10n.t('empty.context_empty_state') + '</div>';
     } else {
       var total = u.cacheCreate + u.cacheRead + u.input + u.output;
-      var hitPct = total > 0 ? Math.round(u.cacheRead / (u.cacheRead + u.cacheCreate + u.input) * 1000) / 10 : 0;
+      var hitDenom = u.cacheRead + u.cacheCreate + u.input;
+      var hitPct = hitDenom > 0 ? Math.round(u.cacheRead / hitDenom * 1000) / 10 : 0;
       function fmt(n) { return n.toLocaleString('ru-RU'); }
       rows =
         '<table class="ctx-table">' +
@@ -1234,8 +1248,8 @@
         (act && act.sessionId
           ? '<div class="ctx-session">' +
               '<span class="ctx-session__label">' + AEAgentL10n.t('usage.context_session_id_label') + '</span>' +
-              '<button type="button" class="ctx-copy" data-action="copy-session" data-session="' + act.sessionId + '" ' +
-                'title="' + AEAgentL10n.t('usage.context_copy_session_title') + '">' + act.sessionId +
+              '<button type="button" class="ctx-copy" data-action="copy-session" data-session="' + escapeHtml(act.sessionId) + '" ' +
+                'title="' + AEAgentL10n.t('usage.context_copy_session_title') + '">' + escapeHtml(act.sessionId) +
                 '<span class="ctx-copy__toast" aria-hidden="true">' + AEAgentL10n.t('usage.context_session_copied') + '</span>' +
               '</button>' +
             '</div>'

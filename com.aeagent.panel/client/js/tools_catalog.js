@@ -32,7 +32,6 @@
     {
       name: 'ae_get_project_summary',
       mutation: false,
-      category: 'GetInfo',
       jsxMethod: 'getProjectSummary',
       title: 'AE: project summary',
       description: 'Map of the project for orientation. By default returns the ' +
@@ -56,7 +55,6 @@
     {
       name: 'ae_dump_property_tree',
       mutation: false,
-      category: 'GetInfo',
       jsxMethod: 'dumpPropertyTree',
       title: 'AE: dump property tree',
       description: 'Read-only introspection — the recursive property tree of a layer ' +
@@ -88,7 +86,6 @@
     {
       name: 'ae_get_selection',
       mutation: false,
-      category: 'GetInfo',
       jsxMethod: 'getSelection',
       title: 'AE: get selection',
       description: 'Read-only. Reports the active comp and exactly which layers are ' +
@@ -105,7 +102,6 @@
     {
       name: 'ae_get_comp_info',
       mutation: false,
-      category: 'GetInfo',
       jsxMethod: 'getCompInfo',
       title: 'AE: composition info',
       description: 'Read-only. Metadata for ONE composition: id, name, width, height, ' +
@@ -142,7 +138,6 @@
     {
       name: 'ae_get_layer_info',
       mutation: false,
-      category: 'GetInfo',
       jsxMethod: 'getLayerInfo',
       title: 'AE: layer info',
       description: 'Read-only. Returns info about a single layer. ' +
@@ -187,7 +182,6 @@
     {
       name: 'ae_set_property',
       mutation: true,
-      category: 'Base',
       jsxMethod: 'setProperty',
       title: 'AE: set layer property',
       description: 'Sets one or more property values on layers. Batch independent property changes ' +
@@ -230,7 +224,6 @@
     {
       name: 'ae_set_expression',
       mutation: true,
-      category: 'Animation',
       jsxMethod: 'setExpression',
       title: 'AE: set expression',
       description: 'Sets or removes expressions on layer properties; batch via `operations`. ' +
@@ -290,7 +283,6 @@
     {
       name: 'ae_create_text',
       mutation: true,
-      category: 'Text & Create',
       jsxMethod: 'createText',
       title: 'AE: create text layer',
       description: 'Creates one or more text layers; batch independent creations through the `operations` ' +
@@ -326,7 +318,6 @@
     {
       name: 'ae_create_shape',
       mutation: true,
-      category: 'Shape & Create',
       jsxMethod: 'createShape',
       title: 'AE: create shape layer',
       description: 'Creates one or more shape layers, each with one primitive (rectangle, ellipse, ' +
@@ -364,7 +355,6 @@
     {
       name: 'ae_create_camera',
       mutation: true,
-      category: '3D',
       jsxMethod: 'createCamera',
       title: 'AE: create camera',
       description: 'Creates one or more 3D cameras. Batch independent cameras via `operations`. ' +
@@ -398,7 +388,6 @@
     {
       name: 'ae_create_light',
       mutation: true,
-      category: '3D',
       jsxMethod: 'createLight',
       title: 'AE: create light',
       description: 'Creates one or more light layers. Batch independent lights via `operations`. ' +
@@ -434,7 +423,6 @@
     {
       name: 'ae_set_keyframe',
       mutation: true,
-      category: 'Animation',
       jsxMethod: 'setKeyframe',
       title: 'AE: set keyframe',
       description: 'Creates/updates keyframes and/or configures their interpolation (ease). ' +
@@ -501,7 +489,6 @@
     {
       name: 'ae_apply_effect',
       mutation: true,
-      category: 'Effects',
       jsxMethod: 'applyEffect',
       title: 'AE: apply effect',
       description: 'Applies one or more effects to layers; batch via `operations`. ' +
@@ -541,7 +528,6 @@
     {
       name: 'ae_set_effect_property',
       mutation: true,
-      category: 'Effects',
       jsxMethod: 'setEffectProperty',
       title: 'AE: set effect property',
       description: 'Sets property values INSIDE existing effects. Batch via `operations`. ' +
@@ -578,7 +564,6 @@
     {
       name: 'ae_list_available_effects',
       mutation: false,
-      category: 'Effects & GetInfo',
       jsxMethod: 'listAvailableEffects',
       title: 'AE: list available effects',
       description: 'Search the effects installed in this AE (built-ins + third-party) ' +
@@ -603,7 +588,6 @@
     {
       name: 'ae_create_mask',
       mutation: true,
-      category: 'Mask',
       jsxMethod: 'createMask',
       title: 'AE: create mask',
       description: 'Creates one or more new masks on layers with paths and (optionally) initial ' +
@@ -646,7 +630,6 @@
     {
       name: 'ae_modify_mask_path',
       mutation: true,
-      category: 'Mask',
       jsxMethod: 'modifyMaskPath',
       title: 'AE: modify mask path',
       description: 'Sets mask vector paths. Batch via `operations`. Each operation: ' +
@@ -683,7 +666,6 @@
     {
       name: 'ae_set_shape_path',
       mutation: true,
-      category: 'Shape & Create',
       jsxMethod: 'setShapePath',
       title: 'AE: set shape path',
       description: 'Sets the vector path on a shape-layer Path property — the bezier Path leaf inside ' +
@@ -724,7 +706,6 @@
     {
       name: 'ae_set_mask_properties',
       mutation: true,
-      category: 'Mask',
       jsxMethod: 'setMaskProperties',
       title: 'AE: set mask properties',
       description: 'Sets mask attributes. Batch via `operations`. Only the keys you pass are applied. ' +
@@ -760,7 +741,6 @@
     {
       name: 'ae_get_mask_info',
       mutation: false,
-      category: 'Mask & GetInfo',
       jsxMethod: 'getMaskInfo',
       title: 'AE: get mask info',
       description: 'Read-only snapshot of a mask: vertices, tangents, mode, ' +
@@ -785,7 +765,6 @@
     {
       name: 'ae_add_text_animator',
       mutation: true,
-      category: 'Text & Animation',
       jsxMethod: 'addTextAnimator',
       title: 'AE: add text animator',
       description: 'Adds Text Animator groups to TEXT layers; batch via `operations`. Each operation adds ' +
@@ -835,7 +814,6 @@
     {
       name: 'ae_animate_time_remap',
       mutation: true,
-      category: 'Timeremap',
       jsxMethod: 'animateTimeRemap',
       title: 'AE: animate time remap',
       description: 'Sets keyframes on a layer\'s Time Remap property — the tool for slow-motion, speed ' +
@@ -890,7 +868,6 @@
     {
       name: 'ae_render_comp_frames',
       mutation: false,
-      category: 'Vision',
       jsxMethod: 'renderCompFrames',
       waitingState: 'vision',
       title: 'AE: render comp frames (vision)',

@@ -35,9 +35,21 @@ const server = http.createServer(async (req, res) => {
     enableJsonResponse: true
   });
   res.on('close', () => { try { transport.close(); } catch {} try { mcp.close(); } catch {} });
-  await mcp.connect(transport);
-  const body = req.method === 'POST' ? await readBody(req) : undefined;
-  await transport.handleRequest(req, res, body);
+  try {
+    await mcp.connect(transport);
+    const body = req.method === 'POST' ? await readBody(req) : undefined;
+    await transport.handleRequest(req, res, body);
+  } catch (e) {
+    console.error('request handler error:', e);
+    if (!res.headersSent) {
+      try {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: String(e && e.message || e) }));
+      } catch {}
+    } else {
+      try { res.end(); } catch {}
+    }
+  }
 });
 
 server.listen(0, '127.0.0.1', async () => {

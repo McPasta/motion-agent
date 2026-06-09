@@ -30,7 +30,13 @@
       .replace(/\\/g, '\\\\')
       .replace(/'/g, "\\'")
       .replace(/\r/g, '\\r')
-      .replace(/\n/g, '\\n');
+      .replace(/\n/g, '\\n')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
+    // Whitelist method name: it is interpolated raw into the single-quoted JSX literal.
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(method)) {
+      return Promise.reject(new Error('Invalid bridge method name: ' + method));
+    }
     var code = "aeagent_call('" + method + "', '" + escaped + "', " + (isMutation ? 'true' : 'false') + ")";
     log('call', method, args || '', '(mutation=' + !!isMutation + ')');
     return evalScript(code).then(function (raw) {

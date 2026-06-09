@@ -37,7 +37,14 @@ function forward(body) {
     }, function (res) {
       var chunks = [];
       res.on('data', function (c) { chunks.push(c); });
-      res.on('end',  function ()  { resolve(Buffer.concat(chunks).toString('utf8')); });
+      res.on('end',  function ()  {
+        var bodyText = Buffer.concat(chunks).toString('utf8');
+        var code = res.statusCode;
+        if (code >= 200 && code < 300) { resolve(bodyText); }
+        // Non-2xx: reject so the request id gets a proper JSON-RPC error
+        // (raw error body has no jsonrpc/id and would never answer the CLI).
+        else { reject(new Error('HTTP ' + code + ': ' + bodyText)); }
+      });
     });
     req.on('error', reject);
     req.write(body);
@@ -72,9 +79,22 @@ function emitJsonRpcError(originalLine, err) {
   } catch (e) {}
 }
 
+// Graceful teardown: an EPIPE (CLI closed the pipe) is normal, not a crash.
+process.stdout.on('error', function (err) {
+  if (err && err.code === 'EPIPE') { process.exit(0); }
+});
+process.stdin.on('error', function () { process.exit(0); });
+process.on('uncaughtException', function (err) {
+  if (err && err.code === 'EPIPE') { process.exit(0); }
+  try { process.stderr.write('mcp_bridge: ' + (err && err.stack || err) + '\n'); } catch (e) {}
+  process.exit(1);
+});
+process.on('unhandledRejection', function () {});
+
 var buf = '';
+process.stdin.setEncoding('utf8'); // buffer partial multibyte seqs across chunks
 process.stdin.on('data', function (chunk) {
-  buf += chunk.toString('utf8');
+  buf += chunk;
   var nl;
   while ((nl = buf.indexOf('\n')) >= 0) {
     var line = buf.slice(0, nl).trim();

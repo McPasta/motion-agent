@@ -117,7 +117,6 @@ button { font-family: inherit; }
   font-size: var(--fs-11); font-weight: 600;
   margin-bottom: var(--sp-3);
 }
-.badge--ok  { background: var(--success-soft); color: var(--success); border: 1px solid rgba(63,185,80,0.3); }
 .badge--err { background: var(--error-soft);   color: var(--error);   border: 1px solid rgba(248,81,73,0.3); }
 
 .download-log {
@@ -1292,16 +1291,6 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   color: var(--text-muted);
   white-space: nowrap;
 }
-.mention-picker .mp-kbadge {
-  margin-left: auto;
-  padding: 0 4px;
-  background: var(--surface-3);
-  color: var(--text-muted);
-  border-radius: 3px;
-  font-size: var(--fs-10);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
 /* Loading / empty rows inside the list. */
 .mention-picker .mp-row.mp-loading,
 .mention-picker .mp-row.mp-empty,
@@ -1415,7 +1404,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 }
 
 /* ── Attachments inside chat history (rendered in user bubbles) ─────────── */
-/* Compact chips above the message text; click opens preview (image / text / PDF). */
+/* Compact chips above the message text; click opens preview (image / text). */
 .bubble-attachments {
   display: flex; flex-wrap: wrap; gap: 8px;
   margin: 0 0 6px 0;
@@ -1448,9 +1437,6 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
 .bubble-attachments .att-tile__name {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.bubble-attachments .att-tile__meta {
-  color: var(--text-muted); flex-shrink: 0;
-}
 
 .model-pill {
   display: inline-flex; align-items: center; gap: 8px;
@@ -1474,8 +1460,7 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   position: relative;
   top: 1px;
 }
-/* Pill dot colour comes from the effort level (data-level); "off" = muted grey.
-   .thinking/.streaming add only the pulse animation; colour persists. */
+/* Pill dot colour comes from the effort level (data-level); "off" = muted grey. */
 .status-dot[data-level="off"]    { background: var(--text-muted); }
 .status-dot[data-level="low"]    { background: var(--info);    opacity: 0.6; }
 .status-dot[data-level="medium"] { background: var(--info); }
@@ -1485,10 +1470,6 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   background: #C44867;
   box-shadow: 0 0 5px #C44867, 0 0 0 1.5px rgba(196, 72, 103, 0.25);
 }
-/* Default fallback when no data-level set yet (first paint before init). */
-.status-dot { background: var(--text-muted); }
-.status-dot.thinking  { animation: pulse 1.4s ease-in-out infinite; }
-.status-dot.streaming { animation: pulse 1s   ease-in-out infinite; }
 
 /* ───────── DRAWER (overlay sidebar — always overlay, never inline) ───────── */
 .drawer-backdrop {

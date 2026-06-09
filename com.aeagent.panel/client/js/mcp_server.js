@@ -179,12 +179,19 @@
   // (webStandardStreamableHttp.js:142-143 "Stateless transport cannot be reused
   // across requests"). Иначе initialize проходит, а tools/list падает.
   function handleOneRequest(sdk, req, res) {
-    var server = new sdk.McpServer({ name: 'aebridge', version: '0.1.0' });
-    registerTools(server);
-    var transport = new sdk.StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true
-    });
+    var server, transport;
+    try {
+      // Synchronous setup (registerTools can throw on a bad catalog) must reject
+      // the promise, not escape past the .catch at the call site → hung request.
+      server = new sdk.McpServer({ name: 'aebridge', version: '0.1.0' });
+      registerTools(server);
+      transport = new sdk.StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true
+      });
+    } catch (e) {
+      return Promise.reject(e);
+    }
     res.on('close', function () {
       try { transport.close(); } catch (e) {}
       try { server.close(); }    catch (e) {}
@@ -227,44 +234,50 @@
     return new Promise(function (resolve, reject) {
       httpServer.on('error', reject);
       httpServer.listen(0, '127.0.0.1', function () {
-        port = httpServer.address().port;
-
-        // mcp_bridge.js lives in the extension root.
-        var extPath = (Cs && Cs.csInterface && typeof Cs.csInterface.getSystemPath === 'function')
-          ? Cs.csInterface.getSystemPath('extension')
-          : null;
-        if (!extPath) {
-          reject(new Error('Cannot resolve extension path for mcp_bridge.js'));
-          return;
-        }
-        var bridgePath = path.join(extPath, 'mcp_bridge.js');
-
-        var cfgPath = path.join(
-          os.tmpdir(),
-          'aeagent-mcp-' + process.pid + '-' + Date.now() + '.json'
-        );
-        var cfg = {
-          mcpServers: {
-            aebridge: {
-              command: 'node',
-              args: [bridgePath, '--panel-url', 'http://127.0.0.1:' + port + '/mcp']
-            }
-          }
-        };
-        fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf8');
-        mcpConfigPath = cfgPath;
-        started = true;
-        log('listening on 127.0.0.1:' + port);
-        log('bridge:', bridgePath);
-        log('mcp config:', mcpConfigPath);
-
+        // Unguarded callback: any throw below (path.join / writeFileSync) would
+        // leave start() pending forever, so reject() instead of letting it escape.
         try {
-          window.addEventListener('beforeunload', function () {
-            try { fs.unlinkSync(cfgPath); } catch (e) {}
-          });
-        } catch (e) {}
+          port = httpServer.address().port;
 
-        resolve({ port: port, mcpConfigPath: mcpConfigPath });
+          // mcp_bridge.js lives in the extension root.
+          var extPath = (Cs && Cs.csInterface && typeof Cs.csInterface.getSystemPath === 'function')
+            ? Cs.csInterface.getSystemPath('extension')
+            : null;
+          if (!extPath) {
+            reject(new Error('Cannot resolve extension path for mcp_bridge.js'));
+            return;
+          }
+          var bridgePath = path.join(extPath, 'mcp_bridge.js');
+
+          var cfgPath = path.join(
+            os.tmpdir(),
+            'aeagent-mcp-' + process.pid + '-' + Date.now() + '.json'
+          );
+          var cfg = {
+            mcpServers: {
+              aebridge: {
+                command: 'node',
+                args: [bridgePath, '--panel-url', 'http://127.0.0.1:' + port + '/mcp']
+              }
+            }
+          };
+          fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf8');
+          mcpConfigPath = cfgPath;
+          started = true;
+          log('listening on 127.0.0.1:' + port);
+          log('bridge:', bridgePath);
+          log('mcp config:', mcpConfigPath);
+
+          try {
+            window.addEventListener('beforeunload', function () {
+              try { fs.unlinkSync(cfgPath); } catch (e) {}
+            });
+          } catch (e) {}
+
+          resolve({ port: port, mcpConfigPath: mcpConfigPath });
+        } catch (e) {
+          reject(e);
+        }
       });
     });
   }

@@ -181,6 +181,7 @@
         };
         Store.addMessage(processingChatId, msg);
         renderAskBlock(msg, processingChatId);
+        return true;   // claimed: ask was rendered for the processing chat
       });
 
       // On active-chat change: show only this chat's scoped UI. If the user
@@ -788,9 +789,12 @@
       });
     } catch (e) {
       // Synchronous spawn failure → onExit never fires, but finalizeBlock closes
-      // the run-timer (stamp + freeze) on its own.
-      var failBlock = addAssistantBlock();
+      // the run-timer (stamp + freeze) on its own. Finalize the block already on
+      // screen (it owns the player/timer/typer) instead of orphaning it behind a
+      // second one — that leaves the original "Думаю" tail + status-typer leaking.
+      var failBlock = currentBlock || addAssistantBlock();
       finalizeBlock(failBlock, { forceErrorChip: AEAgentL10n.t('errors.spawn_error') + (e.message || e) });
+      processingChatId = null;
       setSending(false);
       currentBlock = null;
     }
@@ -861,7 +865,13 @@
       '</div>' +
       '<div class="modal-body"><div class="usage-card" id="usageBody">' + AEAgentL10n.t('status.loading_limits') + '</div></div>';
 
-    function closeUsage() { backdrop.hidden = true; modal.hidden = true; }
+    // Remove the backdrop listener on close too — the X button closes without
+    // firing it, so {once:true} alone would leave it lingering on the shared
+    // backdrop and later fire for unrelated composer modals.
+    function closeUsage() {
+      backdrop.removeEventListener('click', closeUsage);
+      backdrop.hidden = true; modal.hidden = true;
+    }
     modal.querySelector('[data-action="close"]').addEventListener('click', closeUsage);
     backdrop.addEventListener('click', closeUsage, { once: true });
     backdrop.hidden = false;
@@ -960,7 +970,7 @@
   }
 
   // Attachment chips under a user bubble (thumb/icon + name). Click opens the
-  // preview (image lightbox, text viewer, PDF in system).
+  // preview (image lightbox, text viewer).
   function renderAttachments(attachments) {
     var wrap = document.createElement('div');
     wrap.className = 'bubble-attachments';
@@ -976,7 +986,7 @@
           (att.thumb || ('file:///' + String(att.path || '').replace(/\\/g, '/'))) +
         ')';
       } else {
-        thumb.textContent = att.kind === 'pdf' ? 'PDF' : 'TXT';
+        thumb.textContent = 'TXT';
       }
       tile.appendChild(thumb);
 
@@ -1801,7 +1811,6 @@
         allowOther: true,
         otherPlaceholder: AEAgentL10n.t('ask.custom_option'),
         onSubmit: function (a) { submitAll([answerToText(a, mapped)]); },
-        onSkip:   function ()  { submitAll(['[skipped]']); },
         onClose:  function ()  { closeAsk(); }
       });
     } else {
@@ -2077,16 +2086,14 @@
   // ── Empty state ───────────────────────────────────────
   // Quick-action buttons (title + prompt) are user-editable, persisted in
   // Settings under 'quickActions'; defaults seed the first run.
-  var DEFAULT_QUICK_ACTIONS = [
-    { title: AEAgentL10n.t('empty.quick_action_solid'),     prompt: AEAgentL10n.t('empty.quick_action_solid_prompt') },
-    { title: AEAgentL10n.t('empty.quick_action_overview'),     prompt: AEAgentL10n.t('empty.quick_action_overview_prompt') },
-    { title: AEAgentL10n.t('empty.quick_action_wiggle'), prompt: AEAgentL10n.t('empty.quick_action_wiggle_prompt') }
-  ];
-  // Pencil from assets/SVG-ico/SideBar-Chats/pencil-2.svg (fill, currentColor).
-  var QA_PENCIL_SVG =
-    '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">' +
-      '<path d="M22.987,5.451c-.028-.177-1.767-1.464-2.928-1.157-1.132-2.753-1.412-2.931-1.44-.237-.039-.479,.011-.682,.137-.118,.073-2.954,1.849-8.712,7.566C3.135,14.807,1.545,17.213,1.48,17.312c-.091,.14-.146,.301-.159,.467l-.319,4.071c-.022,.292,.083,.578,.29,.785,.188,.188,.443,.293,.708,.293,.025,0,.051,0,.077-.003l4.101-.316c.165-.013,.324-.066,.463-.155,.1-.064,2.523-1.643,8.585-7.662,5.759-5.718,7.548-8.535,7.622-8.652,.128-.205,.178-.45,.14-.689Zm-9.17,7.922c-4.93,4.895-7.394,6.78-8.064,7.263l-2.665,.206,.206-2.632c.492-.672,2.393-3.119,7.312-8.004,1.523-1.512,2.836-2.741,3.942-3.729,.01,.002,.02,.004,.031,.006,.012,.002,1.237,.214,2.021,.98,.772,.755,.989,1.93,.995,1.959,0,.004,.002,.007,.002,.011-.999,1.103-2.245,2.416-3.78,3.94Zm5.309-5.684c-.239-.534-.597-1.138-1.127-1.656-.524-.513-1.134-.861-1.674-1.093,1.139-.95,1.908-1.516,2.309-1.797,.419,.124,1.049,.377,1.481,.8,.453,.456,.695,1.081,.81,1.469-.285,.4-.851,1.159-1.798,2.278Z"/>' +
-    '</svg>';
+  // Built fresh on each call so t() resolves at render time and follows language switches.
+  function defaultQuickActions() {
+    return [
+      { title: AEAgentL10n.t('empty.quick_action_comp'),     prompt: AEAgentL10n.t('empty.quick_action_comp_prompt') },
+      { title: AEAgentL10n.t('empty.quick_action_overview'), prompt: AEAgentL10n.t('empty.quick_action_overview_prompt') },
+      { title: AEAgentL10n.t('empty.quick_action_help'),     prompt: AEAgentL10n.t('empty.quick_action_help_prompt') }
+    ];
+  }
 
   function getQuickActions() {
     var qa = global.AEAgentSettings ? global.AEAgentSettings.get('quickActions', null) : null;
@@ -2095,7 +2102,7 @@
         return { title: String((x && x.title) || ''), prompt: String((x && x.prompt) || '') };
       });
     }
-    return DEFAULT_QUICK_ACTIONS.map(function (x) { return { title: x.title, prompt: x.prompt }; });
+    return defaultQuickActions();
   }
   function saveQuickActions(arr) {
     if (global.AEAgentSettings) global.AEAgentSettings.set('quickActions', arr);
@@ -2153,7 +2160,11 @@
     var promptEl = card.querySelector('.qa-edit__prompt');
     nameEl.value   = item.title  || '';
     promptEl.value = item.prompt || '';
-    setTimeout(function () { nameEl.focus(); nameEl.select(); }, 0);
+    setTimeout(function () {
+      nameEl.focus();
+      var n = nameEl.value.length;
+      try { nameEl.setSelectionRange(n, n); } catch (e) {}   // caret at end, no select-all highlight
+    }, 0);
 
     // Grow the field with its content up to a cap, then scroll.
     function autoGrowPrompt() {

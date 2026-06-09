@@ -195,8 +195,6 @@
   font-variant-numeric: tabular-nums;
   transition: background var(--dur-base) var(--ease),
               color var(--dur-base) var(--ease);
-  position: relative;
-  overflow: hidden;
 }
 
 /* When selected — keep digit visible on accent fill */
@@ -220,10 +218,6 @@
 .ask-block [role="listbox"] > button.ask-option:hover > .ask-option__num {
   color: #ffffff !important;
   font-weight: 600 !important;
-}
-
-.ask-option__enter {
-  display: none !important;
 }
 
 /* ---------- Multi: checkbox replaces digit badge ---------- */
