@@ -1048,14 +1048,16 @@
     if (!els.input) return '';
     var out = [];
     walkText(els.input, 'display', out);
-    return out.join('').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n');
+    // Strip U+200B same as inputText() so sent text matches the empty check.
+    return out.join('').replace(/​/g, '').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n');
   }
 
   function getStructuredText() {
     if (!els.input) return '';
     var out = [];
     walkText(els.input, 'structured', out);
-    return out.join('').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n');
+    // Strip U+200B same as inputText() so sent text matches the empty check.
+    return out.join('').replace(/​/g, '').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n');
   }
 
   function updateSendBtn() {

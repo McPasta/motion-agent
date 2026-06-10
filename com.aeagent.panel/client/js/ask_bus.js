@@ -35,7 +35,11 @@
 
   function answer(id, value) {
     var item = pending[id];
-    if (!item) return false;
+    if (!item) {
+      // Surfaces double-answer races (e.g. timeout vs user click) for debugging.
+      console.warn('[ask-bus] answer() for unknown/already answered id:', id);
+      return false;
+    }
     delete pending[id];
     try { item.resolve(value); } catch (e) { console.error('[ask-bus]', e); }
     return true;

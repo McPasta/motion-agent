@@ -7,6 +7,7 @@
   var cp = cep_node.require('child_process');
   var Config = global.AEAgentConfig;
   var Bootstrap = global.AEAgentBootstrap;
+  var L10n = global.AEAgentL10n;
 
   var LOGIN_TIMEOUT_MS = 180 * 1000;
   var STATUS_TIMEOUT_MS = 5000;
@@ -24,15 +25,21 @@
   function getStatus() {
     var claudePath;
     try { claudePath = getClaudePath(); } catch (e) { return null; }
+    var out;
     try {
-      var out = cp.execFileSync(claudePath, ['auth', 'status', '--json'], {
+      out = cp.execFileSync(claudePath, ['auth', 'status', '--json'], {
         encoding: 'utf8',
         timeout: STATUS_TIMEOUT_MS,
         windowsHide: true
       });
+    } catch (e) {
+      log('auth status exec failed:', e.message);
+      return null;
+    }
+    try {
       return JSON.parse(out);
     } catch (e) {
-      log('auth status failed:', e.message);
+      log('auth status parse failed:', e.message, 'raw:', String(out).slice(0, 200));
       return null;
     }
   }
@@ -158,7 +165,7 @@
 
       timeoutId = setTimeout(function () {
         settle(function () {
-          reject(new Error(AEAgentL10n.t('auth.login_timeout_error', { timeout_seconds: LOGIN_TIMEOUT_MS / 1000 })));
+          reject(new Error(L10n.t('auth.login_timeout_error', { timeout_seconds: LOGIN_TIMEOUT_MS / 1000 })));
         });
       }, LOGIN_TIMEOUT_MS);
 
@@ -176,7 +183,7 @@
             var fb = spawnLoginConsoleFallback();
             if (onProgress) onProgress({ kind: 'spawned', pid: fb.pid, mode: 'console-fallback' });
           } catch (e2) {
-            settle(function () { reject(new Error(AEAgentL10n.t('errors.fallback_spawn_failed') + e2.message)); });
+            settle(function () { reject(new Error(L10n.t('errors.fallback_spawn_failed') + e2.message)); });
           }
         }
         child.on('exit', function (code) {
@@ -204,11 +211,11 @@
             var fb = spawnLoginConsoleFallback();
             if (onProgress) onProgress({ kind: 'spawned', pid: fb.pid, mode: 'console-fallback' });
           } catch (e2) {
-            settle(function () { reject(new Error(AEAgentL10n.t('errors.failed_to_launch_claude') + e2.message)); });
+            settle(function () { reject(new Error(L10n.t('errors.failed_to_launch_claude') + e2.message)); });
           }
         });
       } catch (e) {
-        settle(function () { reject(new Error(AEAgentL10n.t('errors.failed_to_launch_claude') + e.message)); });
+        settle(function () { reject(new Error(L10n.t('errors.failed_to_launch_claude') + e.message)); });
       }
     });
   }

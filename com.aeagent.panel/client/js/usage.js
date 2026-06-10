@@ -23,7 +23,7 @@
       var v = global.AEAgentBootstrap && global.AEAgentBootstrap.getResolvedClaudeVersion();
       if (v) return v;
     } catch (e) {}
-    return Config.TESTED_CLAUDE_VERSION || '2.0.0';
+    return Config.TESTED_CLAUDE_VERSION;
   }
 
   // GET against api.anthropic.com → parsed JSON, or rejection with a readable message.
@@ -122,10 +122,64 @@
     return 'Resets ' + DAYS[d.getDay()] + ' ' + time12(d);
   }
 
+  // ── Limit-exhausted detection + localized gray-notice text (chat send-gate). ──
+  var DAYS_RU = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+
+  // A window counts as exhausted only at 100% AND not already reset: a stale
+  // cached 100% whose resets_at is in the past must NOT block a fresh send.
+  function segExhausted(seg) {
+    if (!seg || typeof seg.utilization !== 'number' || seg.utilization < 100) return false;
+    if (seg.resets_at) {
+      var t = new Date(seg.resets_at).getTime();
+      if (isFinite(t) && t <= Date.now()) return false;
+    }
+    return true;
+  }
+
+  // → { window: '5h'|'weekly', resetIso } for the first exhausted window, else null.
+  function limitState(u) {
+    if (!u) return null;
+    if (segExhausted(u.five_hour))        return { window: '5h',     resetIso: u.five_hour.resets_at };
+    if (segExhausted(u.seven_day))        return { window: 'weekly', resetIso: u.seven_day.resets_at };
+    if (segExhausted(u.seven_day_sonnet)) return { window: 'weekly', resetIso: u.seven_day_sonnet.resets_at };
+    return null;
+  }
+
+  // Localized time-left "2ч 14м" / "2h 14m" (reuses the run-timer unit tokens).
+  function resetInLoc(iso) {
+    var ms = new Date(iso).getTime() - Date.now();
+    if (!isFinite(ms) || ms < 0) ms = 0;
+    var totalMin = Math.floor(ms / 60000);
+    var h = Math.floor(totalMin / 60), m = totalMin % 60;
+    var H = AEAgentL10n.t('status.unit_hour'), M = AEAgentL10n.t('status.unit_min');
+    return h > 0 ? (h + H + (m > 0 ? ' ' + m + M : '')) : (m + M);
+  }
+  // Localized day + clock: RU 24h "Пт 18:00", EN 12h "Fri 6:00 PM".
+  function resetAtLoc(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    if (AEAgentL10n.getLang() === 'en') return DAYS[d.getDay()] + ' ' + time12(d);
+    return DAYS_RU[d.getDay()] + ' ' + d.getHours() + ':' + pad2(d.getMinutes());
+  }
+
+  // Full gray-notice line, e.g. "5-часовой лимит исчерпан · сброс через 2ч 14м".
+  function limitText(state) {
+    if (!state) return '';
+    if (state.window === '5h') {
+      return AEAgentL10n.t('status.limit_5h_title') + ' · ' +
+             AEAgentL10n.t('status.limit_reset_in', { t: resetInLoc(state.resetIso) });
+    }
+    return AEAgentL10n.t('status.limit_weekly_title') + ' · ' +
+           AEAgentL10n.t('status.limit_reset_at', { when: resetAtLoc(state.resetIso) });
+  }
+
   global.AEAgentUsage = {
     fetch:   fetchUsage,    // → { five_hour, seven_day, seven_day_sonnet, ... }
     profile: fetchProfile,  // → { account:{has_claude_max,...}, organization:{rate_limit_tier} }
     fmtResetIn:     fmtResetIn,
-    fmtResetWeekly: fmtResetWeekly
+    fmtResetWeekly: fmtResetWeekly,
+    limitState:     limitState,   // null | { window, resetIso }
+    limitText:      limitText     // localized gray-notice string
   };
 })(window);

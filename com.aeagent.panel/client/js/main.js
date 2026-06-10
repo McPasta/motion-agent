@@ -155,7 +155,7 @@
   }
 
   function confirmAndLogout() {
-    if (confirm(AEAgentL10n.t('confirm.logout_confirm'))) doLogout();
+    if (confirm(L10n.t('confirm.logout_confirm'))) doLogout();
   }
 
   function newChat()       { if (Chat) Chat.startNewChat(); }
@@ -187,6 +187,26 @@
   // ── Boot ──
   diag('panel boot ' + new Date().toISOString());
 
+  // A sibling module that failed to load would otherwise crash boot with a
+  // cryptic TypeError on its first use; bail out with a readable error instead.
+  var missingModules = [];
+  if (!Config)    missingModules.push('AEAgentConfig');
+  if (!Bootstrap) missingModules.push('AEAgentBootstrap');
+  if (!Auth)      missingModules.push('AEAgentAuth');
+  if (!Chat)      missingModules.push('AEAgentChat');
+  if (!Mcp)       missingModules.push('AEAgentMcp');
+  if (!Sidebar)   missingModules.push('AEAgentSidebar');
+  if (!L10n)      missingModules.push('AEAgentL10n');
+  if (missingModules.length) {
+    diag('FATAL: missing module globals: ' + missingModules.join(', '));
+    // Plain text on purpose: L10n itself may be among the missing modules.
+    if (els.bootFailMsg) els.bootFailMsg.textContent = 'Failed to load panel modules: ' + missingModules.join(', ');
+    // Retry can't fix a failed script load; a full reload re-runs all scripts.
+    if (els.bootRetryBtn) els.bootRetryBtn.addEventListener('click', function () { location.reload(); });
+    showState('bootfailed');
+    return;
+  }
+
   try {
     var cs = new CSInterface();
     var info = cs.getHostEnvironment();
@@ -197,7 +217,7 @@
 
   if (typeof cep_node === 'undefined') {
     diag('FATAL: cep_node not available — check --enable-nodejs in manifest');
-    if (els.bootFailMsg) els.bootFailMsg.textContent = AEAgentL10n.t('errors.cep_node_unavailable');
+    if (els.bootFailMsg) els.bootFailMsg.textContent = L10n.t('errors.cep_node_unavailable');
     showState('bootfailed');
     return;
   }
@@ -206,7 +226,8 @@
     var os = cep_node.require('os');
     diag('node: ' + process.versions.node + ', ' + os.platform() + ' ' + os.release());
     diag('plugin-data: ' + Config.PLUGIN_DATA_DIR);
-    diag('creds-file: ' + Config.CREDS_FILE);
+    // Existence only: the full credentials path must not end up in logs.
+    diag('creds-file exists: ' + cep_node.require('fs').existsSync(Config.CREDS_FILE));
   } catch (e) {
     diag('cep_node probe error: ' + (e && e.message ? e.message : e));
   }

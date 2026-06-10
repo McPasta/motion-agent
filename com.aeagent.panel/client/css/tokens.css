@@ -42,6 +42,9 @@
   --accent-hover:  var(--accent-orange-hover);
   --accent-soft:   var(--accent-orange-soft);
   --accent-fg:     #ffffff;     /* foreground on accent fill */
+  /* Bare RGB triplet for rgba(var(--accent-rgb), a) overlays (composer drop
+     tint). Kept at the shipped overlay value, not derived from --accent. */
+  --accent-rgb:    158, 130, 226;
 
   /* ───────── Semantic ───────── */
   --success: #3FB950;

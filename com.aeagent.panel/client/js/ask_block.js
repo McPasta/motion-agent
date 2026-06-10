@@ -51,7 +51,7 @@
     return svg(14, 14,
       '<line x1="5" y1="5" x2="13" y2="13"></line>' +
       '<line x1="13" y1="5" x2="5" y2="13"></line>',
-      'stroke-width="1.6"');
+      { 'stroke-width': '1.6' });
   }
   function iconPencil() {
     var ns = 'http://www.w3.org/2000/svg';
@@ -68,30 +68,28 @@
   function iconCheck() {
     return svg(10, 10,
       '<polyline points="3 7 6 10 11 4"></polyline>',
-      'stroke-width="2" stroke-linejoin="round"');
+      { 'stroke-width': '2', 'stroke-linejoin': 'round' });
   }
   function iconHandle() {
     return svg(28, 28,
       '<line x1="9" y1="13" x2="23" y2="13"></line>' +
       '<line x1="9" y1="19" x2="23" y2="19"></line>',
-      'stroke-width="2"');
+      { 'stroke-width': '2' });
   }
+  // extra: optional map of additional attributes, e.g. { 'stroke-width': '2' }
   function svg(w, h, inner, extra) {
     var ns = 'http://www.w3.org/2000/svg';
     var s = document.createElementNS(ns, 'svg');
     s.setAttribute('width', w);
     s.setAttribute('height', h);
-    s.setAttribute('viewBox', extra && extra.indexOf('viewBox-override') >= 0
-      ? extra.match(/viewBox-override="([^"]+)"/)[1]
-      : '0 0 ' + (w + 4) + ' ' + (h + 4));
+    s.setAttribute('viewBox', '0 0 ' + (w + 4) + ' ' + (h + 4));
     s.setAttribute('fill', 'none');
     s.setAttribute('stroke', 'currentColor');
     s.setAttribute('stroke-linecap', 'round');
     if (extra) {
-      var attrs = extra.replace(/viewBox-override="[^"]+"/, '').trim();
-      var re = /([a-z-]+)="([^"]*)"/gi;
-      var m;
-      while ((m = re.exec(attrs))) s.setAttribute(m[1], m[2]);
+      for (var k in extra) {
+        if (Object.prototype.hasOwnProperty.call(extra, k)) s.setAttribute(k, extra[k]);
+      }
     }
     s.innerHTML = inner;
     return s;
@@ -144,7 +142,7 @@
       pill.style.transition = prev;
     });
 
-    return { bar: bar, buttons: btns, pill: pill, movePill: movePill };
+    return { bar: bar };
   }
 
   /* ---------- Common scaffold ---------- */
@@ -222,7 +220,6 @@
       optionsSlot: optionsSlot,
       otherInput: otherInput,
       skipBtn: sendBtn,                 // legacy field name kept for callers
-      tabs: tabsApi,
       getAnswer: function () { return null; }, // replaced by per-type renderers
       updateFooter: function () {}      // installed by attachFooter
     };

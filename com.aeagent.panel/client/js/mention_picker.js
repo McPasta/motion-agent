@@ -392,6 +392,7 @@
       e.preventDefault();
     });
     list.addEventListener('click', function (e) {
+      if (!e.target || !e.target.closest) return; // e.target may be a non-Element node
       var rowEl = e.target.closest('.mp-row');
       if (!rowEl) return;
       var idx = parseInt(rowEl.getAttribute('data-idx'), 10);
@@ -626,6 +627,7 @@
     els.picker.hidden = false;
     els.loading.hidden = !!state.tree;
     els.list.hidden    = !state.tree;
+    els.empty.hidden   = true; // reset stale 'no results' from previous session
 
     if (opts.contextRef) preExpandForContext(opts.contextRef);
 

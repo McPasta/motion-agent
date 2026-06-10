@@ -26,51 +26,60 @@
     return 0;
   }
 
+  // Async (execFile, not execFileSync): a hung binary must not freeze the CEF UI thread.
   function tryGetVersion(binPath) {
-    try {
-      var out = cp.execFileSync(binPath, ['--version'], {
+    return new Promise(function (resolve) {
+      cp.execFile(binPath, ['--version'], {
         encoding: 'utf8',
         timeout: 5000,
         windowsHide: true
+      }, function (err, out) {
+        if (err) {
+          log('execFile failed for', binPath, err.message);
+          resolve(null);
+          return;
+        }
+        var m = out.match(/(\d+\.\d+\.\d+)/);
+        resolve(m ? m[1] : null);
       });
-      var m = out.match(/(\d+\.\d+\.\d+)/);
-      return m ? m[1] : null;
-    } catch (e) {
-      log('execFileSync failed for', binPath, e.message);
-      return null;
-    }
+    });
   }
 
   function resolveWhereClaude() {
-    try {
-      var out = cp.execSync('where claude', {
+    return new Promise(function (resolve) {
+      cp.exec('where claude', {
         encoding: 'utf8',
         timeout: 5000,
         windowsHide: true
+      }, function (err, out) {
+        if (err) { resolve(null); return; }
+        var lines = out.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+        resolve(lines[0] || null);
       });
-      var lines = out.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
-      return lines[0] || null;
-    } catch (e) {
-      return null;
-    }
+    });
   }
 
+  // Walks PROBE_PATHS sequentially (first valid hit wins); resolves {path, version} or null.
   function probe() {
-    for (var i = 0; i < Config.PROBE_PATHS.length; i++) {
-      var p = Config.PROBE_PATHS[i];
-      if (p === null) p = resolveWhereClaude();
-      if (!p) continue;
-      if (!fs.existsSync(p)) { log('skip (not exists):', p); continue; }
-      var ver = tryGetVersion(p);
-      if (!ver) { log('skip (no version):', p); continue; }
-      if (compareVersions(ver, Config.MIN_CLAUDE_VERSION) < 0) {
-        log('skip (too old):', p, ver, '< MIN', Config.MIN_CLAUDE_VERSION);
-        continue;
-      }
-      log('found:', p, 'version:', ver);
-      return { path: p, version: ver };
+    function tryAt(i) {
+      if (i >= Config.PROBE_PATHS.length) return Promise.resolve(null);
+      var raw = Config.PROBE_PATHS[i];
+      var resolveP = (raw === null) ? resolveWhereClaude() : Promise.resolve(raw);
+      return resolveP.then(function (p) {
+        if (!p) return tryAt(i + 1);
+        if (!fs.existsSync(p)) { log('skip (not exists):', p); return tryAt(i + 1); }
+        return tryGetVersion(p).then(function (ver) {
+          if (!ver) { log('skip (no version):', p); return tryAt(i + 1); }
+          if (compareVersions(ver, Config.MIN_CLAUDE_VERSION) < 0) {
+            log('skip (too old):', p, ver, '< MIN', Config.MIN_CLAUDE_VERSION);
+            return tryAt(i + 1);
+          }
+          log('found:', p, 'version:', ver);
+          return { path: p, version: ver };
+        });
+      });
     }
-    return null;
+    return tryAt(0);
   }
 
   // install.ps1 кладёт бинарь в %USERPROFILE%\.local\bin\; вызывающий делает re-probe чтобы его подобрать.
@@ -85,7 +94,11 @@
         "$env:CLAUDE_INSTALL_DIR='" + Config.BIN_DIR.replace(/'/g, "''") + "'; " +
         "Invoke-RestMethod " + Config.CLAUDE_INSTALL_PS1_URL + " | Invoke-Expression";
 
-      var ps = cp.spawn('powershell', [
+      // Absolute path: immune to PATH tampering / stripped PATH in the AE host process.
+      var psExe = (process.env.SystemRoot || 'C:\\Windows') +
+        '\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+
+      var ps = cp.spawn(psExe, [
         '-NoProfile',
         '-NonInteractive',
         '-ExecutionPolicy', 'Bypass',
@@ -98,8 +111,12 @@
         if (progressCb) progressCb({ kind: 'log', text: text });
       });
       ps.stderr.on('data', function (chunk) {
-        stderrBuf += chunk.toString();
+        // keep only the tail so a chatty installer can't bloat memory
+        stderrBuf = (stderrBuf + chunk.toString()).slice(-4000);
       });
+      // stream errors must hit the failure path, otherwise the promise hangs forever
+      ps.stdout.on('error', function (err) { reject(err); });
+      ps.stderr.on('error', function (err) { reject(err); });
       ps.on('error', function (err) { reject(err); });
       ps.on('exit', function (code) {
         if (code === 0) resolve();
@@ -114,25 +131,27 @@
       return Promise.resolve({ path: resolvedPath, version: resolvedVersion });
     }
     if (progressCb) progressCb({ kind: 'state', state: 'PROBING' });
-    var hit = probe();
-    if (hit) {
-      resolvedPath = hit.path;
-      resolvedVersion = hit.version;
-      if (progressCb) progressCb({ kind: 'state', state: 'READY' });
-      return Promise.resolve(hit);
-    }
-    if (progressCb) progressCb({ kind: 'state', state: 'DOWNLOADING' });
-    log('no binary found, downloading');
-    return downloadClaude(progressCb).then(function () {
-      var afterInstall = probe();
-      if (!afterInstall) {
-        if (progressCb) progressCb({ kind: 'state', state: 'FAILED' });
-        throw new Error('Bootstrap failed: claude binary not found after install');
+    return probe().then(function (hit) {
+      if (hit) {
+        resolvedPath = hit.path;
+        resolvedVersion = hit.version;
+        if (progressCb) progressCb({ kind: 'state', state: 'READY' });
+        return hit;
       }
-      resolvedPath = afterInstall.path;
-      resolvedVersion = afterInstall.version;
-      if (progressCb) progressCb({ kind: 'state', state: 'READY' });
-      return afterInstall;
+      if (progressCb) progressCb({ kind: 'state', state: 'DOWNLOADING' });
+      log('no binary found, downloading');
+      return downloadClaude(progressCb).then(function () {
+        return probe();
+      }).then(function (afterInstall) {
+        if (!afterInstall) {
+          if (progressCb) progressCb({ kind: 'state', state: 'FAILED' });
+          throw new Error('Bootstrap failed: claude binary not found after install');
+        }
+        resolvedPath = afterInstall.path;
+        resolvedVersion = afterInstall.version;
+        if (progressCb) progressCb({ kind: 'state', state: 'READY' });
+        return afterInstall;
+      });
     });
   }
 
@@ -149,7 +168,7 @@
     ensureClaudeBinary: ensureClaudeBinary,
     getResolvedClaudePath: getResolvedClaudePath,
     getResolvedClaudeVersion: getResolvedClaudeVersion,
-    // exposed for diagnostics:
+    // exposed for diagnostics (async, resolves {path, version} or null):
     _probe: probe
   };
 })(window);

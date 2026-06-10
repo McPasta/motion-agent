@@ -26,7 +26,7 @@ _Жизненный цикл панели: bootstrap бинаря → OAuth-ло
 - CLI коннектится к MCP не по HTTP, а через stdio-прокси `mcp_bridge.js` — обход 60с-таймаута Claude CLI на HTTP tool-call (нужен для долгого `ae_ask_user`).
 - Если `Mcp.start()` упал — `doInitChat(null)`: чат стартует без AE-tools (graceful fallback), не падает.
 - System prompt = блоки `ru`/`en` с template-переменными (`{{vision_rule}}`, `{{mentions_rule}}`) — новые сквозные правила добавлять туда.
-- `--disallowed-tools` глушит встроенные tools Claude (Bash/Read/Web/Task-семейство) — Claude работает с AE только через `ae_*`; список в `cli.js`.
+- `--disallowed-tools` глушит встроенные tools Claude (Bash/Read/Write/Web/AskUserQuestion/Task-семейство/TodoWrite/ToolSearch) — Claude работает с AE только через `ae_*` (вместо встроенного AskUserQuestion — свой `ae_ask_user`); полный список в `cli.js`.
 - Подсказки про конкретные tools живут в их `description`, НЕ в system prompt.
 - Soft-fail: tool может вернуть успех с `resolved:false` (развилка), а не ошибку — Claude сам восстанавливается.
 - Упавшие tool-ы намеренно НЕ попадают в ленту; turn, где всё упало — красная end-плашка (`chat.js`).

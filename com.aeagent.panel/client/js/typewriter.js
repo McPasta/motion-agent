@@ -41,7 +41,15 @@
   }
 
   TextStreamer.prototype.push = function (text) {
-    if (!text || this.finished) return;
+    if (!text) return;
+    // Chunks arriving after finish are intentionally dropped (reopening would
+    // re-fire onDone chains); warn so this race is visible in DevTools.
+    if (this.finished) {
+      if (global.console && global.console.warn) {
+        global.console.warn('[typewriter] push() after finish dropped (' + text.length + ' chars)');
+      }
+      return;
+    }
     this.queue += text;
     this._kick();
   };
@@ -60,6 +68,7 @@
     this.streamEnded = true;
     this.finished = true;
     this._render();
+    this.target = null; // after the final frozen render: stray calls become no-ops
   };
 
   // Skip the typewriter (history replay): reveal everything instantly.
@@ -85,6 +94,7 @@
   TextStreamer.prototype.destroy = function () {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.finished = true;
+    this.target = null;
   };
 
   TextStreamer.prototype.isDone = function () {
@@ -147,6 +157,7 @@
   };
 
   TextStreamer.prototype._render = function () {
+    if (!this.target) return; // destroyed/aborted: orphan timers must not touch DOM
     this.target.innerHTML = renderMarkdown(this.shown);
     if (this.onUpdate) this.onUpdate();
   };

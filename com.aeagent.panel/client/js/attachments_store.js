@@ -84,7 +84,9 @@
     ensureDir(targetDir);
     var promises = attachments.map(function (att) {
       return readArrayBuffer(att.file).then(function (ab) {
-        var fname = safeName(att.name);
+        // Prefix with the unique attachment id: sanitized names may collide
+        // (e.g. two non-ASCII names both become '____.txt') within one msgId.
+        var fname = (att.id ? att.id + '_' : '') + safeName(att.name);
         var diskPath = path.join(targetDir, fname);
         fs.writeFileSync(diskPath, Buffer.from(ab));
         return {

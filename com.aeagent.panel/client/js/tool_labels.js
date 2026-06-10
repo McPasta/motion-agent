@@ -5,7 +5,8 @@
 
   function stripPrefix(toolName) {
     // MCP names come as "mcp__aebridge__ae_create_solid" — strip the prefix.
-    var m = /^mcp__[^_]+__(.+)$/.exec(toolName || '');
+    // Lazy match keeps this working even if the server name contains "_".
+    var m = /^mcp__.+?__(.+)$/.exec(toolName || '');
     return m ? m[1] : (toolName || '');
   }
 

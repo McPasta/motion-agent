@@ -645,8 +645,11 @@ button { font-family: inherit; }
   display: flex;
   flex-direction: column;
   min-width: 0;
-  /* Cell look in EVERY state (live + finalized): the bordered surface-1 box that
-     used to appear only on collapse — so a running tool already looks final. */
+}
+/* Shared cell look (cluster col + end-of-block row): the bordered surface-1 box
+   in EVERY state (live + finalized) — so a running tool already looks final. */
+.asst-tool-cluster__col,
+.asst-end-cell {
   flex: none;
   width: 304px;                    /* 290 (chip) + 12 padding + 2 border */
   max-width: 100%;
@@ -737,21 +740,16 @@ button.asst-tool-chip {
   cursor: pointer;
   text-align: left;
 }
-button.asst-tool-chip:hover { border-color: var(--border-strong); }
-
-/* The end-of-block row (failed turn) reuses the same cell box — it isn't a
-   cluster col, so it needs its own copy of the look. */
-.asst-end-cell {
-  flex: none;
-  width: 304px;                    /* 290 (chip) + 12 padding + 2 border */
-  max-width: 100%;
-  box-sizing: border-box;
-  gap: 6px;
-  padding: 3px 6px;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
+/* Only the chevron (the actual toggle affordance) reacts to hover — no inner
+   border on the chip; just a faint lift on the arrow's button area. */
+.asst-tool-cluster__summary:hover .asst-tool-chip__chev {
+  background: var(--surface-2);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+  color: var(--text-secondary);
 }
+
+/* The end-of-block row (failed turn) shares the cell look above (grouped with
+   .asst-tool-cluster__col) — it just isn't a cluster col. */
 /* Marker centred on the header/cell row: cell border 1 + pad 3 + chip border 1 +
    pad 6 + half the 18px line-box (9) = 20px; dot half = 8 → margin-top 12. Same
    row offset in every state, so the dot sits on the cell's centre line, no jump. */
@@ -769,11 +767,15 @@ button.asst-tool-chip:hover { border-color: var(--border-strong); }
   box-sizing: border-box;
   animation: asst-cluster-drop 180ms var(--ease) both;
 }
-/* Inner chips fill the container width with smaller 12px text (single chips + summary use 13px). */
+/* Inner chips fill the container width with smaller 12px text (single chips + summary use 13px).
+   Each expanded item gets its OWN bordered cell (surface-2) so they read as
+   separate rows, not text floating on the container background. */
 .asst-tool-cluster.collapsible.expanded .asst-tool-cluster__chips .asst-tool-chip {
   width: 100%;
   align-self: stretch;
   font-size: var(--fs-12);
+  background: var(--surface-2);
+  border-color: var(--border);
 }
 @keyframes asst-cluster-drop {
   from { opacity: 0; transform: translateY(-8px); }

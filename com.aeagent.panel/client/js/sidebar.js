@@ -59,7 +59,7 @@
         '<div class="avatar">' + initial + '</div>' +
         '<div class="account-text">' +
           '<div class="account-line">' + AEAgentL10n.t('auth.logged_in_as') + '</div>' +
-          '<div class="account-email" title="' + email + '">' + email + '</div>' +
+          '<div class="account-email" title="' + escapeHtml(email) + '">' + escapeHtml(email) + '</div>' +
         '</div>' +
         '<span class="account-plan" hidden></span>' +
       '</div>' +

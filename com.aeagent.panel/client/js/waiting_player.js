@@ -145,6 +145,12 @@
     if (!range) {
       console.warn('[waiting_player] segment not found:', name,
                    'available:', Object.keys(segments));
+      // Recover: treat the broken state as finished so the queue keeps draining
+      // and closeGracefully callbacks still fire. Recursion via _advance() is
+      // bounded: each step consumes one queue item.
+      currentSegment = null;
+      currentVisit = null;
+      _advance();
       return;
     }
     currentSegment = name;

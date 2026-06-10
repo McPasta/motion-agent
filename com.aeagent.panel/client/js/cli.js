@@ -214,6 +214,8 @@
 
     if (hasAttach && global.AEAgentAttachments) {
       global.AEAgentAttachments.buildContentBlocks(userText, attachments).then(function (content) {
+        // Turn was aborted while attachments were encoding — don't write to a dead pipe.
+        if (currentChild !== child) return;
         var userMsg = {
           type: 'user',
           message: { role: 'user', content: content }
@@ -254,7 +256,8 @@
 
     child.stderr.on('data', function (chunk) {
       var t = chunk.toString('utf8');
-      stderrBuf += t;
+      // Cap the buffer: only the last 500 chars are used in the exit handler.
+      stderrBuf = (stderrBuf + t).slice(-4000);
       log('stderr:', t.replace(/\n$/, ''));
     });
 

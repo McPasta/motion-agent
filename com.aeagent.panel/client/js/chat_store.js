@@ -65,11 +65,42 @@
     return out;
   }
 
-  function save() {
+  var pendingSaveTimer = null;
+
+  function writeNow() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ chats: chats, activeId: activeId }));
     } catch (e) {}
   }
+
+  function save() {
+    // Immediate save snapshots the full state, so it supersedes any pending
+    // debounced write — cancel it to avoid a redundant serialization.
+    if (pendingSaveTimer !== null) {
+      clearTimeout(pendingSaveTimer);
+      pendingSaveTimer = null;
+    }
+    writeNow();
+  }
+
+  // Coalesce streaming-text saves: at most one full-state write per ~250ms,
+  // instead of re-serializing the whole chat list on every token chunk.
+  function saveDebounced() {
+    if (pendingSaveTimer !== null) return;
+    pendingSaveTimer = setTimeout(function () {
+      pendingSaveTimer = null;
+      writeNow();
+    }, 250);
+  }
+
+  // Flush a pending debounced write on panel close so streamed text survives.
+  window.addEventListener('beforeunload', function () {
+    if (pendingSaveTimer !== null) {
+      clearTimeout(pendingSaveTimer);
+      pendingSaveTimer = null;
+      writeNow();
+    }
+  });
 
   function notify() {
     for (var i = 0; i < listeners.length; i++) {
@@ -291,7 +322,7 @@
       if (opts && opts.error) ev.error = true;
       evs.push(ev);
     }
-    save();
+    saveDebounced();
   }
 
   function setSessionId(id, sessionId) {

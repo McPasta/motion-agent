@@ -86,19 +86,23 @@
       var data;
       try { data = await Cs.call('renderCompFrames', jsxArgs, false); }
       catch (e) { return { content: [{ type: 'text', text: 'Render failed: ' + (e && e.message || String(e)) }] }; }
+      // Success always yields an object (bridge.jsx renderCompFrames); guard once anyway.
+      data = data || {};
 
-      var paths = (data && data.paths) || [];
+      var paths = data.paths || [];
       var blocks = [];
+      var imageCount = 0;
       for (var i = 0; i < paths.length; i++) {
         try {
           var buf = fs.readFileSync(paths[i]);
           blocks.push({ type: 'image', data: buf.toString('base64'), mimeType: 'image/png' });
+          imageCount++;
         } catch (eR) {
           blocks.push({ type: 'text', text: '[error] failed to read frame ' + (i + 1) + ': ' + eR.message });
         }
         try { fs.unlinkSync(paths[i]); } catch (eU) {}
       }
-      var info = 'Rendered ' + paths.length + ' frame(s) from comp "' + (data.compName || '?') + '" ' +
+      var info = 'Rendered ' + imageCount + ' frame(s) from comp "' + (data.compName || '?') + '" ' +
                  'at ' + (data.width || '?') + '×' + (data.height || '?') + 'px, ' +
                  't=[' + (data.times || []).join(', ') + ']s.';
       blocks.push({ type: 'text', text: info });
@@ -207,10 +211,30 @@
     });
   }
 
+  // Best-effort sweep of configs left behind by crashed/reloaded sessions
+  // (beforeunload cleanup is unreliable in CEP). Only files older than 7 days
+  // are removed — newer ones may belong to a live session in another AE
+  // instance (the config is re-read on every CLI spawn).
+  function cleanupStaleConfigs() {
+    try {
+      var dir = os.tmpdir();
+      var names = fs.readdirSync(dir);
+      var cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      for (var i = 0; i < names.length; i++) {
+        if (!/^aeagent-mcp-.*\.json$/.test(names[i])) continue;
+        var full = path.join(dir, names[i]);
+        try {
+          if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full);
+        } catch (e) {}
+      }
+    } catch (e) {}
+  }
+
   function start() {
     if (started) {
       return Promise.resolve({ port: port, mcpConfigPath: mcpConfigPath });
     }
+    cleanupStaleConfigs();
     var sdk = loadSdk();
 
     httpServer = http.createServer(function (req, res) {

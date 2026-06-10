@@ -1,5 +1,6 @@
 // Standalone smoke-test для MCP-сервера. Не требует CEP.
 // Запустить: node scripts/smoke-mcp.js
+// Requires Node 18+ (uses global fetch).
 const http = require('http');
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
@@ -14,10 +15,21 @@ function buildServer() {
   return s;
 }
 
+const MAX_BODY_BYTES = 1024 * 1024; // 1 MB cap against unbounded buffering
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', c => chunks.push(c));
+    let total = 0;
+    req.on('data', c => {
+      total += c.length;
+      if (total > MAX_BODY_BYTES) {
+        reject(new Error(`Request body exceeds ${MAX_BODY_BYTES} bytes`));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
     req.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw) return resolve(undefined);

@@ -457,9 +457,28 @@
     addInterruptRow();                                   // show it live too (send happens in the active chat)
   }
 
+  // Send while a usage window is already exhausted: don't spawn the CLI (it would
+  // just fail). Persist a gray notice (invisible to the agent — chat history is
+  // never sent back) in place of a turn; the user's message bubble stays.
+  function blockSendLimit(chat, st) {
+    var text = global.AEAgentUsage.limitText(st);
+    Store.addMessage(chat.id, { role: 'interrupt', text: text });
+    var act = Store.getActive();
+    if (act && act.id === chat.id) addInterruptRow(text);
+  }
+
   function proceedOrBlock(chat, structuredText, pendingAttachments, hasMentions) {
     if (agentUnavailable) { blockSendNoPlan(chat); return; }
-    _continueSend(chat, structuredText, pendingAttachments, hasMentions);
+    var U = global.AEAgentUsage;
+    var go = function () { _continueSend(chat, structuredText, pendingAttachments, hasMentions); };
+    // Pre-send limit gate: cached usage is kept warm by the 1-min sidebar poll.
+    // On any uncertainty we proceed and let the mid-turn catch handle a real limit.
+    if (!U || !U.fetch || !U.limitState) { go(); return; }
+    U.fetch().then(function (u) {
+      var st = U.limitState(u);
+      if (st) blockSendLimit(chat, st);
+      else go();
+    }).catch(go);
   }
 
   // A turn failed: re-check the plan (force-fresh) to tell a lapsed subscription
@@ -485,6 +504,26 @@
         onRed();
       }
     }).catch(onRed);
+  }
+
+  // A turn failed. First check whether a usage limit caused it (→ gray notice,
+  // no red error, invisible to the agent); else fall through to the
+  // subscription/real-error path unchanged. Mirrors the subscription finalize.
+  function finalizeFailure(block, chatId, onRed) {
+    var U = global.AEAgentUsage;
+    if (!U || !U.fetch || !U.limitState) { finalizeMaybeSubscription(block, chatId, onRed); return; }
+    U.fetch(true).then(function (u) {
+      var st = U.limitState(u);
+      if (!st) { finalizeMaybeSubscription(block, chatId, onRed); return; }
+      var text = U.limitText(st);
+      finalizeBlock(block);                                   // no red end-chip
+      if (chatId) {
+        Store.addEventToLastTurn(chatId, userCancelMarker()); // suppress red on replay
+        Store.addMessage(chatId, { role: 'interrupt', text: text });
+      }
+      var act = Store.getActive();
+      if (act && act.id === chatId) addInterruptRow(text);
+    }).catch(function () { finalizeMaybeSubscription(block, chatId, onRed); });
   }
 
   function send() {
@@ -737,7 +776,7 @@
           var errText = cliError ? (AEAgentL10n.t('errors.error_prefix') + (evt.result || 'unknown'))
                       : (failed ? (lastErr || AEAgentL10n.t('errors.request_failed')) : null);
           withTypewriterDone(block, function () {
-            if (errText) finalizeMaybeSubscription(block, chat.id, function () {
+            if (errText) finalizeFailure(block, chat.id, function () {
               finalizeBlock(block, { forceErrorChip: errText });
             });
             else finalizeBlock(block);
@@ -764,7 +803,7 @@
             finalizeBlock(blk, { forceErrorChip: errMsg });
           };
           withTypewriterDone(blk, function () {
-            finalizeMaybeSubscription(blk, chat.id, showRed);
+            finalizeFailure(blk, chat.id, showRed);
           });
         },
         onExit: function () {

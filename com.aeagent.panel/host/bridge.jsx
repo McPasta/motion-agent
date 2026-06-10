@@ -623,9 +623,18 @@ AEAgent.evalRaw = function (args) {
     if (eEval && typeof eEval.line === 'number') msg += ' (line ' + eEval.line + ')';
     throw new Error('evalRaw failed: ' + msg);
   }
-  return _okStr(_stringify({
-    result: (result === undefined ? null : String(result))
-  }));
+  var resultStr;
+  if (result === undefined) {
+    resultStr = null;
+  } else if (result !== null && typeof result === 'object') {
+    // Objects/arrays: serialize as JSON so structure survives. AE host
+    // objects may throw inside _stringify; fall back to plain String().
+    try { resultStr = _stringify(result); }
+    catch (eStr) { resultStr = String(result); }
+  } else {
+    resultStr = String(result);
+  }
+  return _okStr(_stringify({ result: resultStr }));
 };
 
 // ── 7.1 Layer creation ────────────────────────────────────────────────────────
@@ -2399,6 +2408,8 @@ function aeagent_call(method, argsJson, isMutation) {
   isMutation = (isMutation === true);
   // If evalRaw's own code already opens an undo group, skip ours — AE can't
   // nest undo groups and warns "Undo group mismatch" on a double-wrap.
+  // Caveat: self-wrapped code MUST call endUndoGroup itself, even when it
+  // throws — otherwise the group is left open and swallows later edits.
   var selfWrapped = (method === 'evalRaw' && argsJson && /beginUndoGroup\s*\(/.test(argsJson));
   var doWrap = isMutation && !selfWrapped;
   if (doWrap) app.beginUndoGroup('AE-AI-Agent: ' + method);
@@ -2437,4 +2448,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v41'; }
+function aeagent_loaded() { return 'aeagent_bridge_v42'; }

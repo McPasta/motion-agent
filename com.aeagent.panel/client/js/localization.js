@@ -15,6 +15,17 @@
     if (saved === 'ru' || saved === 'en') current = saved;
   } catch (e) {}
 
+  // Keep <html lang> in sync with the active UI language (screen readers,
+  // spellcheck). index.html ships with a static lang="ru".
+  function applyDocLang() {
+    try {
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.lang = current;
+      }
+    } catch (e) {}
+  }
+  applyDocLang();
+
   // Callbacks fired after the language changes (live re-render).
   var listeners = [];
 
@@ -32,6 +43,11 @@
       all_models: { ru: 'Все модели', en: 'All models' },
       sonnet_only: { ru: 'Только Sonnet', en: 'Sonnet only' },
       weekly_limits: { ru: 'Недельные лимиты', en: 'Weekly limits' },
+      // Limit-exhausted gray notice (neither sent to the agent nor shown as a red error).
+      limit_5h_title:     { ru: '5-часовой лимит исчерпан', en: '5-hour limit reached' },
+      limit_weekly_title: { ru: 'Недельный лимит исчерпан', en: 'Weekly limit reached' },
+      limit_reset_in:     { ru: 'сброс через {t}', en: 'resets in {t}' },
+      limit_reset_at:     { ru: 'сброс в {when}', en: 'resets {when}' },
       show_all: { ru: 'Показать все', en: 'Show all' },
       hide_all: { ru: 'Скрыть все', en: 'Hide all' },
       request_cancelled: { ru: 'Запрос остановлен', en: 'Request cancelled' },
@@ -385,6 +401,7 @@
     if (lang !== 'ru' && lang !== 'en') return;
     if (lang === current) return;
     current = lang;
+    applyDocLang();
     try { if (typeof localStorage !== 'undefined') localStorage.setItem(LANG_KEY, lang); } catch (e) {}
     for (var i = 0; i < listeners.length; i++) {
       try { listeners[i](lang); } catch (e2) {}
@@ -407,10 +424,17 @@
     return a === 1 ? forms.one : forms.many;
   }
 
+  // Escape HTML specials so catalog values reach innerHTML as plain text;
+  // the only markup allowed in -html targets is the \n→<br> conversion.
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
   // Static markup (index.html) can't call t() inline, so elements carry
   // data-i18n* attributes and we fill them here. Runs on load and after any
   // setLang(). data-i18n → textContent, -aria → aria-label, -ph → placeholder,
-  // -html → innerHTML with \n turned into <br>.
+  // -html → innerHTML (escaped) with \n turned into <br>.
   function applyStatic(root) {
     if (typeof document === 'undefined') return;
     root = root || document;
@@ -423,7 +447,7 @@
     for (i = 0; i < ph.length; i++) ph[i].setAttribute('placeholder', t(ph[i].getAttribute('data-i18n-ph')));
     var html = root.querySelectorAll('[data-i18n-html]');
     for (i = 0; i < html.length; i++) {
-      html[i].innerHTML = t(html[i].getAttribute('data-i18n-html')).replace(/\n/g, '<br>');
+      html[i].innerHTML = escapeHtml(t(html[i].getAttribute('data-i18n-html'))).replace(/\n/g, '<br>');
     }
   }
 

@@ -7,7 +7,7 @@
   1) Создаёт NTFS junction из %APPDATA%\Adobe\CEP\extensions\com.aeagent.panel
      → <repoRoot>\com.aeagent.panel
   2) Включает PlayerDebugMode на CSXS.10..12 (AE 2022..2026).
-  3) Запускает npm install --omit=dev в папке расширения, если node_modules отсутствует.
+  3) Запускает npm ci --omit=dev в папке расширения, если node_modules отсутствует.
 
 .PARAMETER Force
   Перезаписать существующий junction.
@@ -59,9 +59,10 @@ $pkg = Join-Path $srcExt 'package.json'
 $nm  = Join-Path $srcExt 'node_modules'
 if ((Test-Path $pkg) -and (-not (Test-Path $nm))) {
   Write-Host ""
-  Write-Host "Running npm install..."
+  Write-Host "Running npm ci..."
   Push-Location $srcExt
-  try { npm install --omit=dev } finally { Pop-Location }
+  # npm ci installs exact versions from package-lock.json (reproducible installs)
+  try { npm ci --omit=dev } finally { Pop-Location }
 }
 
 Write-Host ""

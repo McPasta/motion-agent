@@ -21,6 +21,11 @@ if (!panelUrl) {
   process.exit(2);
 }
 var parsed = url.parse(panelUrl);
+if (!parsed.hostname || !parsed.port) {
+  // Without this check a missing port silently targets port 80 (ECONNREFUSED).
+  process.stderr.write('mcp_bridge: --panel-url must include host and port, got "' + panelUrl + '"\n');
+  process.exit(2);
+}
 
 function forward(body) {
   return new Promise(function (resolve, reject) {
@@ -47,6 +52,9 @@ function forward(body) {
       });
     });
     req.on('error', reject);
+    // Deliberately NO request timeout: ae_ask_user waits for the user
+    // indefinitely and frame renders can be silent for a long time —
+    // this stdio bridge exists precisely to avoid the CLI's HTTP timeout.
     req.write(body);
     req.end();
   });

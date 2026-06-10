@@ -105,7 +105,6 @@
 .ask-tab.is-active {
   color: var(--text-primary);
 }
-.ask-tab.is-active:hover { color: var(--text-primary); }
 
 /* ---------- Body switcher ---------- */
 .ask-block__body {
@@ -150,7 +149,7 @@
 /* ---------- Single option row ---------- */
 .ask-option {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--sp-4);
   padding: var(--sp-3) var(--sp-2);
   background: transparent;
@@ -193,13 +192,14 @@
   align-items: center;
   justify-content: center;
   font-variant-numeric: tabular-nums;
+  margin-top: 1px;
   transition: background var(--dur-base) var(--ease),
               color var(--dur-base) var(--ease);
 }
 
 /* When selected — keep digit visible on accent fill */
 .ask-option.is-selected .ask-option__num {
-  color: #ffffff;
+  color: var(--accent-fg);
 }
 
 .ask-option__label {
@@ -216,8 +216,8 @@
 /* High specificity + !important to win against per-row overrides. */
 #askMount [role="listbox"] > button.ask-option:hover > .ask-option__num,
 .ask-block [role="listbox"] > button.ask-option:hover > .ask-option__num {
-  color: #ffffff !important;
-  font-weight: 600 !important;
+  color: var(--accent-fg) !important;
+  font-weight: var(--fw-semibold) !important;
 }
 
 /* ---------- Multi: checkbox replaces digit badge ---------- */
@@ -246,7 +246,7 @@
 .ask-block .ask-option--multi.is-selected .ask-option__check {
   background: var(--accent) !important;
   border-color: var(--accent) !important;
-  color: #ffffff !important;
+  color: var(--accent-fg) !important;
 }
 
 /* ---------- Rank: drag-to-reorder list ---------- */
@@ -288,7 +288,7 @@
   flex: none;
   width: 22px;
   text-align: center;
-  color: #ffffff;
+  color: var(--accent-fg);
   font-size: var(--fs-13);
   font-weight: var(--fw-medium);
   font-variant-numeric: tabular-nums;
@@ -327,9 +327,8 @@ body.ask-rank-dragging * { cursor: grabbing !important; }
 .ask-option.is-selected .ask-option__num,
 .ask-block .ask-option.is-selected .ask-option__num {
   background: var(--accent) !important;
-  background-color: var(--accent) !important;
-  color: #ffffff !important;
-  font-weight: 600 !important;
+  color: var(--accent-fg) !important;
+  font-weight: var(--fw-semibold) !important;
 }
 .ask-option.is-selected .ask-option__label {
   color: var(--text-primary);
@@ -453,9 +452,6 @@ body.ask-rank-dragging * { cursor: grabbing !important; }
 }
 
 /* ---------- Main column inside an option ---------- */
-.ask-option { align-items: flex-start; }
-.ask-option__num { margin-top: 1px; }
-
 .ask-option__main {
   flex: 1;
   min-width: 0;
@@ -478,7 +474,7 @@ body.ask-rank-dragging * { cursor: grabbing !important; }
   justify-content: center;
   width: 18px;
   height: 18px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1;
   color: var(--accent);
   cursor: default;
