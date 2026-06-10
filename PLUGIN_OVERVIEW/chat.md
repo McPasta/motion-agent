@@ -24,6 +24,9 @@ _Хранение чатов, multi-turn-память, @-mention picker, вло�
 - `mentionsLatched` — sticky-флаг на чат: раз @-mention был — `buildMentionsRule` держит правило в промпте до конца чата, иначе system prompt скачет и сбрасывает кэш-префикс.
 - @-mention chip несёт `data-mref` refData: `t:'comp'|'layer'` + `compId`/`compIndex`/`layerId`/`layerIndex` (стабильные item-ID для скриптов, 1-based индексы для `ae_*`) — контракт chip↔Claude.
 - При закрытии плагина незавершённые turn-ы при `load()` мигрируют в `cancelled` + synthetic `_user_cancel`, pending `ask` получают answer-заглушку (`cleanupChat` вызывается при boot для активного чата и лениво для остальных).
+- Семья синтетических cancel-маркеров: `_user_cancel`, `_subscription_cancel`, `_guard_cancel` (guard-trip). Все три — не ошибка, перекрашивают turn в «отменён».
+- `interrupt`-сообщение может нести опциональный `labelKey` — `rerenderFromStore` по нему локализует плашку при смене языка (раньше текст был статичным).
+- `Store.removeTrailingTextEvent` — удаляет последний text-event из store (используется guard'ом, чтобы не сохранять частично утёкший текст).
 - Есть вложения → CLI спавнится с `--input-format stream-json`, сообщение идёт в stdin; иначе быстрый `-p <text>`. Сохранение файлов вложений на диск — `fs.writeFile` (async), не блокирует UI.
 - **`ae_ask_user`:** `description` и input schema двуязычные — в `tools_catalog.js` два параллельных блока `ASK_TEXTS` (ru/en); язык выбирается по `promptLang` активного чата в `mcp_server.registerTools`. Единственный локализованный tool в каталоге.
 - Сломанные/пустые файлы чатов при boot помечаются `meta.broken` и скрываются из UI; индекс при corrupt-index проводит recovery scan директории.

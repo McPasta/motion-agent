@@ -302,6 +302,14 @@
       login_failed_badge: { ru: 'Не удалось войти', en: 'Failed to sign in' }
     },
 
+    guard: {
+      // Shown in place of a response the output guard blocked (sounds like the agent itself).
+      placard:   { ru: 'У меня нет права это рассказывать.', en: "I'm not allowed to share that." },
+      // Label of the synthetic cancel marker in the store; not rendered as a row,
+      // only keeps a guard-stopped turn from replaying as a failed (red) one.
+      cancelled: { ru: 'Ответ остановлен', en: 'Response stopped' }
+    },
+
     confirm: {
       close_button: { ru: 'Закрыть', en: 'Close' },
       delete_chat_confirm: { ru: 'Удалить ', en: 'Delete ' },

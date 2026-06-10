@@ -18,6 +18,7 @@
   var Markdown   = global.AEAgentMarkdown;
   var Typewriter = global.AEAgentTypewriter;
   var Cs         = global.AEAgentCs;
+  var Guard      = global.AEAgentPromptGuard;
 
   var els = {};
   var mcpConfigPath = null;
@@ -68,6 +69,9 @@
   // True between stop() and the next send(). Swallows the spurious onError from
   // an intentional kill (Claude exits code null → "[ошибка: ...code null]").
   var userAborted = false;
+  // True between guardTrip() and the next send(). Halts stream-callback processing
+  // for a turn the output guard already killed (set in onText before guardTrip).
+  var guardTripped = false;
 
   var CHECK_SVG =
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" ' +
@@ -429,6 +433,48 @@
     };
   }
 
+  // Output guard caught a near-verbatim leak. Mirrors userCancelMarker but tagged
+  // so replay shows the refusal placard, not a failed turn.
+  function guardCancelMarker() {
+    return {
+      kind: 'tool', toolName: '_guard_cancel', state: 'cancelled',
+      labelKey: 'guard.cancelled',
+      activeLabel: AEAgentL10n.t('guard.cancelled'), doneLabel: AEAgentL10n.t('guard.cancelled'), errorText: null
+    };
+  }
+
+  // Output guard tripped: kill the turn, erase the leaked tail from store + DOM,
+  // and replace it with a refusal placard. Mirrors stop(), with two differences:
+  // the leaked trailing text is REMOVED (not flushed), and the typewriter is
+  // destroy()ed (not aborted) so its final render never paints the leak.
+  function guardTrip(chatId) {
+    if (guardTripped) return;   // idempotent — onText already short-circuits, this is belt-and-suspenders
+    guardTripped = true;
+    userAborted = true;                 // suppress the spurious onError from the kill
+    Cli.abort();
+    if (currentPendingAsk && currentPendingAsk.removeFromUI) currentPendingAsk.removeFromUI();
+    if (lastActiveToolEvent(chatId)) {
+      Store.updateLastEventInLastTurn(chatId, { state: 'cancelled', errorText: null });
+    }
+    Store.removeTrailingTextEvent(chatId);                 // drop the leaked (partial) text
+    Store.addEventToLastTurn(chatId, guardCancelMarker()); // closed as cancelled, not failed
+    Store.addMessage(chatId, { role: 'interrupt', labelKey: 'guard.placard' });
+    if (currentBlock && isViewingProcessingChat()) {
+      if (currentBlock.activeTypewriter) {
+        currentBlock.activeTypewriter.destroy();   // destroy, NOT abort — no final render of the leak
+        currentBlock.activeTypewriter = null;
+      }
+      if (currentBlock.activeTextStepEl) {
+        try { currentBlock.activeTextStepEl.remove(); } catch (e) {}
+        currentBlock.activeTextStepEl = null;
+      }
+      finalizeBlock(currentBlock, { cancelled: true });   // endTurn happens inside (first-write-wins)
+      addInterruptRow(AEAgentL10n.t('guard.placard'));
+    }
+    setSending(false);
+    currentBlock = null;
+  }
+
   // In-chat upgrade notice. EPHEMERAL: DOM-only, never stored or sent to Claude.
   // On reopen the cancel marker above renders in its place.
   function renderSubscriptionNotice() {
@@ -611,6 +657,8 @@
     pendingTools = {};
     lastTurnUsage = null;
     userAborted = false;
+    guardTripped = false;
+    if (Guard) Guard.beginTurn();
 
     // Immediate "Думаю…" indicator. Persist the empty turn now so switching
     // away and back can rebuild a live block; empty turns get pruned in onResult.
@@ -644,6 +692,8 @@
           Store.setSessionId(chat.id, sid);
         },
         onText: function (delta) {
+          if (guardTripped) return;
+          if (Guard && Guard.feed(delta)) { guardTrip(chat.id); return; }
           Store.appendTextToLastTurn(chat.id, delta);
           if (!isViewingProcessingChat()) return;
           statusMode = 'typing';                // visible text → "Печатаю"
@@ -661,6 +711,8 @@
           }
         },
         onToolUse: function (tool) {
+          if (guardTripped) return;
+          if (Guard) Guard.onBlockBoundary();
           pendingTools[tool.id] = { name: tool.name, args: tool.input };
           var activeLabel = Labels.active(tool.name, tool.input);
           var doneLabel   = Labels.done(tool.name, tool.input);
@@ -701,6 +753,7 @@
           }
         },
         onToolResult: function (res) {
+          if (guardTripped) return;
           var pt = pendingTools[res.tool_use_id];
           if (pt && pt.name && pt.name.indexOf('ae_ask_user') >= 0 && currentPendingAsk) {
             try { currentPendingAsk.forceClose(); } catch (e) {}
@@ -730,6 +783,7 @@
         },
         onAssistantDone: function () {},
         onResult: function (evt) {
+          if (guardTripped) return;
           // Don't add per result event — the CLI can fire several result events
           // per turn, which would double-count tokens and inflate the request
           // count. Keep the latest; commit once in onExit.
@@ -1063,6 +1117,7 @@
   //   activeCluster,              // current open .asst-tool-cluster (or null)
   //   pendingChip,                // chip awaiting onToolResult to reveal/remove
   //   activeTypewriter,           // streamer for the last text-step (null if last step is tool)
+  //   activeTextStepEl,           // DOM of the open text-step (for guard to remove a leaked tail)
   //   persisted, finalized
   // }
 
@@ -1170,6 +1225,7 @@
       activeCluster: null,
       pendingChip: null,
       activeTypewriter: null,
+      activeTextStepEl: null,
       persisted: false,
       finalized: false
     };
@@ -1395,6 +1451,7 @@
       step.appendChild(marker);
       step.appendChild(content);
       block.stepsEl.appendChild(step);
+      block.activeTextStepEl = step;   // open text-step; guard removes it on a leaked tail
       block.activeTypewriter = Typewriter.create(content, {
         cps: 120,
         pauseSentenceMs: 50,
@@ -1414,6 +1471,7 @@
     if (block.activeTypewriter) {
       block.activeTypewriter.done();
       block.activeTypewriter = null;
+      block.activeTextStepEl = null;   // text-step is closed; no open tail to remove
     }
     block.pendingChip = makeToolChip(ev);
   }
@@ -1972,6 +2030,7 @@
     var block = addAssistantBlock();
     block.persisted = true;
     var lastTextStreamer = null;
+    var lastTextStepEl = null;   // DOM of the open text-step, mirrors lastTextStreamer (for guard tail-removal)
     var pendingChipEl = null;
     var openCluster = null;
     // Only the LAST text event stays an open streamer (new chunks continue into
@@ -1999,10 +2058,12 @@
         if (i === lastTextIdx) {
           streamer.seed(ev.text);
           lastTextStreamer = streamer;
+          lastTextStepEl = step;
         } else {
           streamer.push(ev.text);
           streamer.flush();
           lastTextStreamer = null;   // earlier text-events don't take new chunks
+          lastTextStepEl = null;
         }
       } else if (ev.kind === 'tool') {
         if (ev.state === 'done') {
@@ -2012,16 +2073,19 @@
           }
           appendToolChipMerged(openCluster.querySelector('.asst-tool-cluster__chips'), makeToolChip(ev));
           lastTextStreamer = null;
+          lastTextStepEl = null;
         } else if (ev.state === 'active') {
           // Running tool: chip kept in memory only. Live onToolResult either
           // reveals it into the cluster (success) or drops it (error).
           pendingChipEl = makeToolChip(ev);
           lastTextStreamer = null;
+          lastTextStepEl = null;
         }
         // error / cancelled — not shown in feed
       }
     }
     block.activeTypewriter = lastTextStreamer;
+    block.activeTextStepEl = lastTextStepEl;
     block.activeCluster = openCluster;
     block.pendingChip = pendingChipEl;
     // Drive the status-tail (snapshot of the current state on switch-back).
@@ -2092,7 +2156,7 @@
       if (m.role === 'user') {
         addUserBubble(m.text || '', m.attachments || []);
       } else if (m.role === 'interrupt') {
-        addInterruptRow(m.text);
+        addInterruptRow(m.labelKey ? AEAgentL10n.t(m.labelKey) : m.text);
       } else if (m.role === 'ask') {
         // Transient UI — not replayed into history scroll.
       } else if (m.role === 'turn') {

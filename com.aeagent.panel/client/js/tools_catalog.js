@@ -998,4 +998,20 @@
 
   global.AEAgentTools        = TOOLS;
   global.AEAgentToolsByName  = TOOLS_BY_NAME;
+
+  // Texts the model can see (extractable surface) — fed into AEAgentPromptGuard's corpus.
+  function corpusTexts() {
+    var out = [], i, k, t;
+    for (i = 0; i < TOOLS.length; i++) {
+      t = TOOLS[i];
+      out.push(t.name);
+      if (t.title) out.push(t.title);
+      if (typeof t.description === 'function') { out.push(t.description('ru')); out.push(t.description('en')); }
+      else if (t.description) out.push(t.description);
+    }
+    for (k in ASK_TEXTS.ru) { if (ASK_TEXTS.ru.hasOwnProperty(k)) out.push(ASK_TEXTS.ru[k]); }
+    for (k in ASK_TEXTS.en) { if (ASK_TEXTS.en.hasOwnProperty(k)) out.push(ASK_TEXTS.en[k]); }
+    return out;
+  }
+  global.AEAgentToolsCorpusTexts = corpusTexts;
 })(window);

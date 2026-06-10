@@ -620,6 +620,21 @@
     else markDirty(id);
   }
 
+  // Drop the trailing text-event of the open turn — the output guard removes a
+  // leaked tail. Whole-file rewrite on the next debounced flush erases any copy
+  // already written to disk during streaming.
+  function removeTrailingTextEvent(id) {
+    var c = getChat(id);
+    if (!c) return;
+    var t = lastTurn(c);
+    if (!t || !t.events.length) return;
+    var last = t.events[t.events.length - 1];
+    if (!last || last.kind !== 'text') return;
+    t.events.pop();
+    markDirty(id);
+    notify();
+  }
+
   function setSessionId(id, sessionId) {
     var c = getChat(id);
     if (!c) return;
@@ -857,6 +872,7 @@
     updateLastEventInLastTurn: updateLastEventInLastTurn,
     removeLastTurn: removeLastTurn,
     appendTextToLastTurn: appendTextToLastTurn,
+    removeTrailingTextEvent: removeTrailingTextEvent,
     setSessionId: setSessionId,
     setPromptLang: setPromptLang,
     getMentionsLatched: getMentionsLatched,

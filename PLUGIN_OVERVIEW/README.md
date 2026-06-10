@@ -46,6 +46,7 @@
 | `client/js/typewriter.js` | Поштучный reveal текста с паузами |
 | `client/js/markdown.js` | marked + DOMPurify обёртка |
 | `client/js/usage.js` | Учёт лимитов / usage подписки |
+| `client/js/prompt_guard.js` | Output guard: детерминированный фильтр дословных утечек промпта/каталога (`AEAgentPromptGuard`) |
 | `client/js/chat.js` | Логика чата, timeline-рендер, send-пайплайн |
 | `client/js/main.js` | Wire-up: cep_node-чек, bootstrap, sidebar, composer, chat |
 
@@ -70,7 +71,7 @@
 
 - **Multi-chat** — несколько чатов; UI и рендер привязаны к активному чату, не «протекают» между ними → [rendering.md](./rendering.md).
 - **Permission + undo** — mutation-действия проходят подтверждение и группируются в один Ctrl+Z → [tools.md](./tools.md), [runtime.md](./runtime.md).
-- **Порядок скриптов** (`index.html`): зависимость раньше потребителя — `marked`+`DOMPurify` до `markdown.js`, `config.js` до `cs.js`, `tools_catalog.js` до `mcp_server.js`, `main.js` последним.
+- **Порядок скриптов** (`index.html`): зависимость раньше потребителя — `marked`+`DOMPurify` до `markdown.js`, `config.js` до `cs.js`, `tools_catalog.js` до `mcp_server.js`, `main.js` последним. `prompt_guard.js` загружается после `cli.js` и `tools_catalog.js` (источники корпуса) и до `chat.js` (потребитель).
 
 ## Версия
 
