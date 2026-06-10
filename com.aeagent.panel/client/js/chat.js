@@ -622,6 +622,11 @@
     currentBlock = addAssistantBlock();   // starts the thinking cycle + label + timer
     currentBlock.persisted = true;
 
+    // Pin the system-prompt language at the first send. UI language can still
+    // change later, but the agent-visible prompt stays fixed for this chat so
+    // it can't flip mid-conversation (and bust the prompt cache).
+    if (!chat.promptLang) Store.setPromptLang(chat.id, AEAgentL10n.getLang());
+
     var opts = {
       userText:      text,
       attachments:   pendingAttachments,
@@ -629,7 +634,8 @@
       model:         Composer.getModelId(),
       effort:        Composer.getEffort(),
       sessionId:     chat.sessionId,
-      hasMentions:   mentionsActive
+      hasMentions:   mentionsActive,
+      promptLang:    chat.promptLang
     };
 
     try {

@@ -88,10 +88,11 @@
 
   // Rendered fresh each turn so a vision-toggle change takes effect on the
   // next message without a panel restart. Empty string when vision is off.
-  function buildVisionRule() {
+  // `lang` is the chat's pinned prompt language (falls back to current UI lang).
+  function buildVisionRule(lang) {
     var s = (global.AEAgentSettings && global.AEAgentSettings.get('vision', null)) || null;
     if (!s || s.enabled !== true) return '';
-    if (promptLang() === 'en') {
+    if (lang === 'en') {
       return '6. While carrying out the request, at key points that need ' +
         'visual accuracy, use the `ae_render_comp_frames` tool to see what you ' +
         'have done and how well it matches the user\'s request. ' +
@@ -107,12 +108,12 @@
 
   // Inserted only when the user message has @-mention chips. Tells Claude to
   // trust the addressing they carry and skip read-tool discovery.
-  function buildMentionsRule(hasMentions) {
+  function buildMentionsRule(hasMentions, lang) {
     if (!hasMentions) return '';
     var visionOn = !!(global.AEAgentSettings && global.AEAgentSettings.get('vision', null) &&
                       global.AEAgentSettings.get('vision', null).enabled === true);
     var n = visionOn ? 7 : 6;
-    if (promptLang() === 'en') {
+    if (lang === 'en') {
       return n + '. Use the structured references to AE objects from the user as ready addresses — ' +
         'do not call read-tools to look up again what has already been named. ' +
         'For `ae_*` tool calls use `compIndex` / `layerIndex`. ' +
@@ -127,15 +128,19 @@
   }
 
   function renderSystemPrompt(ctx) {
-    var blocks = SYSTEM_PROMPT_BLOCKS[promptLang()] || SYSTEM_PROMPT_BLOCKS.ru;
+    // Use the chat's pinned language when provided; otherwise the current UI
+    // language. All branches (blocks + vision/mentions rules) read the SAME lang
+    // so the prompt stays consistent and the cache survives a mid-chat UI switch.
+    var lang = (ctx && ctx.promptLang) || promptLang();
+    var blocks = SYSTEM_PROMPT_BLOCKS[lang] || SYSTEM_PROMPT_BLOCKS.ru;
     var text = [
       blocks.identification,
       blocks.tool_selection,
       blocks.common_rules
     ].join('\n\n');
     var vars = {
-      vision_rule:   buildVisionRule(),
-      mentions_rule: buildMentionsRule(ctx && ctx.hasMentions)
+      vision_rule:   buildVisionRule(lang),
+      mentions_rule: buildMentionsRule(ctx && ctx.hasMentions, lang)
     };
     for (var key in vars) {
       if (Object.prototype.hasOwnProperty.call(vars, key)) {
@@ -153,7 +158,7 @@
 
   function isBusy() { return !!currentChild; }
 
-  // opts:      { userText, attachments?, mcpConfigPath?, model?, effort?, sessionId? }
+  // opts:      { userText, attachments?, mcpConfigPath?, model?, effort?, sessionId?, hasMentions?, promptLang? }
   // callbacks: { onText, onToolUse, onToolResult, onAssistantDone, onResult, onError, onExit }
   //
   // attachments — array of {kind, name, type, file}. When present we switch from
@@ -169,6 +174,7 @@
     var effort        = (typeof opts === 'object' && opts) ? opts.effort        : null;
     var sessionId     = (typeof opts === 'object' && opts) ? opts.sessionId     : null;
     var hasMentions   = (typeof opts === 'object' && opts) ? !!opts.hasMentions  : false;
+    var promptLangOpt = (typeof opts === 'object' && opts) ? opts.promptLang     : null;
     var attachments   = (typeof opts === 'object' && opts && opts.attachments) ? opts.attachments : [];
 
     var claudePath = Bootstrap.getResolvedClaudePath();
@@ -178,7 +184,7 @@
       '--output-format', 'stream-json',
       '--include-partial-messages',
       '--verbose',
-      '--append-system-prompt', renderSystemPrompt({ hasMentions: hasMentions }),
+      '--append-system-prompt', renderSystemPrompt({ hasMentions: hasMentions, promptLang: promptLangOpt }),
       '--disallowed-tools', DISALLOWED_BUILTIN_TOOLS,
       '--permission-mode', 'bypassPermissions'
     ];

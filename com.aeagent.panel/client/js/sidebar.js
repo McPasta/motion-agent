@@ -171,8 +171,8 @@
     var Store = window.AEAgentChatStore;
     if (!Store) return '<div class="empty-pill">—</div>';
     // Only chats with at least one message — newly-created empty ones stay hidden.
-    var chats = Store.listAll().filter(function (c) {
-      return c.messages && c.messages.length > 0;
+    var chats = Store.listMeta().filter(function (m) {
+      return m.msgCount > 0;
     });
     var active = Store.getActive();
     if (chats.length === 0) {
@@ -396,8 +396,8 @@
     var mainBtn = rowEl.querySelector('.chat-row-main');
     if (!mainBtn) return;
 
-    var chat = window.AEAgentChatStore && window.AEAgentChatStore.getChat(chatId);
-    var currentTitle = chat ? chat.title : '';
+    var meta = window.AEAgentChatStore && window.AEAgentChatStore.getMeta(chatId);
+    var currentTitle = meta ? meta.title : '';
 
     var input = document.createElement('input');
     input.type = 'text';

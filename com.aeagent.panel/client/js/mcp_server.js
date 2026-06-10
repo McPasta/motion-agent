@@ -144,6 +144,13 @@
       throw new Error('AEAgentTools missing — load tools_catalog.js before mcp_server.js');
     }
     var visionOn = getVisionSettings().enabled;
+    // ae_ask_user carries a localized description/schema. The language is pinned
+    // per chat (chat.promptLang, set at first send) so agent-visible text stays
+    // stable for the whole session and never invalidates the prompt cache.
+    var store = global.AEAgentChatStore;
+    var activeChat = (store && store.getActive) ? store.getActive() : null;
+    var lang = (activeChat && activeChat.promptLang) ||
+               (global.AEAgentL10n ? AEAgentL10n.getLang() : 'ru');
     var registered = 0;
     for (var i = 0; i < catalog.length; i++) {
       var t = catalog[i];
@@ -155,7 +162,8 @@
       // tokens and stops Claude calling them in a disabled state.
       if (VISION_TOOLS[t.name] && !visionOn) continue;
 
-      var schema = (typeof t.inputSchema === 'function') ? t.inputSchema(z) : (t.inputSchema || {});
+      var schema = (typeof t.inputSchema === 'function') ? t.inputSchema(z, lang) : (t.inputSchema || {});
+      var desc = (typeof t.description === 'function') ? t.description(lang) : t.description;
       var handler;
       if (t.category === 'asking') {
         handler = makeAskHandler();
@@ -166,7 +174,7 @@
       }
       server.registerTool(
         t.name,
-        { title: t.title, description: t.description, inputSchema: schema },
+        { title: t.title, description: desc, inputSchema: schema },
         handler
       );
       registered++;

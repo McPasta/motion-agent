@@ -14,11 +14,13 @@
 
   var PLUGIN_DATA_DIR = path.join(LOCALAPPDATA, 'AE-AI-Agent');
   var BIN_DIR = path.join(PLUGIN_DATA_DIR, 'bin');
+  var CHATS_DIR = path.join(PLUGIN_DATA_DIR, 'chats');
   var BUNDLED_CLAUDE = path.join(BIN_DIR, 'claude.exe');
 
   var Config = {
     PLUGIN_DATA_DIR: PLUGIN_DATA_DIR,
     BIN_DIR: BIN_DIR,
+    CHATS_DIR: CHATS_DIR,
     BUNDLED_CLAUDE: BUNDLED_CLAUDE,
     CONFIG_FILE: path.join(PLUGIN_DATA_DIR, 'config.json'),
     CREDS_FILE: path.join(os.homedir(), '.claude', '.credentials.json'),

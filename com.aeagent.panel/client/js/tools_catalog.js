@@ -27,6 +27,48 @@
     return n;
   }
 
+  // ── ae_ask_user agent-visible texts ───────────────────────────────────────
+  // The only tool with a localized description/schema. RU is hand-written by the
+  // author; EN mirrors it 1:1 — keep the blocks in sync key-for-key. Which block
+  // is used is decided by the chat's pinned promptLang (mcp_server registerTools),
+  // so the texts never flip mid-chat and the prompt cache stays intact.
+  var ASK_TEXTS = {
+    ru: {
+      description: 'Этот инструмент нужен что бы уточнить у пользователя вектор выполнения запроса не прерывая его. Используй его в случае если стоит выбор из нескольких вариантов. Или при возникновении ошибки (решение которой ты знаешь, но нужно согласовать с пользователем) что бы предложить ему варианты решения. Вопрос задавай только тогда когда реально есть выбор и ты не можешь однозначно понять из контекста или логики какой вариант предпочтительнее. Если же выбор очевиден - просто выбери его и не отвлекай юзера вопросом',
+      question_wording:   'Формулировка самого вопроса который ты задаешь.',
+      option_label:       'Оглавление опции(то что юзер увидит в строке выбора), желательно 1-2 слова, потолок 3-4(Если по другому никак)',
+      single_option_desc: 'Нейтрально опиши суть этого выбора, его плюсы и если есть минусы инлайн. Не более 3 коротких предложений.',
+      single_recommended: 'Если из контекста ты четко видишь какую-то из опций более выгодной отмечай её как true. Ты не обязан выделять какой-то из вариантов, если они все примерно равносильные — оставляй везде false.',
+      options_count:      'Количество опций делай оптимальное на твое усмотрение, но в пределах указанной нормы.',
+      single_use:         'Используй когда у тебя есть выбор из нескольких вариантов при условии что выбрать нужно ровно один вариант — среди взаимоисключающих по смыслу и последующему развитию выполнения задачи. Идеально подходит для развилок где от выбора полностью будет зависеть вектор дальнейших действий.',
+      multi_option_desc:  'Нейтрально опиши суть этого выбора, его плюсы и если есть минусы инлайн. Не более 2 коротких предложений.',
+      multi_recommended:  'Если из контекста ты четко видишь какие-то из опций более выгодными отмечай их как true. Ты не обязан выделять какие-то из вариантов, если они все примерно равносильные — оставляй везде false.',
+      multi_use:          'Используй когда у тебя есть выбор при условии что выбрать можно любую комбинацию из предложеных вариантов и они не исключают друг друга.',
+      rank_question:      'Описание того что конкретно нужно ранжировать.',
+      rank_item_label:    'Формулировка самого элемента который нужно ранжировать.',
+      rank_item_desc:     'Нейтрально опиши суть этого элемента. Не более чем 1 предложением.',
+      rank_options_count: 'Количество опций для ранжирования делай оптимальное на твое усмотрение, но в пределах указанной нормы.',
+      rank_use:           'Используй когда нужно определить только порядок чего либо, и этот порядок не очевиден из контекста или логики. В таком случае — юзер сам расставит предложенные тобой варианты по приоритету/последовательности.'
+    },
+    en: {
+      description: 'This tool is for clarifying with the user which direction the request should take, without interrupting it. Use it when there is a choice between several options. Or when an error occurs (one whose solution you know, but it needs to be agreed with the user) — to offer them solution options. Only ask a question when there is a real choice and you cannot unambiguously tell from context or logic which option is preferable. If the choice is obvious — just pick it and don\'t distract the user with a question',
+      question_wording:   'The wording of the question you are asking.',
+      option_label:       'The option\'s heading (what the user will see in the choice row), preferably 1-2 words, 3-4 tops (only if there is no other way)',
+      single_option_desc: 'Neutrally describe the essence of this choice, its pros and, if there are any, cons inline. No more than 3 short sentences.',
+      single_recommended: 'If from the context you clearly see one of the options as more advantageous, mark it as true. You are not obliged to single out any option — if they are all roughly equal, leave false everywhere.',
+      options_count:      'Pick the optimal number of options at your discretion, but within the stated limit.',
+      single_use:         'Use when you have a choice between several options and exactly one must be chosen — among options that are mutually exclusive in meaning and in how the task will unfold afterwards. Ideal for forks where the entire direction of further actions depends on the choice.',
+      multi_option_desc:  'Neutrally describe the essence of this choice, its pros and, if there are any, cons inline. No more than 2 short sentences.',
+      multi_recommended:  'If from the context you clearly see some of the options as more advantageous, mark them as true. You are not obliged to single out any options — if they are all roughly equal, leave false everywhere.',
+      multi_use:          'Use when you have a choice and any combination of the offered options can be selected — they do not exclude each other.',
+      rank_question:      'A description of what exactly needs to be ranked.',
+      rank_item_label:    'The wording of the item that needs to be ranked.',
+      rank_item_desc:     'Neutrally describe the essence of this item. No more than 1 sentence.',
+      rank_options_count: 'Pick the optimal number of options to rank at your discretion, but within the stated limit.',
+      rank_use:           'Use when only the order of something needs to be determined, and that order is not obvious from context or logic. In that case the user will arrange the options you offered by priority/sequence.'
+    }
+  };
+
   var TOOLS = [
     // ── Read-only ───────────────────────────────────────────────────────────
     {
@@ -907,36 +949,39 @@
       category: 'asking',
       waitingState: 'asking',
       title: 'AE: ask user',
-      description: 'Этот инструмент нужен что бы уточнить у пользователя вектор выполнения запроса не прерывая его. Используй его в случае если стоит выбор из нескольких вариантов. Или при возникновении ошибки (решение которой ты знаешь, но нужно согласовать с пользователем) что бы предложить ему варианты решения. Вопрос задавай только тогда когда реально есть выбор и ты не можешь однозначно понять из контекста или логики какой вариант предпочтительнее. Если же выбор очевиден - просто выбери его и не отвлекай юзера вопросом',
-      inputSchema: function (z) { return {
+      // Localized texts live in ASK_TEXTS (top of file) — two parallel ru/en blocks.
+      description: function (lang) { return (ASK_TEXTS[lang] || ASK_TEXTS.ru).description; },
+      inputSchema: function (z, lang) {
+        var T = ASK_TEXTS[lang] || ASK_TEXTS.ru;
+        return {
         questions: z.array(
           z.discriminatedUnion('type', [
             z.object({
               type: z.literal('single'),
-              question: z.string().describe('Формулировка самого вопроса который ты задаешь.'),
+              question: z.string().describe(T.question_wording),
               options: z.array(z.object({
-                label: z.string().describe('Оглавление опции(то что юзер увидит в строке выбора), желательно 1-2 слова, потолок 3-4(Если по другому никак)'),
-                description: z.string().optional().describe('Нейтрально опиши суть этого выбора, его плюсы и если есть минусы инлайн. Не более 3 коротких предложений.'),
-                recommended: z.boolean().optional().describe('Если из контекста ты четко видишь какую-то из опций более выгодной отмечай её как true. Ты не обязан выделять какой-то из вариантов, если они все примерно равносильные — оставляй везде false.')
-              })).min(2).max(4).describe('Количество опций делай оптимальное на твое усмотрение, но в пределах указанной нормы.')
-            }).describe('Используй когда у тебя есть выбор из нескольких вариантов при условии что выбрать нужно ровно один вариант — среди взаимоисключающих по смыслу и последующему развитию выполнения задачи. Идеально подходит для развилок где от выбора полностью будет зависеть вектор дальнейших действий.'),
+                label: z.string().describe(T.option_label),
+                description: z.string().optional().describe(T.single_option_desc),
+                recommended: z.boolean().optional().describe(T.single_recommended)
+              })).min(2).max(4).describe(T.options_count)
+            }).describe(T.single_use),
             z.object({
               type: z.literal('multi'),
-              question: z.string().describe('Формулировка самого вопроса который ты задаешь.'),
+              question: z.string().describe(T.question_wording),
               options: z.array(z.object({
-                label: z.string().describe('Оглавление опции(то что юзер увидит в строке выбора), желательно 1-2 слова, потолок 3-4(Если по другому никак)'),
-                description: z.string().optional().describe('Нейтрально опиши суть этого выбора, его плюсы и если есть минусы инлайн. Не более 2 коротких предложений.'),
-                recommended: z.boolean().optional().describe('Если из контекста ты четко видишь какие-то из опций более выгодными отмечай их как true. Ты не обязан выделять какие-то из вариантов, если они все примерно равносильные — оставляй везде false.')
-              })).min(2).max(6).describe('Количество опций делай оптимальное на твое усмотрение, но в пределах указанной нормы.')
-            }).describe('Используй когда у тебя есть выбор при условии что выбрать можно любую комбинацию из предложеных вариантов и они не исключают друг друга.'),
+                label: z.string().describe(T.option_label),
+                description: z.string().optional().describe(T.multi_option_desc),
+                recommended: z.boolean().optional().describe(T.multi_recommended)
+              })).min(2).max(6).describe(T.options_count)
+            }).describe(T.multi_use),
             z.object({
               type: z.literal('rank'),
-              question: z.string().describe('Описание того что конкретно нужно ранжировать.'),
+              question: z.string().describe(T.rank_question),
               options: z.array(z.object({
-                label: z.string().describe('Формулировка самого элемента который нужно ранжировать.'),
-                description: z.string().optional().describe('Нейтрально опиши суть этого элемента. Не более чем 1 предложением.')
-              })).min(2).max(6).describe('Количество опций для ранжирования делай оптимальное на твое усмотрение, но в пределах указанной нормы.')
-            }).describe('Используй когда нужно определить только порядок чего либо, и этот порядок не очевиден из контекста или логики. В таком случае — юзер сам расставит предложенные тобой варианты по приоритету/последовательности.')
+                label: z.string().describe(T.rank_item_label),
+                description: z.string().optional().describe(T.rank_item_desc)
+              })).min(2).max(6).describe(T.rank_options_count)
+            }).describe(T.rank_use)
           ])
         ).min(1).max(3)
       }; },
