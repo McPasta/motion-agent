@@ -941,44 +941,165 @@ button.asst-tool-chip {
 }
 .composer:focus-within { border-color: var(--accent); }
 
-/* Shimmering border while a turn runs: a rotating conic gradient confined to
-   the 1px border via the padding-box/border-box background-clip trick. */
-@property --aeagent-glow-angle {
-  syntax: '<angle>';
-  initial-value: 0deg;
-  inherits: false;
+/* ── Streaming glow: aurora borealis (compositor-only) ────────────────────
+   While .is-streaming, the input frame runs an aurora: three conic layers
+   counter-rotating at different speeds inside the 1px ring, plus two colored
+   halo layers breathing outside the box. Everything animates via transform
+   and opacity ONLY, so the per-frame work stays on the compositor.
+
+   Layers (bottom → top):
+   - .composer::after            halo A: violet spill, slow opacity wave (z:-1)
+   - .composer-input-row::before halo B: magenta spill, longer offset wave (z:-1)
+   - .composer-glow              ring wrapper ABOVE content (z:1): a 9-slice SVG
+                                 ring mask keeps only the 1px edge visible
+   - .composer-glow::before      L1: violet/indigo wash, slow clockwise
+   - .composer-glow__l2          L2: magenta/pink curtains, counter-rotating, breathing
+   - .composer-glow__l3          L3: blue/pink shimmer, slowest, breathing offset
+   Periods are co-prime-ish (11/17/23s spins; 7/9 and 8/12s waves), so the
+   combined pattern practically never repeats — reads as organic northern lights.
+
+   Stacking: ring/halo paint UNDER the content rows (z-index:-1 + isolate),
+   the dim ::before (z-index 2) sits above them, send-btn z-index 3, drop z-index 10. */
+
+/* Ring wrapper: same footprint and rounding as the composer, clips the spinner.
+   Hidden (and unpainted) unless streaming.
+   A 9-slice SVG ring mask (1px rounded-rect stroke, 10px corners) keeps ONLY
+   the 1px edge of everything painted inside — the interior is genuinely
+   transparent. That allows z-index:1: the ring sits ABOVE the content rows
+   (so e.g. the composer-bar divider can never notch into the glow) yet hides
+   nothing, and stays below the dim veil (2) / send-btn (3) / drop overlay (10). */
+.composer-glow {
+  display: none;
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-lg);
+  overflow: hidden;            /* clips the oversized spinning square */
+  pointer-events: none;
+  z-index: 1;
+  -webkit-mask-box-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Crect x='0.5' y='0.5' width='21' height='21' rx='9.5' ry='9.5' fill='none' stroke='white' stroke-width='1'/%3E%3C/svg%3E") 10 stretch;
 }
+.composer.is-streaming .composer-glow { display: block; }
+
+/* Spinning aurora layers. Squares sized to 200% of the composer WIDTH (the
+   composer is always wider than tall, so 2·W > diagonal √(W²+H²) at every panel
+   width) — full coverage through a complete rotation. Transparent gaps in each
+   conic let the counter-rotating layers blend instead of covering each other. */
+.composer-glow::before,
+.composer-glow > i {
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 200%;
+  aspect-ratio: 1;             /* square, sized off width → covers any aspect */
+  transform: translate(-50%, -50%) rotate(0deg);
+  will-change: transform;
+}
+/* L1 — violet/indigo wash, the aurora base. */
+.composer-glow::before {
+  content: '';
+  background: conic-gradient(
+    hsl(262, 95%, 68%),
+    hsl(248, 92%, 64%) 12%,
+    transparent 30%,
+    hsl(278, 92%, 70%) 46%,
+    hsl(258, 95%, 66%) 58%,
+    transparent 78%,
+    hsl(262, 95%, 68%)
+  );
+  animation: aeagent-aurora-spin 11s linear infinite;
+}
+/* L2 — magenta/pink curtains drifting against the flow. */
+.composer-glow__l2 {
+  background: conic-gradient(from 90deg,
+    transparent,
+    hsl(305, 90%, 70%) 14%,
+    hsl(325, 85%, 70%) 30%,
+    transparent 52%,
+    hsl(290, 92%, 72%) 72%,
+    transparent 90%
+  );
+  animation:
+    aeagent-aurora-spin 17s linear infinite reverse,
+    aeagent-aurora-breathe-a 7s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+/* L3 — sparse blue/pink shimmer, slowest layer, offset breathing phase. */
+.composer-glow__l3 {
+  background: conic-gradient(from 210deg,
+    transparent,
+    hsl(215, 95%, 72%) 9%,
+    transparent 20%,
+    transparent 56%,
+    hsl(335, 88%, 72%) 65%,
+    transparent 76%
+  );
+  animation:
+    aeagent-aurora-spin 23s linear infinite,
+    aeagent-aurora-breathe-b 9s ease-in-out infinite;
+  animation-delay: 0s, -4s;
+  will-change: transform, opacity;
+}
+@keyframes aeagent-aurora-spin {
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+@keyframes aeagent-aurora-breathe-a {
+  0%, 100% { opacity: 0.45; }
+  50%      { opacity: 1; }
+}
+@keyframes aeagent-aurora-breathe-b {
+  0%, 100% { opacity: 0.25; }
+  50%      { opacity: 0.9; }
+}
+
+/* While streaming the 1px border becomes the gradient ring, so drop the solid
+   border colour (the ring shows through the transparent edge). isolate creates
+   a stacking context so the z-index:-1 halo layers stay scoped to .composer
+   (just behind its own content) instead of slipping behind .chat's opaque bg. */
 .composer.is-streaming {
   border-color: transparent;
-  background:
-    linear-gradient(var(--surface-2), var(--surface-2)) padding-box,
-    conic-gradient(
-      from var(--aeagent-glow-angle, 0deg),
-      var(--accent),
-      hsl(258, 92%, 78%),
-      hsl(258, 80%, 58%),
-      hsl(258, 92%, 78%),
-      var(--accent)
-    ) border-box;
-  animation:
-    aeagent-glow-rotate 5s linear infinite,
-    aeagent-glow-pulse 3s ease-in-out infinite;
+  isolation: isolate;
 }
-@keyframes aeagent-glow-rotate {
-  to { --aeagent-glow-angle: 360deg; }
+
+/* ── Aurora halo (light spill outside the box) ────────────────────────────
+   Two fixed-shadow layers — teal and violet — breathing on offset clocks, both
+   OUTSIDE the overflow:hidden ring wrapper so the glow bleeds ~16px past the
+   box. Painted under content (z-index:-1, scoped behind the composer's own
+   content by the isolate above; the shadow itself sits outside the box so the
+   opaque bg never covers it). Opacity-only animation. */
+.composer.is-streaming::after,
+.composer.is-streaming .composer-input-row::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-lg);
+  pointer-events: none;
+  z-index: -1;
 }
-/* Soft halo outside the contour — two-layer box-shadow for a fade with no sharp edge. */
-@keyframes aeagent-glow-pulse {
-  0%, 100% {
-    box-shadow:
-      0 0 4px var(--accent),
-      0 0 9px var(--accent-soft);
-  }
-  50% {
-    box-shadow:
-      0 0 6px var(--accent-hover),
-      0 0 12px var(--accent-soft);
-  }
+/* Halo A — violet spill, slow wave. */
+.composer.is-streaming::after {
+  box-shadow:
+    0 0 6px hsla(265, 95%, 70%, 0.5),
+    0 0 16px hsla(258, 90%, 65%, 0.2);
+  will-change: opacity;
+  animation: aeagent-aurora-halo-a 8s ease-in-out infinite;
+}
+/* Halo B — magenta spill on a longer, phase-offset clock: the spill drifts
+   between violet and magenta and occasionally dips, like real northern lights. */
+.composer.is-streaming .composer-input-row::before {
+  opacity: 0.25;
+  box-shadow:
+    0 0 6px hsla(310, 90%, 72%, 0.45),
+    0 0 16px hsla(300, 85%, 65%, 0.18);
+  will-change: opacity;
+  animation: aeagent-aurora-halo-b 12s ease-in-out infinite;
+  animation-delay: -5s;
+}
+@keyframes aeagent-aurora-halo-a {
+  0%, 100% { opacity: 0.4; }
+  50%      { opacity: 1; }
+}
+@keyframes aeagent-aurora-halo-b {
+  0%, 100% { opacity: 0.25; }
+  50%      { opacity: 1; }
 }
 
 .composer-input-row {
@@ -990,9 +1111,11 @@ button.asst-tool-chip {
 /* Single overlay dims the whole composer uniformly; stop-button rises above via z-index. */
 .composer.is-streaming::before {
   content: '';
-  position: absolute; inset: 0;
+  /* inset 1px, NOT 0: at inset:0 the veil also covered the 1px aurora ring
+     and dimmed it to half brightness — the dim must stay INSIDE the ring. */
+  position: absolute; inset: 1px;
   background: rgba(30, 30, 30, 0.5);
-  border-radius: inherit;
+  border-radius: calc(var(--r-lg) - 1px);
   /* Catch clicks so dimmed controls are inert during a turn (stop-button stays clickable via z-index). */
   pointer-events: auto;
   cursor: not-allowed;

@@ -5,19 +5,25 @@ _Хранение чатов, multi-turn-память, @-mention picker, вло�
 [← навигатор](./README.md)
 
 ## Куда смотреть
-- Персистенс чатов (localStorage) — `chat_store.js` (`AEAgentChatStore`)
+- Персистенс чатов (диск) — `chat_store.js` (`AEAgentChatStore`)
 - Отправка / стрим / разбор событий — `chat.js` + `cli.js`
 - @-mention picker (дерево comps→layers) — `mention_picker.js`
 - @-trigger, вставка chip, display/structured — `composer.js` (`walkText`)
 - Вложения (диск + content-блоки) — `attachments_store.js`
 
 ## Важно знать
-- Ключ `ae_chats_v1`; чат = `{id, title, sessionId, mentionsLatched, messages, usage}`; `id` — `'t'`+таймстамп+рандом base36 (`genId`).
+- **Хранилище чатов на диске:** один JSON-файл на чат + `index.json` в `Config.CHATS_DIR` (`%LOCALAPPDATA%\AE-AI-Agent\chats`). Запись атомарная (tmp+rename), дебаунс 250мс, синхронный сброс при `beforeunload`. Старый `localStorage`-блоб `ae_chats_v1` остаётся как бэкап (одноразовая миграция при первом старте; блоб не удаляется и не модифицируется).
+- **Ленивая загрузка:** при boot читаются только `index.json` + активный чат; остальные грузятся по первому обращению. Загруженные объекты никогда не перезагружаются — ссылки на события стабильны на всю сессию (требуется для WeakMap-кэша markdown в `chat.js`).
+- **Пустые чаты** — только в памяти (никакого файла/записи в index); материализуются на диске при первом добавлении сообщения.
+- Чат = `{id, title, sessionId, mentionsLatched, messages, usage, promptLang?}`; `id` — `'t'`+таймстамп+рандом base36 (`genId`).
+- **`promptLang`:** язык системного промпта фиксируется при первой отправке сообщения в чате. Смена языка интерфейса не меняет `promptLang` существующего чата — кэш prompt-prefix не сбрасывается. Новые чаты берут текущий язык UI.
 - Multi-turn — CLI с `--resume <sessionId>`; требует стабильного cwd, поэтому спавн с `cwd: Config.PLUGIN_DATA_DIR` (иначе сессии расползаются и `--resume` ловит «No conversation found»).
 - `sessionId` извлекается из `system`- и `result`-event'ов стрима, кладётся через `setSessionId`.
 - Title авто из первого user-сообщения (обрезка до 40 символов), пока `titleFromUser` не выставлен (`addMessage`).
 - `lastTurn()` — hot-path; стоп на role `user` (граница хода), НЕ на тексте: проза между tool-ами принадлежит тому же turn-у. Роль `asst` мертва — legacy мигрирует в `turn` при `load()`.
 - `mentionsLatched` — sticky-флаг на чат: раз @-mention был — `buildMentionsRule` держит правило в промпте до конца чата, иначе system prompt скачет и сбрасывает кэш-префикс.
 - @-mention chip несёт `data-mref` refData: `t:'comp'|'layer'` + `compId`/`compIndex`/`layerId`/`layerIndex` (стабильные item-ID для скриптов, 1-based индексы для `ae_*`) — контракт chip↔Claude.
-- При закрытии плагина незавершённые turn-ы при `load()` мигрируют в `cancelled` + synthetic `_user_cancel`, pending `ask` получают answer-заглушку (`cleanupActiveOnBoot`).
-- Есть вложения → CLI спавнится с `--input-format stream-json`, сообщение идёт в stdin; иначе быстрый `-p <text>`.
+- При закрытии плагина незавершённые turn-ы при `load()` мигрируют в `cancelled` + synthetic `_user_cancel`, pending `ask` получают answer-заглушку (`cleanupChat` вызывается при boot для активного чата и лениво для остальных).
+- Есть вложения → CLI спавнится с `--input-format stream-json`, сообщение идёт в stdin; иначе быстрый `-p <text>`. Сохранение файлов вложений на диск — `fs.writeFile` (async), не блокирует UI.
+- **`ae_ask_user`:** `description` и input schema двуязычные — в `tools_catalog.js` два параллельных блока `ASK_TEXTS` (ru/en); язык выбирается по `promptLang` активного чата в `mcp_server.registerTools`. Единственный локализованный tool в каталоге.
+- Сломанные/пустые файлы чатов при boot помечаются `meta.broken` и скрываются из UI; индекс при corrupt-index проводит recovery scan директории.

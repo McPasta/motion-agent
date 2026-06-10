@@ -19,13 +19,17 @@ _Каркас панели: композер, drawer-сайдбар, храни�
 - `#drawerSidebar`/`#modal` лежат ВНЕ `.app` — нужно fixed-позиционирование поверх всего.
 - В grid drawer-body `minmax(0, 1fr)` обязателен — иначе строка раздувается под весь список и `overflow:auto` не работает.
 - Инпут на `contenteditable`, не `textarea` — внутри живут inline chip-теги от @-пикера.
-- Значение поля читается через `.innerText` (`inputText`) — `textContent` теряет `<br>` от Shift+Enter (Chromium).
+- Значение поля читается через `.innerText` (`inputText`) — `textContent` теряет `<br>` от Shift+Enter (Chromium). В `input`-обработчике значение читается один раз и передаётся дальше (в `updateSendBtn`), чтобы не вызывать повторный layout-forсирующий `innerText` в той же микрозадаче.
 - `AEAgentSettings` — read-modify-write по ключу: подсистемы пишут свои поля и не затирают чужие; цельный объект не перезаписывается.
 - Язык хранится отдельно от настроек (`localStorage['aeagent_lang']`) — `AEAgentL10n` грузится раньше `AEAgentSettings`.
 - Уровень усилия — per-model в карте `modelStates`; `thinkingEnabled` — глобальный.
 - @-пикер: `dismissedMention` гасит переоткрытие пока курсор в зоне Esc-нутого `@`; уход с позиции снимает латч.
+- `selectionchange` на документе дебаунсируется ~16мс (`_selChangeTid`): быстрый набор текста вызывает оба события `input` + `selectionchange`, дебаунс схлопывает дублирующий вызов `scanMentionTrigger`. Уход каретки из инпута закрывает пикер сразу (без дебаунса).
+- `scrollCaretIntoView` кэширует `paddingTop`/`paddingBottom` инпута в `_inputPadTop`/`_inputPadBottom` — `getComputedStyle` вызывается один раз за lifetime.
+- Vision-слайдер: `input`-событие (перетаскивание) дебаунсирует запись настроек на 300мс (`_persistVisionTid`); `change`-событие (отпускание) сбрасывает дебаунс и пишет сразу — финальное значение всегда сохраняется.
 - Popover чата переворачивается вверх при нехватке места и репозиционируется на скролле через listener в capture-фазе (scroll не всплывает).
-- Во время стрима: контент тускнеет/блокируется через `.composer.is-streaming::before` (overlay по z-index) + `inert`; stop-кнопка живёт поверх (`setSending`).
+- Во время стрима: контент тускнеет/блокируется через `.composer.is-streaming::before` (overlay `inset:1px`, z-index:2) + `inert`; stop-кнопка живёт поверх (z-index:3).
+- **Streaming glow (aurora):** DOM — `.composer-glow` div + два `<i>` (`.composer-glow__l2`, `.composer-glow__l3`) в `index.html`. Три конических слоя вращаются с взаимно простыми периодами (11/17/23с) только через `transform`/`opacity` — paint-работы нет. Кольцо — 9-slice SVG-маска: виден только 1px по краю, z-index:1 поверх контента. Два ореола дышат снаружи через `::after` и `.composer-input-row::before` (z-index:-1, изолированы `isolation:isolate`). Реализация в `panel.css`, секция `/* ── Streaming glow: aurora borealis */`.
 
 ## Центрирование / симметрия
 Точный центр важен. `justify-content: center` ≠ «по центру»: смещение на 1–2px (border-разделитель, padding, `translateX`, оптический перекос глифа) — это брак, чинить корень, а не подпирать сдвигом. Учитывать чётность размеров области и объекта — подбирать так, чтобы центрировалось без полупикселя.

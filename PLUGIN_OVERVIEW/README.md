@@ -36,7 +36,7 @@
 | `client/js/tools_catalog.js` | Single source of truth для всех MCP-tools |
 | `client/js/mcp_server.js` | Локальный HTTP MCP-сервер (stateless, loopback-only) |
 | `client/js/tool_labels.js` | RU-фразы для tool-chip / status-tail из каталога |
-| `client/js/chat_store.js` | Персистенс чатов (`ae_chats_v1`), Store.subscribe |
+| `client/js/chat_store.js` | Персистенс чатов (диск: один файл на чат + `index.json`), Store.subscribe |
 | `client/js/attachments_store.js` | Хранилище вложений сообщения (multimodal) |
 | `client/js/ask_bus.js`, `ask_block.js` | `ae_ask_user`: async-шина + рендер ask-блока |
 | `client/js/sidebar.js` | Drawer: блок аккаунта + блок чатов |

@@ -102,6 +102,8 @@
         <!-- Pinned above composer, outside the scrolling messages flow. -->
         <div id="askArea" class="ask-area"></div>
         <div class="composer">
+          <!-- Aurora glow while a turn streams (CSS-only, .is-streaming): the wrapper clips the rotating conic layers; the <i> elements are the extra aurora layers. -->
+          <div class="composer-glow" aria-hidden="true"><i class="composer-glow__l2"></i><i class="composer-glow__l3"></i></div>
           <!-- Attachments chip-row above the textarea. Populated by composer.js. -->
           <div id="composerAttachments" class="composer-attachments" hidden></div>
           <div class="composer-input-row">

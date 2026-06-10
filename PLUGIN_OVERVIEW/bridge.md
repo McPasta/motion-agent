@@ -14,11 +14,11 @@ _ExtendScript-сторона: диспетчер `aeagent_call`, контрак�
 - Serialize для read-tools — `_serializeNode`, `_serializeEffectProperty`, `_dumpPropTree`
 - Enum-нормализация — `_resolveBlendMode`, `_resolveTrackMatte`, `_resolveMaskMode`
 - Vision-рендер — `renderCompFrames`, ожидание PNG — `_waitForPngReady`
-- Версия (для проверки загрузки) — `aeagent_loaded()` → `aeagent_bridge_v40`
+- Версия (для проверки загрузки) — `aeagent_loaded()` → `aeagent_bridge_v43`
 - Mutation/read-only методы перечислены в каталоге → [tools.md](./tools.md)
 
 ## Важно знать
-- ExtendScript ES3 — нет нативного JSON → свои `_stringify`/`_parseJsonArgs` (`eval('('+s+')')`); НЕ вводить `JSON.stringify/parse` нигде в bridge → [ae-quirks.md](./ae-quirks.md).
+- ExtendScript ES3 — нет нативного JSON → свои `_stringify`/`_parseJsonArgs` (`eval('('+s+')')`); НЕ вводить `JSON.stringify/parse` нигде в bridge → [ae-quirks.md](./ae-quirks.md). `_strEscape` собирает строку через `parts.push(...)` + `join('')` (не посимвольная конкатенация) — ES3 perf.
 - `aeagent_call` возвращает 3 вида: `_okStr`/`_errStr`/`_errStrRollback`; батч откатывается ЦЕЛИКОМ — `_errStrRollback` ловится в `finally` → AE-Undo (упал 5-й из 10 → откат всех).
 - Undo-обёртка ставится по флагу `isMutation`, пришедшему из каталога через `cs.js`; никакого whitelist в bridge нет.
 - Анти-double-wrap: для `evalRaw` с `beginUndoGroup(` в коде bridge не оборачивает повторно (AE не умеет вложенные undo-группы).
