@@ -21,6 +21,10 @@
 
   var els = {};
   var mcpConfigPath = null;
+  // Markdown render cache keyed on the ORIGINAL store event objects (stable in-memory refs).
+  // WeakMap: GC-safe, never serialized. Keying on store originals (not .map() copies)
+  // ensures hits persist across chat switches and rerenderFromStore calls.
+  var mdCache = new WeakMap();
   // Auto-scroll only while the user sits at the bottom. Upward INTENT (wheel/touch)
   // disengages it instantly — before the next stream tick — so the start of a
   // scroll-up never gets yanked back. Our own programmatic scrolls are ignored via
@@ -1298,13 +1302,17 @@
     var TYPE_MS = 45;
     var delMs = DELETE_MS;   // per-char delete delay; eraseOver() overrides it
 
-    function esc(s) {
-      return s.replace(/[&<>]/g, function (c) {
-        return c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;';
-      });
-    }
+    // Build DOM once: Text node for the label + persistent cursor span.
+    // Updating nodeValue avoids innerHTML re-parse on every 22-45 ms tick.
+    var textNode = document.createTextNode('');
+    var cursorSpan = document.createElement('span');
+    cursorSpan.className = 'asst-status-cursor';
+    cursorSpan.setAttribute('aria-hidden', 'true');
+    el.appendChild(textNode);
+    el.appendChild(cursorSpan);
+
     function render() {
-      el.innerHTML = esc(shown) + '<span class="asst-status-cursor" aria-hidden="true"></span>';
+      textNode.nodeValue = shown;
     }
     function commonPrefix(a, b) {
       var n = Math.min(a.length, b.length), i = 0;
@@ -1912,7 +1920,7 @@
         marker.className = 'asst-step__marker';
         var content = document.createElement('div');
         content.className = 'asst-step__content';
-        content.innerHTML = Markdown.render(ev.text);
+        content.innerHTML = ev._html || Markdown.render(ev.text);
         step.appendChild(marker);
         step.appendChild(content);
         block.stepsEl.appendChild(step);
@@ -2084,7 +2092,15 @@
       } else if (m.role === 'turn') {
         var events = (m.events || []).map(function (ev) {
           if (ev.kind === 'text') {
-            return { kind: 'text', text: ev.text || '', error: !!ev.error };
+            var copy = { kind: 'text', text: ev.text || '', error: !!ev.error };
+            // Cache lookup on the store original (stable ref across rerenders).
+            // Only finalized, non-empty text is cached; the copy is transient display-only.
+            if (ev.text) {
+              var cached = mdCache.get(ev);
+              if (cached == null) { cached = Markdown.render(ev.text); mdCache.set(ev, cached); }
+              copy._html = cached;
+            }
+            return copy;
           }
           return {
             kind: 'tool',

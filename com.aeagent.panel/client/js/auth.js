@@ -22,39 +22,54 @@
     return Bootstrap.getResolvedClaudePath();
   }
 
+  // Async: resolves to the parsed JSON object or null (timeout / non-zero exit / parse error).
   function getStatus() {
-    var claudePath;
-    try { claudePath = getClaudePath(); } catch (e) { return null; }
-    var out;
-    try {
-      out = cp.execFileSync(claudePath, ['auth', 'status', '--json'], {
+    return new Promise(function (resolve) {
+      var claudePath;
+      try { claudePath = getClaudePath(); } catch (e) { return resolve(null); }
+
+      var done = false;
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        log('auth status timeout');
+        resolve(null);
+      }, STATUS_TIMEOUT_MS);
+
+      cp.execFile(claudePath, ['auth', 'status', '--json'], {
         encoding: 'utf8',
-        timeout: STATUS_TIMEOUT_MS,
         windowsHide: true
+      }, function (err, stdout) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (err) {
+          log('auth status exec failed:', err.message);
+          return resolve(null);
+        }
+        try {
+          resolve(JSON.parse(stdout));
+        } catch (e) {
+          log('auth status parse failed:', e.message, 'raw:', String(stdout).slice(0, 200));
+          resolve(null);
+        }
       });
-    } catch (e) {
-      log('auth status exec failed:', e.message);
-      return null;
-    }
-    try {
-      return JSON.parse(out);
-    } catch (e) {
-      log('auth status parse failed:', e.message, 'raw:', String(out).slice(0, 200));
-      return null;
-    }
+    });
   }
 
+  // Returns a Promise resolving to the same info-object shape as before.
   function detectAuth() {
-    var s = getStatus();
-    if (!s || !s.loggedIn) return { state: 'LOGGED_OUT' };
-    return {
-      state: 'LOGGED_IN',
-      email: s.email || null,
-      subscriptionType: s.subscriptionType || null,
-      orgId: s.orgId || null,
-      orgName: s.orgName || null,
-      authMethod: s.authMethod || null
-    };
+    return getStatus().then(function (s) {
+      if (!s || !s.loggedIn) return { state: 'LOGGED_OUT' };
+      return {
+        state: 'LOGGED_IN',
+        email: s.email || null,
+        subscriptionType: s.subscriptionType || null,
+        orgId: s.orgId || null,
+        orgName: s.orgName || null,
+        authMethod: s.authMethod || null
+      };
+    });
   }
 
   // Login без видимого окна. Ключ: stdio 'pipe' + windowsHide + БЕЗ detached.
@@ -124,21 +139,30 @@
       var pollInterval = null;
       var timeoutId = null;
       var earlyExitTimer = null;
+      var recheckInFlight = false; // in-flight guard: skip tick if previous hasn't resolved
 
       function recheck() {
-        var info = detectAuth();
-        if (info.state !== 'LOGGED_IN') return;
-        // Защита от ложного срабатывания: убедимся что файл свежее (или появился вновь).
-        var newMtime = 0;
-        try { newMtime = fs.statSync(Config.CREDS_FILE).mtimeMs; } catch (e) {}
-        if (newMtime === 0 && initialMtime === 0) {
-          // Файла нет, но статус LOGGED_IN — доверяем CLI.
-          settle(function () { resolve(info); });
-          return;
-        }
-        if (newMtime > initialMtime) {
-          settle(function () { resolve(info); });
-        }
+        if (settled || recheckInFlight) return;
+        recheckInFlight = true;
+        detectAuth().then(function (info) {
+          recheckInFlight = false;
+          if (settled) return;
+          if (info.state !== 'LOGGED_IN') return;
+          // Guard against false positives: require the credentials file to be fresh.
+          var newMtime = 0;
+          try { newMtime = fs.statSync(Config.CREDS_FILE).mtimeMs; } catch (e) {}
+          if (newMtime === 0 && initialMtime === 0) {
+            // No file but CLI says LOGGED_IN — trust the CLI.
+            settle(function () { resolve(info); });
+            return;
+          }
+          if (newMtime > initialMtime) {
+            settle(function () { resolve(info); });
+          }
+        }).catch(function (err) {
+          recheckInFlight = false;
+          log('recheck detectAuth error:', err && err.message || err);
+        });
       }
 
       function cleanup() {

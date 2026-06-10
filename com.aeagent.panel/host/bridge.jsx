@@ -7,19 +7,19 @@ function _isArray(o) {
 
 function _strEscape(s) {
   s = String(s);
-  var out = '';
+  var parts = [];
   for (var i = 0; i < s.length; i++) {
     var c = s.charAt(i);
-    if (c === '"' || c === '\\') out += '\\' + c;
-    else if (c === '\n') out += '\\n';
-    else if (c === '\r') out += '\\r';
-    else if (c === '\t') out += '\\t';
-    else if (c === '\b') out += '\\b';
-    else if (c === '\f') out += '\\f';
-    else if (c.charCodeAt(0) < 32) out += '\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4);
-    else out += c;
+    if (c === '"' || c === '\\') parts.push('\\' + c);
+    else if (c === '\n') parts.push('\\n');
+    else if (c === '\r') parts.push('\\r');
+    else if (c === '\t') parts.push('\\t');
+    else if (c === '\b') parts.push('\\b');
+    else if (c === '\f') parts.push('\\f');
+    else if (c.charCodeAt(0) < 32) parts.push('\\u' + ('0000' + c.charCodeAt(0).toString(16)).slice(-4));
+    else parts.push(c);
   }
-  return out;
+  return parts.join('');
 }
 
 function _stringify(v) {
@@ -2448,4 +2448,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v42'; }
+function aeagent_loaded() { return 'aeagent_bridge_v43'; }

@@ -16,6 +16,7 @@
   var port = null;
   var mcpConfigPath = null;
   var httpServer = null;
+  var cleanupTimer = null;  // handle for the deferred cleanupStaleConfigs call
 
   // Names whose registration depends on settings.vision.enabled.
   var VISION_TOOLS = { ae_render_comp_frames: 1 };
@@ -90,17 +91,26 @@
       data = data || {};
 
       var paths = data.paths || [];
+      // Read all frames concurrently, then delete them — avoids blocking the event loop.
+      var frameResults = await Promise.all(paths.map(function (p, i) {
+        return new Promise(function (resolve) {
+          fs.readFile(p, function (eR, buf) {
+            var block;
+            if (eR) {
+              block = { type: 'text', text: '[error] failed to read frame ' + (i + 1) + ': ' + eR.message };
+            } else {
+              block = { type: 'image', data: buf.toString('base64'), mimeType: 'image/png' };
+            }
+            fs.unlink(p, function () {});  // best-effort delete, ignore errors
+            resolve({ block: block, ok: !eR });
+          });
+        });
+      }));
       var blocks = [];
       var imageCount = 0;
-      for (var i = 0; i < paths.length; i++) {
-        try {
-          var buf = fs.readFileSync(paths[i]);
-          blocks.push({ type: 'image', data: buf.toString('base64'), mimeType: 'image/png' });
-          imageCount++;
-        } catch (eR) {
-          blocks.push({ type: 'text', text: '[error] failed to read frame ' + (i + 1) + ': ' + eR.message });
-        }
-        try { fs.unlinkSync(paths[i]); } catch (eU) {}
+      for (var i = 0; i < frameResults.length; i++) {
+        blocks.push(frameResults[i].block);
+        if (frameResults[i].ok) imageCount++;
       }
       var info = 'Rendered ' + imageCount + ' frame(s) from comp "' + (data.compName || '?') + '" ' +
                  'at ' + (data.width || '?') + '×' + (data.height || '?') + 'px, ' +
@@ -215,26 +225,30 @@
   // (beforeunload cleanup is unreliable in CEP). Only files older than 7 days
   // are removed — newer ones may belong to a live session in another AE
   // instance (the config is re-read on every CLI spawn).
+  // Async scan so tmpdir iteration never blocks the UI thread.
   function cleanupStaleConfigs() {
-    try {
-      var dir = os.tmpdir();
-      var names = fs.readdirSync(dir);
-      var cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    var dir = os.tmpdir();
+    var cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    fs.readdir(dir, function (eDir, names) {
+      if (eDir || !names) return;
       for (var i = 0; i < names.length; i++) {
         if (!/^aeagent-mcp-.*\.json$/.test(names[i])) continue;
-        var full = path.join(dir, names[i]);
-        try {
-          if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full);
-        } catch (e) {}
+        (function (full) {
+          fs.stat(full, function (eSt, st) {
+            if (eSt || !st) return;
+            if (st.mtimeMs < cutoff) fs.unlink(full, function () {});
+          });
+        })(path.join(dir, names[i]));
       }
-    } catch (e) {}
+    });
   }
 
   function start() {
     if (started) {
       return Promise.resolve({ port: port, mcpConfigPath: mcpConfigPath });
     }
-    cleanupStaleConfigs();
+    // Defer so start() itself is not blocked at boot; cleanup is best-effort anyway.
+    cleanupTimer = setTimeout(function () { cleanupTimer = null; cleanupStaleConfigs(); }, 1000);
     var sdk = loadSdk();
 
     httpServer = http.createServer(function (req, res) {
@@ -294,6 +308,7 @@
 
           try {
             window.addEventListener('beforeunload', function () {
+              if (cleanupTimer !== null) { clearTimeout(cleanupTimer); cleanupTimer = null; }
               try { fs.unlinkSync(cfgPath); } catch (e) {}
             });
           } catch (e) {}

@@ -121,14 +121,16 @@
   // ── Auth flow ──
   function startAuthCheck() {
     showState('authchecking');
-    setTimeout(function () {
-      var info = Auth.detectAuth();
+    Auth.detectAuth().then(function (info) {
       diag('auth detect: ' + info.state +
            (info.email ? ' as ' + info.email : '') +
            (info.subscriptionType ? ' (' + info.subscriptionType + ')' : ''));
       if (info.state === 'LOGGED_IN') enterChat(info);
       else                            showState('loggedout');
-    }, 200);
+    }).catch(function (err) {
+      diag('auth detect failed: ' + (err && err.message ? err.message : err));
+      showState('loggedout');
+    });
   }
 
   function startLogin() {

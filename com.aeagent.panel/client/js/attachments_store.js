@@ -88,8 +88,7 @@
         // (e.g. two non-ASCII names both become '____.txt') within one msgId.
         var fname = (att.id ? att.id + '_' : '') + safeName(att.name);
         var diskPath = path.join(targetDir, fname);
-        fs.writeFileSync(diskPath, Buffer.from(ab));
-        return {
+        var meta = {
           name:  att.name,
           type:  att.type,
           size:  att.size,
@@ -99,6 +98,12 @@
           imgW:  att.imgW || null,
           imgH:  att.imgH || null
         };
+        // Async write — keeps UI thread free during disk I/O.
+        return new Promise(function (resolve, reject) {
+          fs.writeFile(diskPath, Buffer.from(ab), function (err) {
+            if (err) { reject(err); } else { resolve(meta); }
+          });
+        });
       });
     });
     return Promise.all(promises);

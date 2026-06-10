@@ -429,26 +429,38 @@
 
     if (els.input) {
       els.input.addEventListener('input', function () {
-        if (els.placeholder) els.placeholder.style.display = inputText().length > 0 ? 'none' : '';
-        updateSendBtn();
+        var txt = inputText();
+        if (els.placeholder) els.placeholder.style.display = txt.length > 0 ? 'none' : '';
+        updateSendBtn(txt);
         scanMentionTrigger();
         scrollCaretIntoView();
       });
       // selectionchange fires globally (covers mouse/arrow caret moves) —
       // cheap-check the node is inside our input before reacting.
+      // Debounced ~16ms so rapid typing (which fires both 'input' and
+      // 'selectionchange') doesn't call scanMentionTrigger twice per keystroke.
+      // The 'input' handler calls it immediately; this path collapses bursts.
+      var _selChangeTid = null;
       document.addEventListener('selectionchange', function () {
         if (!global.AEAgentMentionPicker) return;
         var sel = window.getSelection();
         if (!sel || sel.rangeCount === 0) return;
         var node = sel.anchorNode;
         if (!node) return;
-        // If caret left our input entirely — close picker.
+        // If caret left our input entirely — close picker immediately (no debounce).
         if (!els.input.contains(node) && global.AEAgentMentionPicker.isOpen()) {
+          if (_selChangeTid !== null) { clearTimeout(_selChangeTid); _selChangeTid = null; }
           global.AEAgentMentionPicker.close();
           state.activeMention = null;
           return;
         }
-        if (els.input.contains(node)) scanMentionTrigger();
+        if (els.input.contains(node)) {
+          if (_selChangeTid !== null) clearTimeout(_selChangeTid);
+          _selChangeTid = setTimeout(function () {
+            _selChangeTid = null;
+            scanMentionTrigger();
+          }, 16);
+        }
       });
       // Set up the picker — composer is the anchor (positioned above it).
       if (global.AEAgentMentionPicker) {
@@ -717,6 +729,11 @@
     return (els.input.innerText || '').replace(/​/g, '');
   }
 
+  // Cached padding values for scrollCaretIntoView — read once on first call
+  // since padding never changes at runtime.
+  var _inputPadTop = null;
+  var _inputPadBottom = null;
+
   // Native contenteditable doesn't follow the caret in this flex/clamped
   // layout, so nudge scrollTop to keep the caret line visible. Measures the
   // live range only (no DOM mutation) so @-mention scanning stays untouched.
@@ -740,13 +757,16 @@
     var box = els.input.getBoundingClientRect();
     // Inset the band by the input's padding so the caret line clears the edge
     // instead of sitting flush / half-hidden against it.
-    var cs = getComputedStyle(els.input);
-    var padTop = parseFloat(cs.paddingTop) || 0;
-    var padBottom = parseFloat(cs.paddingBottom) || 0;
-    if (caret.bottom > box.bottom - padBottom) {
-      els.input.scrollTop += caret.bottom - (box.bottom - padBottom);
-    } else if (caret.top < box.top + padTop) {
-      els.input.scrollTop -= (box.top + padTop) - caret.top;
+    // getComputedStyle is called once and cached — padding doesn't change at runtime.
+    if (_inputPadTop === null) {
+      var cs = getComputedStyle(els.input);
+      _inputPadTop    = parseFloat(cs.paddingTop)    || 0;
+      _inputPadBottom = parseFloat(cs.paddingBottom) || 0;
+    }
+    if (caret.bottom > box.bottom - _inputPadBottom) {
+      els.input.scrollTop += caret.bottom - (box.bottom - _inputPadBottom);
+    } else if (caret.top < box.top + _inputPadTop) {
+      els.input.scrollTop -= (box.top + _inputPadTop) - caret.top;
     }
   }
 
@@ -1060,9 +1080,12 @@
     return out.join('').replace(/​/g, '').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n');
   }
 
-  function updateSendBtn() {
+  // knownText: optional pre-read value from the 'input' handler to avoid a
+  // second layout-forcing innerText read in the same microtask.
+  function updateSendBtn(knownText) {
     if (!els.sendBtn) return;
-    var hasText = els.input && inputText().trim().length > 0;
+    var text = (knownText !== undefined) ? knownText : inputText();
+    var hasText = els.input && text.trim().length > 0;
     var hasAttach = state.attachments.length > 0;
     if (hasText || hasAttach) {
       els.sendBtn.classList.add('active');
@@ -1376,6 +1399,19 @@
 
     // Clamp to 1..100, mirror to field + slider (skipping the origin control so
     // typing isn't clobbered), repaint slider fill via the --pct property.
+    // Disk write is debounced (300ms) so dragging the slider doesn't hammer
+    // AEAgentSettings.set on every tick. 'change' (slider release or slider
+    // keyboard step) flushes immediately so the final value always persists.
+    var _persistVisionTid = null;
+    function flushPersistVision() {
+      if (_persistVisionTid !== null) { clearTimeout(_persistVisionTid); _persistVisionTid = null; }
+      persistVision();
+    }
+    function debouncePersistVision() {
+      if (_persistVisionTid !== null) clearTimeout(_persistVisionTid);
+      _persistVisionTid = setTimeout(flushPersistVision, 300);
+    }
+
     function setQuality(v, from) {
       v = Math.round(v);
       if (!isFinite(v)) return;
@@ -1385,11 +1421,23 @@
       if (from !== 'range') slider.value  = String(v);
       slider.style.setProperty('--pct', v + '%');
       applyVisionBtnState();
-      persistVision();
+      // Drag path ('range' input event) — debounce the write.
+      // All other paths (num input, blur, keydown, init) persist immediately.
+      if (from === 'range') {
+        debouncePersistVision();
+      } else {
+        flushPersistVision();
+      }
     }
 
     slider.addEventListener('input', function () {
       setQuality(parseInt(slider.value, 10), 'range');
+    });
+    // Flush on release so the final drag value is always durably saved,
+    // even if the panel closes right after. flushPersistVision is idempotent
+    // (clears the pending debounce) so no double-write occurs.
+    slider.addEventListener('change', function () {
+      flushPersistVision();
     });
     qCustom.addEventListener('input', function () {
       var v = parseInt(qCustom.value, 10);

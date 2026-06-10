@@ -26,11 +26,13 @@
   ];
   var ALLOWED_ATTR = ['href','title'];
 
+  // Close any unclosed fence so partial stream output renders correctly.
+  // Allows GFM's permitted 0-3 spaces of indentation before the fence marker.
   function _closeUnclosed(text) {
     if (!text) return text;
-    var fences = (text.match(/^```/gm) || []).length;
+    var fences = (text.match(/^ {0,3}```/gm) || []).length;
     if (fences % 2 === 1) return text + '\n```';
-    var tildes = (text.match(/^~~~/gm) || []).length;
+    var tildes = (text.match(/^ {0,3}~~~/gm) || []).length;
     if (tildes % 2 === 1) return text + '\n~~~';
     return text;
   }
