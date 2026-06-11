@@ -27,7 +27,7 @@
 | `com.aeagent.panel/client/index.html` | UI shell, порядок подключения скриптов |
 | `client/lib/CSInterface.js` | Adobe CEP-библиотека (вендор, в репо) |
 | `client/css/tokens.css`, `panel.css`, `ask_block.css` | Дизайн-токены и стили компонентов |
-| `client/js/config.js` | Пути к Claude binary, MIN_CLAUDE_VERSION, install-URL |
+| `client/js/config.js` | Пути к Claude binary, MIN_CLAUDE_VERSION, install-URL; флаги `DEBUG` (DevTools-логи) и `DEV_MODE` (служебные кнопки в slash-меню) |
 | `client/js/settings.js` | Store настроек над `localStorage` |
 | `client/js/cs.js` | CSInterface-хелпер (`evalScript` + JSON-parse + ok-валидация) |
 | `client/js/bootstrap.js` | Проба Claude binary + авто-загрузка если нет |

@@ -34,6 +34,6 @@ API — `AEAgentChatStore` в `chat_store.js`. `lastTurn()` — hot-path, вли
 
 ## Диагностика бага
 
-1. **Диагностика** — кнопка `+` в композере (`openDiagModal`): host, путь/версия Claude, MCP-порт, bootstrap-лог.
+1. **Диагностика** — `openDiagModal` (host, путь/версия Claude, MCP-порт, bootstrap-лог). Вход: slash-меню (`/`), кнопка видна только при `Config.DEV_MODE: true` в `config.js`.
 2. **CEP DevTools** — нужен `PlayerDebugMode=1` (ставит `scripts/install-dev.ps1`). В консоли — JS-ошибки и MCP-обмен.
 3. **Ошибки моста** — формат `outer: <message>`; упавшие tool-ы лежат в store с `errorText`.

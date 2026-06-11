@@ -53,9 +53,9 @@
   }
 
   var state = {
-    modelId:    MODELS[1].id,    // default Sonnet
-    modelLabel: MODELS[1].label,
-    thinkingEnabled: false,      // GLOBAL — shared across all models
+    modelId:    MODELS[0].id,    // default Opus
+    modelLabel: MODELS[0].label,
+    thinkingEnabled: true,       // GLOBAL — shared across all models
     effortLevel: 'medium',
     effortLabel: 'Medium',
     // Per-model effort level — map { modelId: levelString }. effortLevel above
@@ -68,7 +68,7 @@
     attachments: [],
     // Persisted under key 'vision'. No per-turn budget — model is trusted to
     // call sparingly per its tool description.
-    vision: { enabled: false, quality: 50 },
+    vision: { enabled: true, quality: 60 },
     // Active @-mention being typed; null when no '@' in scope of the caret.
     // Tracks the leading '@'s { textNode, atOffset } so chip insertion can
     // replace exactly [@..caret].
@@ -132,6 +132,11 @@
       state.vision.enabled = savedVision.enabled === true;
       if (typeof savedVision.quality === 'number' &&
           savedVision.quality >= 1 && savedVision.quality <= 100) state.vision.quality = Math.round(savedVision.quality);
+    } else {
+      // First run: seed the vision default into localStorage so the other direct
+      // readers (cli.js vision rule, mcp_server.js registration/quality) agree
+      // with the UI instead of each applying its own off/50 fallback.
+      persistVision();
     }
 
     applyModelStateToActive();
@@ -1131,6 +1136,30 @@
 
     var contextLabel = formatContextLabel();
 
+    // Dev-only rows (Diagnostics, Context): hidden unless Config.DEV_MODE is on
+    // (config.js). Built as strings so markup and click handlers stay in sync.
+    var dev = !!(global.AEAgentConfig && global.AEAgentConfig.DEV_MODE);
+    var diagRow = !dev ? '' :
+      '<button class="pop-row" data-action="diag">' +
+        '<span class="pop-row-ic">' +
+          '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>' +
+          '</svg>' +
+        '</span>' +
+        '<span>' + AEAgentL10n.t('composer.diagnostics_action') + '</span>' +
+      '</button>';
+    var contextRow = !dev ? '' :
+      '<button class="pop-row" data-action="context">' +
+        '<span class="pop-row-ic">' +
+          '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<path d="M3 3v18h18"/>' +
+            '<path d="M7 14l4-4 4 4 5-5"/>' +
+          '</svg>' +
+        '</span>' +
+        '<span>' + AEAgentL10n.t('composer.context_action') + '</span>' +
+        '<span class="pop-row-state">' + contextLabel + '</span>' +
+      '</button>';
+
     var pop = document.createElement('div');
     pop.className = 'plus-popover';
     pop.innerHTML =
@@ -1144,14 +1173,7 @@
         '<span>' + AEAgentL10n.t('composer.clear_chat_action') + '</span>' +
       '</button>' +
       '<div class="pop-divider"></div>' +
-      '<button class="pop-row" data-action="diag">' +
-        '<span class="pop-row-ic">' +
-          '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
-            '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>' +
-          '</svg>' +
-        '</span>' +
-        '<span>' + AEAgentL10n.t('composer.diagnostics_action') + '</span>' +
-      '</button>' +
+      diagRow +
       '<button class="pop-row" data-action="usage">' +
         '<span class="pop-row-ic">' +
           '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
@@ -1160,16 +1182,7 @@
         '</span>' +
         '<span>' + AEAgentL10n.t('usage.limits_action') + '</span>' +
       '</button>' +
-      '<button class="pop-row" data-action="context">' +
-        '<span class="pop-row-ic">' +
-          '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
-            '<path d="M3 3v18h18"/>' +
-            '<path d="M7 14l4-4 4 4 5-5"/>' +
-          '</svg>' +
-        '</span>' +
-        '<span>' + AEAgentL10n.t('composer.context_action') + '</span>' +
-        '<span class="pop-row-state">' + contextLabel + '</span>' +
-      '</button>' +
+      contextRow +
       '<div class="pop-divider"></div>' +
       '<button class="pop-row" data-action="mention">' +
         '<span class="pop-row-ic at-glyph">@</span>' +
@@ -1186,14 +1199,16 @@
       closeSlashMenu();
       if (typeof state.onClearChat === 'function') state.onClearChat();
     });
-    pop.querySelector('[data-action="context"]').addEventListener('click', function () {
-      closeSlashMenu();
-      openContextModal();
-    });
-    pop.querySelector('[data-action="diag"]').addEventListener('click', function () {
-      closeSlashMenu();
-      openDiagModal();
-    });
+    if (dev) {
+      pop.querySelector('[data-action="context"]').addEventListener('click', function () {
+        closeSlashMenu();
+        openContextModal();
+      });
+      pop.querySelector('[data-action="diag"]').addEventListener('click', function () {
+        closeSlashMenu();
+        openDiagModal();
+      });
+    }
     pop.querySelector('[data-action="usage"]').addEventListener('click', function () {
       closeSlashMenu();
       if (global.AEAgentChat && typeof global.AEAgentChat.showUsage === 'function') {
