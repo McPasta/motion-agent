@@ -62,6 +62,7 @@
         var nt = { role: 'turn', events: events };
         if (m.startedAt != null) nt.startedAt = m.startedAt;   // keep run-timer across reload
         if (m.endedAt != null) nt.endedAt = m.endedAt;
+        if (m.reported) nt.reported = true;   // keep "report sent" pin across reload
         out.push(nt);
         lastTurnRef = nt;
       } else if (m.role === 'asst') {
@@ -522,6 +523,16 @@
     notify();
   }
 
+  // Pin a failed turn as "reported" so its error chip's Report button stays inert
+  // across reloads. `turn` is the stable store ref (a chat.messages entry); the
+  // flag rides on it and is persisted by the whole-chat rewrite on the next flush.
+  function markTurnReported(id, turn) {
+    if (!turn || turn.reported) return;
+    turn.reported = true;
+    markDirty(id);
+    notify();
+  }
+
   function addEventToLastTurn(id, evt) {
     var c = getChat(id);
     if (!c) return;
@@ -571,6 +582,13 @@
       if (c.messages[i].role === 'user') return null;
     }
     return null;
+  }
+
+  // Public accessor for the most recent turn's stable ref (read-only use by the UI,
+  // e.g. to tag a failed turn as reported). Null if the chat has no open turn.
+  function lastTurnOf(id) {
+    var c = getChat(id);
+    return c ? lastTurn(c) : null;
   }
 
   // ── Ask block (диалог с юзером посреди задачи) ──────────────────────────
@@ -869,6 +887,8 @@
     startTurn: startTurn,
     endTurn: endTurn,
     addEventToLastTurn: addEventToLastTurn,
+    lastTurnOf: lastTurnOf,
+    markTurnReported: markTurnReported,
     updateLastEventInLastTurn: updateLastEventInLastTurn,
     removeLastTurn: removeLastTurn,
     appendTextToLastTurn: appendTextToLastTurn,

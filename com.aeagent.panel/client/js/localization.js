@@ -378,6 +378,36 @@
     tools: {
       active_label_default: { ru: 'Выполняю «{name}»…', en: 'Running {name}…' },
       done_label_default: { ru: 'Готово: {name}', en: 'Done: {name}' }
+    },
+
+    report: {
+      title:            { ru: 'Сообщить о проблеме', en: 'Report a problem' },
+      intro:            { ru: 'Благодарим за содействие. К отчёту прикладывается переписка и техническая информация — всё видно в предпросмотре.', en: 'Thanks for helping out. The report includes your chat and technical info — all visible in the preview.' },
+      desc_label:       { ru: 'Что вы делали, когда возникла ошибка?', en: 'What were you doing when the error happened?' },
+      desc_placeholder: { ru: 'Необязательно', en: 'Optional' },
+      email_label:      { ru: 'Email для связи', en: 'Contact email' },
+      email_placeholder:{ ru: 'Необязательно — чтобы мы могли ответить', en: 'Optional — so we can get back to you' },
+      preview_toggle:   { ru: 'Посмотреть информацию, которая будет отправлена', en: 'View the information that will be sent' },
+      send:             { ru: 'Отправить', en: 'Send' },
+      cancel:           { ru: 'Отмена', en: 'Cancel' },
+      sending:          { ru: 'Отправка…', en: 'Sending…' },
+      sent_title:       { ru: 'Спасибо!', en: 'Thank you!' },
+      sent_body:        { ru: 'Отчёт отправлен.', en: 'Report sent.' },
+      saved_title:      { ru: 'Сохранено в файл', en: 'Saved to file' },
+      saved_body:       { ru: 'Отправить не удалось, но отчёт сохранён на диск.', en: 'Could not send, but the report was saved to disk.' },
+      open_folder:      { ru: 'Открыть папку', en: 'Open folder' },
+      failed_title:     { ru: 'Не получилось', en: 'Something went wrong' },
+      failed_body:      { ru: 'Не удалось ни отправить, ни сохранить отчёт.', en: 'Could not send or save the report.' },
+      close:            { ru: 'Закрыть', en: 'Close' },
+      btn_sent:         { ru: 'Отчёт отправлен', en: 'Report sent' },
+      sent_toast:       { ru: 'Отчёт отправлен', en: 'Report sent' }
+    },
+    contact: {
+      title:        { ru: 'Связаться с нами', en: 'Contact us' },
+      write_button: { ru: 'Написать нам', en: 'Email us' },
+      email_label:  { ru: 'Почта для связи:', en: 'Contact email:' },
+      copied:       { ru: 'Скопировано', en: 'Copied' },
+      close:        { ru: 'Закрыть', en: 'Close' }
     }
   };
 

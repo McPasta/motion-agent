@@ -1593,7 +1593,10 @@
     // Cancelled turns get NO end-cell — the gray "Процесс прерван" note below the
     // block already conveys it. Only failed turns get the red end-chip.
     if (opts.forceErrorChip) {
-      block.stepsEl.appendChild(makeEndChip('error', AEAgentL10n.t('errors.request_failed'), opts.forceErrorChip));
+      // Stable store turn for this failed block, so a sent report can pin it.
+      var failedTurn = processingChatId ? Store.lastTurnOf(processingChatId) : null;
+      var turnMeta = failedTurn ? { chatId: processingChatId, turn: failedTurn } : null;
+      block.stepsEl.appendChild(makeEndChip('error', AEAgentL10n.t('errors.request_failed'), opts.forceErrorChip, turnMeta));
     }
 
     // Nothing visible was produced (e.g. interrupted before the agent wrote a
@@ -1718,7 +1721,10 @@
 
   // Standalone end-of-block row for cancelled / fully-failed turns — one
   // conclusive line instead of the per-group collapse. A normal step (marker + label).
-  function makeEndChip(kind, text, errorDetails) {
+  // turnMeta (optional): { chatId, turn } — the stable store turn ref for this failed
+  // block. Lets the Report button render inert once already reported and persist that
+  // state on a successful send. Absent/undefined → original behaviour (always clickable).
+  function makeEndChip(kind, text, errorDetails, turnMeta) {
     var step = document.createElement('div');
     step.className = 'asst-step asst-end-' + kind;
     var marker = document.createElement('span');
@@ -1740,15 +1746,43 @@
     step.appendChild(marker);
     step.appendChild(cell);
     if (kind === 'error') {
-      // "Quick report" button — currently a stub (logs only). Lives INSIDE the
-      // cell so cell + button read as one body and adapt to the window together.
+      // "Quick report" button — opens the report dialog. Lives INSIDE the cell so
+      // cell + button read as one body and adapt to the window together.
       var reportBtn = document.createElement('button');
       reportBtn.type = 'button';
       reportBtn.className = 'asst-error-report';
-      reportBtn.textContent = AEAgentL10n.t('status.send_report');
-      reportBtn.addEventListener('click', function () {
-        try { console.warn('[asst-block] report stub:', errorDetails || text); } catch (e) {}
-      });
+      var turn = turnMeta && turnMeta.turn;
+
+      // Flip the button to its inert "already reported" state (used both on
+      // initial render of an already-reported turn and after a successful send).
+      function markSent() {
+        reportBtn.disabled = true;
+        reportBtn.classList.add('is-sent');
+        reportBtn.textContent = AEAgentL10n.t('report.btn_sent');
+      }
+
+      if (turn && turn.reported) {
+        markSent();
+      } else {
+        reportBtn.textContent = AEAgentL10n.t('status.send_report');
+        reportBtn.addEventListener('click', function () {
+          // Guarded: a missing module must not break the chip.
+          if (!(global.AEAgentReport && global.AEAgentReport.open)) return;
+          global.AEAgentReport.open(errorDetails || text, {
+            onSent: function () {
+              // Persist the flag on the stable store turn (survives reload) and
+              // disable the live button. markTurnReported is the SOLE setter of
+              // `reported`: it sets the flag AND marks the chat dirty for flush —
+              // pre-setting turn.reported here would make it bail before persisting.
+              if (turn) {
+                if (turnMeta.chatId) Store.markTurnReported(turnMeta.chatId, turn);
+                else turn.reported = true;   // no chatId: in-memory only, cannot persist
+              }
+              markSent();
+            }
+          });
+        });
+      }
       cell.appendChild(reportBtn);
     }
     return step;
@@ -2010,7 +2044,10 @@
     // carries it. cancelledLabel is still detected (above) only to keep a
     // cancelled turn from being mistaken for a failed one (red error chip).
     if (!cancelledLabel && hadAttempt && !anyDone) {
-      block.stepsEl.appendChild(makeEndChip('error', AEAgentL10n.t('errors.request_failed'), null));
+      // Stable turn (when replayed from a real 'turn' message) lets the error chip
+      // honour a prior report + persist a new one. Legacy 'status' rows pass none.
+      var turnMeta = (meta && meta.turn) ? { chatId: meta.chatId, turn: meta.turn } : null;
+      block.stepsEl.appendChild(makeEndChip('error', AEAgentL10n.t('errors.request_failed'), null, turnMeta));
     }
     // Replayed run-duration: only when both timestamps survived (legacy turns
     // and turns that never closed cleanly have none → no row) AND the turn showed
@@ -2186,7 +2223,9 @@
         if (idx === openTurnIdx) {
           currentBlock = rebuildLiveBlock(events);
         } else {
-          renderFinalizedBlock(events, { startedAt: m.startedAt, endedAt: m.endedAt });
+          // Pass the stable store turn (m) + chat id so a replayed error chip can
+          // render inert when already reported and persist a fresh send.
+          renderFinalizedBlock(events, { startedAt: m.startedAt, endedAt: m.endedAt, chatId: chat.id, turn: m });
         }
       } else if (m.role === 'status') {
         // Legacy single-row status format from older chat history.

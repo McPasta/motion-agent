@@ -14,6 +14,8 @@ _Каркас панели: композер, drawer-сайдбар, храни�
 - Хранилище настроек (localStorage) — `settings.js` (`AEAgentSettings`)
 - Локализация RU/EN — `localization.js` (`AEAgentL10n`)
 - Дизайн-токены (тема, акценты) — `tokens.css`; вся вёрстка/анимации — `panel.css`
+- Диалог «Сообщить о проблеме» — `report_ui.js` (`AEAgentReport.open(errorText, opts)`); пайплайн данных — [runtime.md](./runtime.md)
+- Диалог «Связаться» — `contact_ui.js` (`AEAgentContact.open()`); вход — `sidebar.js` (`data-action="feedback"`)
 
 ## Важно знать
 - `#drawerSidebar`/`#modal` лежат ВНЕ `.app` — нужно fixed-позиционирование поверх всего.
@@ -32,6 +34,12 @@ _Каркас панели: композер, drawer-сайдбар, храни�
 - Popover чата переворачивается вверх при нехватке места и репозиционируется на скролле через listener в capture-фазе (scroll не всплывает).
 - Во время стрима: контент тускнеет/блокируется через `.composer.is-streaming::before` (overlay `inset:1px`, z-index:2) + `inert`; stop-кнопка живёт поверх (z-index:3).
 - **Streaming glow (aurora):** DOM — `.composer-glow` div + два `<i>` (`.composer-glow__l2`, `.composer-glow__l3`) в `index.html`. Три конических слоя вращаются с взаимно простыми периодами (11/17/23с) только через `transform`/`opacity` — paint-работы нет. Кольцо — 9-slice SVG-маска: виден только 1px по краю, z-index:1 поверх контента. Два ореола дышат снаружи через `::after` и `.composer-input-row::before` (z-index:-1, изолированы `isolation:isolate`). Реализация в `panel.css`, секция `/* ── Streaming glow: aurora borealis */`.
+
+## Диалоги отчёта и контакта
+Оба переиспользуют шелл модалки (`.modal-backdrop`/`.modal`/`.modal-head`/`.modal-title`/`.modal-body`) и общие кнопки (`.btn`, `.btn--primary`, `.btn--ghost`), но добавляют СВОИ scoped-классы (`.report-*`/`.contact-*` в `panel.css`), чтобы не задеть служебные diag/context-модалки. Модалка — flex-ребёнок бэкдропа (центрируется флексом, не `translate` — текст остаётся чётким). Один живой диалог за раз (`teardown` перед `open`); Esc и клик по бэкдропу закрывают, клик внутри — нет.
+
+- **«Сообщить о проблеме» (`report_ui.js`):** форма = интро + textarea описания + поле email + сворачиваемое **превью** (кнопка-строка с шевроном раскрывает read-only `<pre>`; текст пересобирается из живых полей через `AEAgentReportData.toText(buildReport(...))` при каждом раскрытии) + футер Отмена/Отправить. На Отправить кнопки блокируются, зовётся `AEAgentReportSend.send`. Исход: `'sent'` → диалог закрывается + кратковременный **тост** (`.report-toast`, авто-removal ~3с) и срабатывает `opts.onSent` (закрепление turn'а — [chat.md](./chat.md)); `'saved'`/`'failed'` → result-экран в той же модалке (для `saved` — кнопка «Открыть папку» через `AEAgentReportSend.openFolder`). Все тексты — группа `report.*` в `localization.js`. Fail-safe: пропавший data/transport-модуль показывает `'failed'`, не бросает.
+- **«Связаться» (`contact_ui.js`):** маленький диалог БЕЗ футера — всё в body. Главная кнопка открывает Gmail-compose в дефолтном БРАУЗЕРЕ (`CSInterface.openURLInDefaultBrowser`, адрес `Config.CONTACT_EMAIL` читается лениво, без темы — надёжнее `mailto:`, который молчит без почтового клиента). Ниже — кликабельная ячейка-поле, копирующая адрес в буфер (скрытый textarea + `execCommand('copy')` — `navigator.clipboard` в CEP/CEF часто заблокирован), с тем же тостом «скопировано». Бэкенда нет. Тексты — группа `contact.*`.
 
 ## Центрирование / симметрия
 Точный центр важен. `justify-content: center` ≠ «по центру»: смещение на 1–2px (border-разделитель, padding, `translateX`, оптический перекос глифа) — это брак, чинить корень, а не подпирать сдвигом. Учитывать чётность размеров области и объекта — подбирать так, чтобы центрировалось без полупикселя.

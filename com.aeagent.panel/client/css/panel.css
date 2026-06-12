@@ -854,6 +854,13 @@ button.asst-tool-chip {
   background: var(--surface-4, var(--surface-3));
   border-color: var(--border-strong);
 }
+/* "Report sent" — inert but still readable; no hover, not clickable. */
+.asst-error-report.is-sent {
+  color: var(--text-2);
+  opacity: 0.6;
+  cursor: default;
+  pointer-events: none;
+}
 
 /* Live status tail — Lottie icon + action label under the timeline while the turn runs. */
 .asst-status-tail {
@@ -2328,6 +2335,152 @@ button.asst-tool-chip {
   white-space: pre-wrap; word-break: break-all;
   background: var(--bg);
 }
+
+/* ───────── REPORT DIALOG ─────────
+   Reuses the .modal shell; .report-body overrides the mono/pre-wrap defaults of
+   .modal-body since this body holds form controls, not raw log text. */
+
+/* Flex-center the report dialog instead of the generic transform-centering.
+   The generic .modal uses translate(-50%,-50%), which lands on a half-pixel at
+   odd box heights and blurs the text. Flex centering keeps transform:none at
+   rest -> crisp font. (Scoped to the report dialog only; other modals keep
+   transform-centering.) */
+.report-backdrop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.report-modal {
+  /* Cancel generic transform-centering -> centered by the flex backdrop. */
+  position: relative;
+  top: auto; left: auto;
+  transform: none;
+  margin: 0;
+  /* Softer container: no heavy contour, lighter shadow than --shadow-popover. */
+  border: none;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.28);
+  /* Entrance resolves to identity transform -> no lingering fractional offset.
+     No fill-mode:forwards so the box settles to base transform:none. */
+  animation: report-modal-in var(--dur-slow) var(--ease);
+}
+@keyframes report-modal-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  /* End at transform:none (not translateY(0) scale(1)) so the compositor drops
+     the layer at the final frame -> no lingering sub-pixel rasterization. */
+  to   { opacity: 1; transform: none; }
+}
+
+/* Transient "report sent" confirmation toast. Mounted on <body> after the dialog
+   closes (the modal is gone by then), auto-removed by JS; CSS drives the fade. */
+.report-toast {
+  position: fixed;
+  left: 50%; bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1000;
+  max-width: 80vw;
+  padding: 9px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  color: var(--text-primary);
+  font-family: var(--font-sans); font-size: var(--fs-12);
+  pointer-events: none;
+  animation: report-toast-life 2800ms var(--ease) forwards;
+}
+@keyframes report-toast-life {
+  0%   { opacity: 0; transform: translateX(-50%) translateY(8px); }
+  10%  { opacity: 1; transform: translateX(-50%) translateY(0); }
+  85%  { opacity: 1; transform: translateX(-50%) translateY(0); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(8px); }
+}
+/* No internal divider lines — header/footer are set off from the body by the
+   background-colour step alone (lighter surface vs darker body). Scoped to the
+   report dialog; other modals keep their borders. */
+.report-modal .modal-head { border-bottom: none; }
+.report-body {
+  font-family: var(--font-sans); font-size: var(--fs-12);
+  color: var(--text-primary);
+  white-space: normal; word-break: normal;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.report-intro { margin: 0; color: var(--text-2); font-size: var(--fs-11); line-height: 1.45; }
+
+/* Label stacks above its control (label text on its own line, then the field). */
+.report-field-label {
+  display: flex; flex-direction: column; gap: 5px;
+  font-size: var(--fs-11); color: var(--text-secondary);
+}
+.report-textarea, .report-input {
+  width: 100%; box-sizing: border-box;
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border); border-radius: 6px;
+  color: var(--text-primary);
+  font-family: inherit; font-size: var(--fs-12);
+  padding: 8px 10px;
+  transition: border-color .15s;
+}
+.report-textarea { min-height: 74px; resize: none; }
+.report-textarea:focus, .report-input:focus { outline: none; border-color: var(--accent); }
+/* Soft grey hint; vanishes on focus (click), not just on typing. */
+.report-textarea::placeholder, .report-input::placeholder { color: var(--text-secondary); opacity: 0.6; }
+.report-textarea:focus::placeholder, .report-input:focus::placeholder { color: transparent; opacity: 0; }
+
+/* Collapsible preview toggle — chevron rotates when expanded. */
+.report-preview-toggle {
+  display: flex; align-items: center; gap: 7px;
+  background: transparent; border: 0; padding: 2px 0;
+  color: var(--text-secondary); font-size: var(--fs-11); font-weight: 600;
+  cursor: pointer; text-align: left;
+}
+.report-preview-toggle:hover { color: var(--text-primary); }
+/* Drop the chevron 1px so it reads centered against the label text. */
+.report-preview-chev { display: inline-flex; transition: transform .15s var(--ease); position: relative; top: 1px; }
+.report-preview-toggle.expanded .report-preview-chev { transform: rotate(90deg); }
+/* Read-only preview: monospace, scrolls inside (never overflows the panel). */
+.report-preview-pre {
+  margin: 0; max-height: 200px; overflow: auto;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  padding: 8px 10px;
+  font-family: var(--font-mono); font-size: var(--fs-11);
+  color: var(--text-secondary);
+  white-space: pre-wrap; word-break: break-all;
+}
+.report-preview-pre[hidden] { display: none; }
+
+/* Footer button row — right-aligned, sits below the scrolling body. */
+.report-footer {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding: 5px 14px;
+}
+
+/* Result view (sent / saved / failed). */
+.report-result-title { margin: 0 0 6px; font-size: var(--fs-14); font-weight: 600; color: var(--text-primary); }
+.report-result-body  { margin: 0; font-size: var(--fs-12); color: var(--text-secondary); line-height: 1.45; }
+
+/* Contact dialog — reuses the report shell (no footer). Big primary button +
+   a field-like clickable cell that copies the address. */
+.contact-write {
+  width: 100%;
+  padding: 9px 12px;
+  font-size: var(--fs-13, 13px);
+}
+.contact-row { display: flex; align-items: center; gap: 10px; margin-left: 4px; }
+.contact-row__label { flex: none; font-size: var(--fs-13, 13px); font-weight: 600; color: var(--text-primary); }
+.contact-email {
+  display: flex; align-items: center; gap: 8px;
+  flex: none; box-sizing: border-box;   /* hug content: just the address + icon */
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 4px 9px 4px 8px;             /* tight; text closer to the left edge, icon to the right */
+  color: var(--text-primary);
+  font-family: inherit; font-size: var(--fs-13, 13px); line-height: 1.2;
+  text-align: left; cursor: pointer;
+  transition: border-color .15s;
+}
+.contact-email:hover { border-color: var(--accent); }
+.contact-email__addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contact-email__icon { flex: none; display: inline-flex; color: var(--text-secondary); transition: color .15s; }
+.contact-email:hover .contact-email__icon { color: var(--accent); }
 
 /* ───────── TOOLTIP (custom, used on top-bar buttons) ───────── */
 .tt-wrap { position: relative; display: inline-flex; }

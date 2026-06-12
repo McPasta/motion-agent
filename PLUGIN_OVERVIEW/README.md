@@ -20,6 +20,7 @@
 | --- | --- |
 | `PLUGIN_OVERVIEW/` | Эта документация: навигатор `README.md` + профильные доки |
 | `scripts/` | install-dev / probe-claude / uninstall-dev (PS1) |
+| `report-gateway/` | Standalone Cloudflare Worker (приём отчёта → Discord) — **НЕ код плагина** → [runtime.md](./runtime.md) |
 | `com.aeagent.panel/CSXS/manifest.xml` | CEP-манифест: ID, версии, параметры панели |
 | `com.aeagent.panel/package.json` | Зависимости (MCP SDK / zod), своя версия `0.1.0` |
 | `com.aeagent.panel/mcp_bridge.js` | stdio↔HTTP прокси: CLI как stdio-клиент к локальному MCP-серверу |
@@ -48,6 +49,11 @@
 | `client/js/usage.js` | Учёт лимитов / usage подписки |
 | `client/js/prompt_guard.js` | Output guard: детерминированный фильтр дословных утечек промпта/каталога (`AEAgentPromptGuard`) |
 | `client/js/chat.js` | Логика чата, timeline-рендер, send-пайплайн |
+| `client/js/report_log.js` | Ring-буфер последних console/error-строк (`AEAgentReportLog`); грузится ПЕРВЫМ → [runtime.md](./runtime.md) |
+| `client/js/report_data.js` | Сборщик отчёта + privacy-скраббер (`AEAgentReportData`) → [runtime.md](./runtime.md) |
+| `client/js/report_send.js` | Транспорт отчёта: POST на gateway или фолбэк в .txt (`AEAgentReportSend`) → [runtime.md](./runtime.md) |
+| `client/js/report_ui.js` | Диалог «Сообщить о проблеме» (`AEAgentReport.open`) → [ui.md](./ui.md) |
+| `client/js/contact_ui.js` | Диалог «Связаться» (`AEAgentContact.open`) → [ui.md](./ui.md) |
 | `client/js/main.js` | Wire-up: cep_node-чек, bootstrap, sidebar, composer, chat |
 
 ## Важные моменты при работе с проектом:
@@ -67,11 +73,13 @@
 
 **Жизнь одного tool-call:** запись в `tools_catalog.js` → `mcp_server.js` отдаёт её Claude → модель вызывает → `cs.js` (`evalScript`) → метод в `bridge.jsx` → результат событием в `chat.js` → рендер в ленте ([rendering.md](./rendering.md)).
 
+**Отчёт о проблеме / связь:** на красной плашке упавшего turn'а — кнопка «Сообщить о проблеме» ([chat.md](./chat.md)); открывает диалог ([ui.md](./ui.md)), который собирает обезличенный отчёт и шлёт через цепочку **Плагин → Cloudflare Worker → Discord** (URL вебхука держится секретом на сервере, не в плагине; при недоступности — фолбэк в локальный .txt). Отдельно ссылка «Связаться» в подвале сайдбара открывает диалог контакта без бэкенда. Детали пайплайна и приватности — [runtime.md](./runtime.md), Worker — `report-gateway/`.
+
 ## Сквозные инварианты
 
 - **Multi-chat** — несколько чатов; UI и рендер привязаны к активному чату, не «протекают» между ними → [rendering.md](./rendering.md).
 - **Permission + undo** — mutation-действия проходят подтверждение и группируются в один Ctrl+Z → [tools.md](./tools.md), [runtime.md](./runtime.md).
-- **Порядок скриптов** (`index.html`): зависимость раньше потребителя — `marked`+`DOMPurify` до `markdown.js`, `config.js` до `cs.js`, `tools_catalog.js` до `mcp_server.js`, `main.js` последним. `prompt_guard.js` загружается после `cli.js` и `tools_catalog.js` (источники корпуса) и до `chat.js` (потребитель).
+- **Порядок скриптов** (`index.html`): зависимость раньше потребителя — `marked`+`DOMPurify` до `markdown.js`, `config.js` до `cs.js`, `tools_catalog.js` до `mcp_server.js`, `main.js` последним. `prompt_guard.js` загружается после `cli.js` и `tools_catalog.js` (источники корпуса) и до `chat.js` (потребитель). `report_log.js` грузится ПЕРВЫМ из всех app-модулей (ловит логи с самого старта, не зависит от `Config`); `report_data/send/ui` + `contact_ui` — после `chat_store.js`.
 
 ## Версия
 

@@ -191,6 +191,8 @@
   <div id="modalBackdrop" class="modal-backdrop" hidden></div>
   <div id="modal" class="modal" hidden role="dialog" aria-modal="true"></div>
 
+  <!-- Loads first: captures console + uncaught errors from the very start (no deps). -->
+  <script src="./js/report_log.js"></script>
   <script src="./js/localization.js"></script>
   <script src="./lib/CSInterface.js"></script>
   <script src="./lib/lottie.min.js"></script>
@@ -211,6 +213,10 @@
   <script src="./js/mcp_server.js"></script>
   <script src="./js/tool_labels.js"></script>
   <script src="./js/chat_store.js"></script>
+  <script src="./js/report_data.js"></script>
+  <script src="./js/report_send.js"></script>
+  <script src="./js/report_ui.js"></script>
+  <script src="./js/contact_ui.js"></script>
   <script src="./js/sidebar.js"></script>
   <script src="./js/mention_picker.js"></script>
   <script src="./js/composer.js"></script>

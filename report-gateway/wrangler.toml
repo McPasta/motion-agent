@@ -1,0 +1,14 @@
+name = "report-gateway"
+main = "worker.js"
+compatibility_date = "2024-09-01"
+
+# KV namespace for rate-limit counters. Replace `id` with the real namespace id
+# from the Cloudflare dashboard (Workers & Pages -> KV) or `wrangler kv namespace create RL`.
+[[kv_namespaces]]
+binding = "RL"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# Secrets are NOT defined here. Set them via the dashboard
+# (Settings -> Variables and Secrets) or the CLI:
+#   wrangler secret put APP_TOKEN        # shared token the plugin must send
+#   wrangler secret put DISCORD_WEBHOOK  # private Discord webhook URL (never logged/returned)

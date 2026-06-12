@@ -285,6 +285,7 @@
           return;
         }
         if (act === 'close')      close();
+        if (act === 'feedback')   { close(); if (global.AEAgentContact && global.AEAgentContact.open) global.AEAgentContact.open(); }
         if (act === 'logout')     { close(); if (state.onLogout)  state.onLogout(); }
         if (act === 'login')      { close(); if (state.onLogin)   state.onLogin();  }
         if (act === 'new-chat')   { close(); if (state.onNewChat) state.onNewChat(); }

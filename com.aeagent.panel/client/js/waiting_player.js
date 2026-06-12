@@ -71,7 +71,6 @@
           if (!name && m.payload && m.payload.name) name = m.payload.name;
           if (name) segments[name] = [m.tm, m.tm + m.dr];
         }
-        _log('indexed segments:', Object.keys(segments));
 
         anim = lottie.loadAnimation({
           container: hostEl,
@@ -99,7 +98,6 @@
   function _onComplete() {
     if (!currentSegment || currentVisit === null) return;
     var stage = currentSegment.split('_').pop(); // 'enter'|'loop'|'exit'
-    _log('complete', currentSegment, 'queue=' + queue.length);
 
     if (stage === 'enter') {
       _playSegment(currentVisit + '_loop');
@@ -156,7 +154,6 @@
     currentSegment = name;
     segStartTs = Date.now();
     segDurMs = _segMs(name);
-    _log('playSegment', name, range);
     anim.playSegments(range, true);
   }
 
@@ -196,7 +193,6 @@
     if (state === lastWanted) return;   // already there / already heading there
     queue.push({ state: state, done: null });
     _coalesce();
-    _log('play', state, 'queue=' + queue.length, 'current=' + currentVisit);
     if (loaded && currentVisit === null && currentSegment === null) _advance();
   }
 

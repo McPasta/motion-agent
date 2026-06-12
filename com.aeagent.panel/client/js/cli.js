@@ -214,7 +214,19 @@
     }
     if (sessionId) args.push('--resume', sessionId);
 
-    log('spawn', claudePath, args.join(' '));
+    // Mask the system prompt and the user's text before logging: the report log
+    // buffer captures console output, and a report must never leak the system
+    // prompt (that would defeat prompt protection) or the user's message. Keep
+    // the flags themselves — only their values are replaced with a size marker.
+    var logArgs = args.slice();
+    for (var ai = 0; ai < logArgs.length - 1; ai++) {
+      if (logArgs[ai] === '--append-system-prompt') {
+        logArgs[ai + 1] = '<system-prompt ' + String(logArgs[ai + 1]).length + ' chars>';
+      } else if (logArgs[ai] === '-p' && logArgs[ai + 1]) {
+        logArgs[ai + 1] = '<user-text ' + String(logArgs[ai + 1]).length + ' chars>';
+      }
+    }
+    log('spawn', claudePath, logArgs.join(' '));
 
     // Pin cwd to PLUGIN_DATA_DIR. Claude CLI scopes session files by cwd; AE's
     // cwd varies (shortcut vs .aep double-click), which would scatter sessions
@@ -372,7 +384,6 @@
 
       case 'result':
         if (evt.session_id) {
-          log('session_id (result):', evt.session_id);
           if (cb.onSessionId) cb.onSessionId(evt.session_id);
         }
         if (cb.onResult) cb.onResult(evt);
