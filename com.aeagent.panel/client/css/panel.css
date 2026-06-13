@@ -1698,8 +1698,9 @@ button.asst-tool-chip {
 .drawer-footer {
   position: relative;
   display: flex; flex-direction: column;
+  align-items: center;      /* center the footer link(s) horizontally */
   gap: 4px;
-  padding: 14px 0 0 26px;   /* left indent for the links; divider below stays full-width */
+  padding: 14px 0 0;        /* divider below stays full-width via ::before offsets */
 }
 .drawer-footer::before {
   content: '';
@@ -1711,7 +1712,7 @@ button.asst-tool-chip {
 .drawer-link {
   position: relative; top: -1px;   /* nudge the link line up 1px (both shift equally → gap unchanged) */
   display: inline-flex; align-items: center;
-  align-self: flex-start;          /* hug content so the link area is text-wide, not full-row */
+  align-self: center;              /* hug content (inline-flex), centered in the footer */
   gap: 8px;
   padding: 5px 4px;
   border-radius: var(--r-sm);

@@ -246,14 +246,15 @@
             renderChats() +
           '</div>' +
         '</div>' +
-        // Footer links — no navigation wired yet (feedback + support).
+        // Footer links. Support link is hidden until a donation method is set up
+        // (kept here, plus its l10n string and ICON_HEART, to re-enable later).
         '<div class="drawer-footer">' +
           '<a class="drawer-link" data-action="feedback">' +
             ICON_FEEDBACK + '<span>' + AEAgentL10n.t('sidebar.feedback_link') + '</span>' +
           '</a>' +
-          '<a class="drawer-link" data-action="support">' +
-            ICON_HEART + '<span>' + AEAgentL10n.t('sidebar.support_link') + '</span>' +
-          '</a>' +
+          // '<a class="drawer-link" data-action="support">' +
+          //   ICON_HEART + '<span>' + AEAgentL10n.t('sidebar.support_link') + '</span>' +
+          // '</a>' +
         '</div>' +
       '</div>';
     bindEvents();
