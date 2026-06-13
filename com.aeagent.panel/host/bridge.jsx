@@ -56,14 +56,14 @@ function _parseJsonArgs(s) {
 }
 
 function _errStr(msg) {
-  return '{"ok":false,"error":"' + _strEscape(msg) + '"}';
+  return '{"ok":false,"error":"' + _strEscape(String(msg) + _ctxSuffix()) + '"}';
 }
 
 // Signals aeagent_call that the method left partial state (e.g. a bulk batch
 // that threw mid-way). aeagent_call then issues an Undo so the tool call is
 // atomic — either everything applies or nothing does.
 function _errStrRollback(msg) {
-  return '{"ok":false,"error":"' + _strEscape(msg) + '","rollback":true}';
+  return '{"ok":false,"error":"' + _strEscape(String(msg) + _ctxSuffix()) + '","rollback":true}';
 }
 
 function _okStr(jsonBody) {
@@ -82,6 +82,52 @@ function _itemTypeShort(it) {
 function _safeProp(obj, prop, fallback) {
   try { var v = obj[prop]; return (v === undefined || v === null) ? fallback : v; }
   catch (e) { return fallback; }
+}
+
+// Last comp/layer resolved within the current aeagent_call. Set by
+// _resolveCompAndLayer and read by _ctxSuffix so the outer error path can
+// describe what the failed tool was working on. Reset per call (single-threaded).
+var _lastErrCtx = null;
+
+// Format a number for the ctx suffix: round to <=2 decimals, strip trailing
+// zeros (30, 29.97, 12.5). Returns null on non-finite input.
+function _ctxNum(n) {
+  if (typeof n !== 'number' || !isFinite(n)) return null;
+  var r = Math.round(n * 100) / 100;
+  return String(r);
+}
+
+// Build the " [ctx ...]" error suffix from _lastErrCtx. Every read goes through
+// _safeProp; any part whose value is unknown is omitted. NO layer/comp names.
+function _ctxSuffix() {
+  if (!_lastErrCtx) return '';
+  var comp = _lastErrCtx.comp;
+  var layer = _lastErrCtx.layer;
+  var parts = [];
+
+  if (layer) {
+    var kind = null;
+    try { kind = _layerKindStr(layer); } catch (eK) {}
+    if (kind) parts.push('kind=' + kind);
+    var idx = _safeProp(layer, 'index', null);
+    if (typeof idx === 'number') parts.push('idx=' + idx);
+  }
+
+  if (comp) {
+    var w = _safeProp(comp, 'width', null);
+    var h = _safeProp(comp, 'height', null);
+    var fps = _ctxNum(_safeProp(comp, 'frameRate', null));
+    if (typeof w === 'number' && typeof h === 'number') {
+      parts.push('comp=' + w + 'x' + h + (fps !== null ? ('@' + fps + 'fps') : ''));
+    }
+    var dur = _ctxNum(_safeProp(comp, 'duration', null));
+    if (dur !== null) parts.push('dur=' + dur + 's');
+    var nl = _safeProp(comp, 'numLayers', null);
+    if (typeof nl === 'number') parts.push('layers=' + nl);
+  }
+
+  if (!parts.length) return '';
+  return ' [ctx ' + parts.join(' ') + ']';
 }
 
 // True if `comp` is used as an AVLayer source in any other comp (i.e. a precomp).
@@ -171,6 +217,9 @@ function _resolveCompAndLayer(args) {
     }
   }
 
+  // comp is resolved (every failure path above throws). Record it for error ctx.
+  _lastErrCtx = { comp: comp, layer: null };
+
   var layer = null;
   var layerRequested = (typeof args.layerIndex === 'number') ||
                        (typeof args.layerName === 'string' && args.layerName.length > 0);
@@ -190,6 +239,7 @@ function _resolveCompAndLayer(args) {
     }
   }
 
+  _lastErrCtx.layer = layer;
   return { comp: comp, layer: layer };
 }
 
@@ -2403,6 +2453,8 @@ AEAgent.dumpPropertyTree = function (args) {
 };
 
 function aeagent_call(method, argsJson, isMutation) {
+  // Each call starts with no resolved context (single-threaded → race-free).
+  _lastErrCtx = null;
   // isMutation comes from tools_catalog.js. true → wrap in beginUndoGroup so
   // one Ctrl+Z reverts the whole tool call.
   isMutation = (isMutation === true);
@@ -2448,4 +2500,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v43'; }
+function aeagent_loaded() { return 'aeagent_bridge_v44'; }

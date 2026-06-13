@@ -37,6 +37,8 @@ function field(value, max) {
 // TTL semantics: each write resets expiry to `windowSec` (acceptable sliding
 // approximation per spec). On the first write within a window the key is created
 // with ttl=windowSec; while requests keep arriving the ttl is refreshed.
+// SYNC NOTE: CORS/json()/bump() have twins in telemetry-gateway/worker.js —
+// mirror any change there.
 async function bump(env, key, limit, windowSec) {
   const raw = await env.RL.get(key);
   const count = raw === null ? 0 : parseInt(raw, 10) || 0;
@@ -86,6 +88,7 @@ export default {
     }
 
     // 6. Type guard — written as a switch so new types are easy to add later.
+    // Telemetry is NOT here on purpose — it lives in telemetry-gateway/worker.js.
     switch (body.type) {
       case 'report':
         break;

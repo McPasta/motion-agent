@@ -21,6 +21,8 @@
 | `PLUGIN_OVERVIEW/` | Эта документация: навигатор `README.md` + профильные доки |
 | `scripts/` | install-dev / probe-claude / uninstall-dev (PS1) |
 | `report-gateway/` | Standalone Cloudflare Worker (приём отчёта → Discord) — **НЕ код плагина** → [runtime.md](./runtime.md) |
+| `telemetry-gateway/` | Standalone Cloudflare Worker (приём телем. батчей → D1 SQLite) — **НЕ код плагина** → [runtime.md](./runtime.md) |
+| `client/js/telemetry.js` | Анонимная телеметрия ошибок tool-call'ов (`AEAgentTelemetry`) → [runtime.md](./runtime.md) |
 | `com.aeagent.panel/CSXS/manifest.xml` | CEP-манифест: ID, версии, параметры панели |
 | `com.aeagent.panel/package.json` | Зависимости (MCP SDK / zod), своя версия `0.1.0` |
 | `com.aeagent.panel/mcp_bridge.js` | stdio↔HTTP прокси: CLI как stdio-клиент к локальному MCP-серверу |
@@ -28,7 +30,7 @@
 | `com.aeagent.panel/client/index.html` | UI shell, порядок подключения скриптов |
 | `client/lib/CSInterface.js` | Adobe CEP-библиотека (вендор, в репо) |
 | `client/css/tokens.css`, `panel.css`, `ask_block.css` | Дизайн-токены и стили компонентов |
-| `client/js/config.js` | Пути к Claude binary, MIN_CLAUDE_VERSION, install-URL; флаги `DEBUG` (DevTools-логи) и `DEV_MODE` (служебные кнопки в slash-меню) |
+| `client/js/config.js` | Пути к Claude binary, MIN_CLAUDE_VERSION, install-URL; флаги `DEBUG` (DevTools-логи), `DEV_MODE` (служебные кнопки в slash-меню), `TELEMETRY_ENABLED` / `TELEMETRY_GATEWAY_URL` |
 | `client/js/settings.js` | Store настроек над `localStorage` |
 | `client/js/cs.js` | CSInterface-хелпер (`evalScript` + JSON-parse + ok-валидация) |
 | `client/js/bootstrap.js` | Проба Claude binary + авто-загрузка если нет |
@@ -73,13 +75,13 @@
 
 **Жизнь одного tool-call:** запись в `tools_catalog.js` → `mcp_server.js` отдаёт её Claude → модель вызывает → `cs.js` (`evalScript`) → метод в `bridge.jsx` → результат событием в `chat.js` → рендер в ленте ([rendering.md](./rendering.md)).
 
-**Отчёт о проблеме / связь:** на красной плашке упавшего turn'а — кнопка «Сообщить о проблеме» ([chat.md](./chat.md)); открывает диалог ([ui.md](./ui.md)), который собирает обезличенный отчёт и шлёт через цепочку **Плагин → Cloudflare Worker → Discord** (URL вебхука держится секретом на сервере, не в плагине; при недоступности — фолбэк в локальный .txt). Отдельно ссылка «Связаться» в подвале сайдбара открывает диалог контакта без бэкенда. Детали пайплайна и приватности — [runtime.md](./runtime.md), Worker — `report-gateway/`.
+**Отчёт о проблеме / связь:** на красной плашке упавшего turn'а — кнопка «Сообщить о проблеме» ([chat.md](./chat.md)); открывает диалог ([ui.md](./ui.md)), который собирает обезличенный отчёт и шлёт через цепочку **Плагин → Cloudflare Worker → Discord** (URL вебхука держится секретом на сервере, не в плагине; при недоступности — фолбэк в локальный .txt). Отдельно ссылка «Связаться» в подвале сайдбара открывает диалог контакта без бэкенда. Бэкенд — два отдельных Cloudflare Worker'а: `report-gateway/` (кнопка «Сообщить») и `telemetry-gateway/` (анонимная телеметрия ошибок) — разделены намеренно, чтобы правки телеметрии никогда не задевали живые репорты. Детали — [runtime.md](./runtime.md).
 
 ## Сквозные инварианты
 
 - **Multi-chat** — несколько чатов; UI и рендер привязаны к активному чату, не «протекают» между ними → [rendering.md](./rendering.md).
 - **Permission + undo** — mutation-действия проходят подтверждение и группируются в один Ctrl+Z → [tools.md](./tools.md), [runtime.md](./runtime.md).
-- **Порядок скриптов** (`index.html`): зависимость раньше потребителя — `marked`+`DOMPurify` до `markdown.js`, `config.js` до `cs.js`, `tools_catalog.js` до `mcp_server.js`, `main.js` последним. `prompt_guard.js` загружается после `cli.js` и `tools_catalog.js` (источники корпуса) и до `chat.js` (потребитель). `report_log.js` грузится ПЕРВЫМ из всех app-модулей (ловит логи с самого старта, не зависит от `Config`); `report_data/send/ui` + `contact_ui` — после `chat_store.js`.
+- **Порядок скриптов** (`index.html`): зависимость раньше потребителя — `marked`+`DOMPurify` до `markdown.js`, `config.js` до `cs.js`, `tools_catalog.js` до `mcp_server.js`, `main.js` последним. `prompt_guard.js` загружается после `cli.js` и `tools_catalog.js` (источники корпуса) и до `chat.js` (потребитель). `report_log.js` грузится ПЕРВЫМ из всех app-модулей (ловит логи с самого старта, не зависит от `Config`); `report_data/send/telemetry/ui` + `contact_ui` — после `chat_store.js`.
 
 ## Версия
 

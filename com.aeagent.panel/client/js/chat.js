@@ -72,6 +72,9 @@
   // True between guardTrip() and the next send(). Halts stream-callback processing
   // for a turn the output guard already killed (set in onText before guardTrip).
   var guardTripped = false;
+  // Carries the failed-classification from onResult to onExit so telemetry can
+  // stamp the turn outcome (the CLI may emit several result events per turn).
+  var turnFailed = false;
 
   var CHECK_SVG =
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" ' +
@@ -542,7 +545,7 @@
       var noPlan = !!(a && a.has_claude_pro === false && a.has_claude_max === false);
       if (noPlan) {
         agentUnavailable = true;
-        finalizeBlock(block);
+        finalizeBlock(block, { chatId: chatId });
         if (chatId) {
           Store.addEventToLastTurn(chatId, subscriptionCancelMarker());
           Store.addMessage(chatId, { role: 'interrupt' });   // gray note in place of the cancel cell
@@ -566,7 +569,7 @@
       var st = U.limitState(u);
       if (!st) { finalizeMaybeSubscription(block, chatId, onRed); return; }
       var text = U.limitText(st);
-      finalizeBlock(block);                                   // no red end-chip
+      finalizeBlock(block, { chatId: chatId });               // no red end-chip
       if (chatId) {
         Store.addEventToLastTurn(chatId, userCancelMarker()); // suppress red on replay
         Store.addMessage(chatId, { role: 'interrupt', text: text });
@@ -658,7 +661,9 @@
     lastTurnUsage = null;
     userAborted = false;
     guardTripped = false;
+    turnFailed = false;
     if (Guard) Guard.beginTurn();
+    if (global.AEAgentTelemetry) { try { global.AEAgentTelemetry.beginTurn(); } catch (e) {} }
 
     // Immediate "Думаю…" indicator. Persist the empty turn now so switching
     // away and back can rebuild a live block; empty turns get pruned in onResult.
@@ -714,6 +719,7 @@
           if (guardTripped) return;
           if (Guard) Guard.onBlockBoundary();
           pendingTools[tool.id] = { name: tool.name, args: tool.input };
+          if (global.AEAgentTelemetry) { try { global.AEAgentTelemetry.recordToolUse(tool.name); } catch (e) {} }
           var activeLabel = Labels.active(tool.name, tool.input);
           var doneLabel   = Labels.done(tool.name, tool.input);
 
@@ -761,6 +767,11 @@
           var storeEvents = getOpenTurnEvents(chat.id);
           if (!lastEventIsActiveTool(storeEvents)) return;
           var errText = res.is_error ? (extractToolResultText(res.content) || AEAgentL10n.t('errors.error_generic')) : null;
+          if (global.AEAgentTelemetry) {
+            try {
+              global.AEAgentTelemetry.recordToolResult(pt && pt.name, pt && pt.args, errText);
+            } catch (e) {}
+          }
           Store.updateLastEventInLastTurn(chat.id, res.is_error
             ? { state: 'error', errorText: errText }
             : { state: 'done' });
@@ -824,6 +835,9 @@
           // none succeeded. Recovered mid-turn errors (doneCount > 0) are NOT a
           // failure and stay hidden by design.
           var failed = cliError || (toolCount > 0 && doneCount === 0);
+          // Carry to onExit for telemetry; OR across result events so a failure
+          // in any snapshot sticks (the CLI may emit several per turn).
+          if (failed) turnFailed = true;
 
           if (emptyTurn) Store.removeLastTurn(chat.id);
 
@@ -841,13 +855,14 @@
                       : (failed ? (lastErr || AEAgentL10n.t('errors.request_failed')) : null);
           withTypewriterDone(block, function () {
             if (errText) finalizeFailure(block, chat.id, function () {
-              finalizeBlock(block, { forceErrorChip: errText });
+              finalizeBlock(block, { forceErrorChip: errText, chatId: chat.id });
             });
-            else finalizeBlock(block);
+            else finalizeBlock(block, { chatId: chat.id });
           });
         },
         onError: function (err) {
           if (userAborted) return;
+          turnFailed = true;
           var storeEvents = getOpenTurnEvents(chat.id);
           if (lastEventIsActiveTool(storeEvents)) {
             Store.updateLastEventInLastTurn(chat.id, {
@@ -864,13 +879,22 @@
             var msg = '\n\n' + AEAgentL10n.t('errors.error_bracket_prefix') + errMsg + ']';
             Store.appendTextToLastTurn(chat.id, msg, { forceNew: true, error: true });
             appendTextStepDelta(blk, msg, { forceNew: true, error: true });
-            finalizeBlock(blk, { forceErrorChip: errMsg });
+            finalizeBlock(blk, { forceErrorChip: errMsg, chatId: chat.id });
           };
           withTypewriterDone(blk, function () {
             finalizeFailure(blk, chat.id, showRed);
           });
         },
         onExit: function () {
+          // Flush the telemetry batch — turn is fully over. Outcome priority:
+          // user-stop > failed > ok. extras: model + UI/prompt language.
+          if (global.AEAgentTelemetry) {
+            try {
+              var outcome = userAborted ? 'aborted' : (turnFailed ? 'failed' : 'ok');
+              var lang = chat.promptLang || AEAgentL10n.getLang();
+              global.AEAgentTelemetry.endTurn(outcome, { model: Composer.getModelId(), lang: lang });
+            } catch (e) {}
+          }
           // The run-timer is closed by finalizeBlock (stamp + freeze together).
           // Only when the turn ends while the user is in ANOTHER chat is there no
           // in-view finalize — stamp the end here so the duration still persists.
@@ -896,7 +920,7 @@
       // screen (it owns the player/timer/typer) instead of orphaning it behind a
       // second one — that leaves the original "Думаю" tail + status-typer leaking.
       var failBlock = currentBlock || addAssistantBlock();
-      finalizeBlock(failBlock, { forceErrorChip: AEAgentL10n.t('errors.spawn_error') + (e.message || e) });
+      finalizeBlock(failBlock, { forceErrorChip: AEAgentL10n.t('errors.spawn_error') + (e.message || e), chatId: chat.id });
       processingChatId = null;
       setSending(false);
       currentBlock = null;
@@ -1555,14 +1579,20 @@
   function finalizeBlock(block, opts) {
     if (!block || block.finalized) return;
     block.finalized = true;
+    opts = opts || {};
+    // Chat this turn belongs to. Prefer the explicit id from the caller's turn
+    // closure: processingChatId may already be nulled by onExit's deferred
+    // callback by the time a deferred finalize runs (e.g. after a trailing text
+    // finishes typing), which would otherwise lose both endTurn and the
+    // failed-turn report pin.
+    var cid = opts.chatId || processingChatId;
     // Close the run-timer at the VISIBLE end of the turn (here, as the indicator
     // winds down) — not at process-exit, which can precede the last typewriter
     // ticks. Stamp the end time (survives reload) + freeze the shown value on it.
     // endTurn is first-write-wins, so a trailing onExit won't move it.
     var endedAt = Date.now();
-    if (processingChatId) Store.endTurn(processingChatId, endedAt);
+    if (cid) Store.endTurn(cid, endedAt);
     freezeDuration(endedAt);
-    opts = opts || {};
     if (opts.cancelled) {
       // Stop pressed: drop pending so only the CURRENT animation finishes, and show
       // "Останавливаю" while it winds down (then it erases — see the close below).
@@ -1594,8 +1624,8 @@
     // block already conveys it. Only failed turns get the red end-chip.
     if (opts.forceErrorChip) {
       // Stable store turn for this failed block, so a sent report can pin it.
-      var failedTurn = processingChatId ? Store.lastTurnOf(processingChatId) : null;
-      var turnMeta = failedTurn ? { chatId: processingChatId, turn: failedTurn } : null;
+      var failedTurn = cid ? Store.lastTurnOf(cid) : null;
+      var turnMeta = failedTurn ? { chatId: cid, turn: failedTurn } : null;
       block.stepsEl.appendChild(makeEndChip('error', AEAgentL10n.t('errors.request_failed'), opts.forceErrorChip, turnMeta));
     }
 

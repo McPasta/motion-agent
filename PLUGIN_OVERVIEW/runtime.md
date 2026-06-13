@@ -12,11 +12,13 @@ _Жизненный цикл панели: bootstrap бинаря → OAuth-ло
 - Отмена turn'а — `cli.js` (`abort`, флаг `userAborted` в `chat.js`)
 - MCP-сервер (HTTP loopback, регистрация tools) — `mcp_server.js` (`start`, `registerTools`, `handleOneRequest`)
 - Wiring (state-машина boot→auth→chat) — `main.js` (`bootstrapStart`, `startAuthCheck`, `enterChat`)
-- Пути/версии/PROBE_PATHS — `config.js`
+- Пути/версии/PROBE_PATHS + `TELEMETRY_ENABLED` / `TELEMETRY_GATEWAY_URL` — `config.js`
 - Лог-буфер для отчёта — `report_log.js` (`AEAgentReportLog`: `push`/`getText`/`clear`/`count`)
 - Сборка отчёта + скраббер — `report_data.js` (`AEAgentReportData`: `buildReport`, `toText`, `buildSendPayload`, `getInstallId`)
 - Транспорт отчёта (gateway / фолбэк в файл) — `report_send.js` (`AEAgentReportSend`: `send`, `saveToFile`, `openFolder`)
 - Worker-gateway (приём → Discord) — `report-gateway/worker.js` (deploy: `wrangler.toml`)
+- Клиент телеметрии — `telemetry.js` (`AEAgentTelemetry`: `beginTurn`, `recordToolUse`, `recordToolResult`, `endTurn`)
+- Worker телеметрии (приём батчей → D1) — `telemetry-gateway/worker.js` (deploy: отдельный `wrangler.toml`)
 - Диалоги отчёта/контакта (UI) — [ui.md](./ui.md); кнопка на плашке + закрепление turn'а — [chat.md](./chat.md)
 
 ## Важно знать
@@ -39,6 +41,7 @@ _Жизненный цикл панели: bootstrap бинаря → OAuth-ло
 - Подсказки про конкретные tools живут в их `description`, НЕ в system prompt.
 - **Output guard** (`prompt_guard.js`, `AEAgentPromptGuard`, ES5) — детерминированный фильтр дословных утечек системного промпта/каталога в ответе модели. Corpus строится лениво из `AEAgentCli.getPromptCorpusTexts()` (полный system prompt ru+en, vision/mentions FORCE-included) + `AEAgentToolsCorpusTexts()` (name/title/description каждого tool + `ASK_TEXTS`). Алгоритм: 16-граммные шинглы, нормализация (lowercase, ё→е, типография, пробелы, markdown-шум), скользящее окно `WINDOW_CHARS=100` → `WINDOW_SHINGLES=85`, порог срабатывания `HIT_THRESHOLD=73` (≥85% пересечение), O(1) на символ. API: `beginTurn()` (сброс перед отправкой), `feed(delta)→bool` (true = сработало, защёлкивается), `onBlockBoundary()` (сброс окна на каждый tool_use), `test(text)→bool` (DevTools). Fail-open: ошибка сборки корпуса → `console.warn` + guard отключён, стрим продолжается. Guard запускается в `onText` ДО записи в store и ДО проверки активного чата — работает независимо от того, какой чат смотрит юзер.
 - **Известные границы guard'а:** ловит только дословное copy-paste. Перефраз, вольный перевод, base64 — вне его зоны (покрыты Layer-1 prompt-правилом). Короткие `.describe()` строк inputSchema (каждая <100 символов, не заполняют окно) в корпус не входят — покрыты prompt-правилом.
+- `_lastErrCtx` (bridge.jsx) — см. раздел «Обогащение ошибок» в [bridge.md](./bridge.md); суффикс `[ctx ...]` используется одновременно агентом (для самовосстановления) и телеметрией (структурированный ctx).
 - Soft-fail: tool может вернуть успех с `resolved:false` (развилка), а не ошибку — Claude сам восстанавливается.
 - Упавшие tool-ы намеренно НЕ попадают в ленту; turn, где всё упало — красная end-плашка (`chat.js`).
 - Mid-tool abort не прерывает ExtendScript (нет cancellation API) — `userAborted` просто игнорирует пришедший результат.
@@ -57,3 +60,29 @@ _Жизненный цикл панели: bootstrap бинаря → OAuth-ло
 - **Worker-gateway (`report-gateway/`, standalone Cloudflare Worker — НЕ часть ES5-плагина):** валидирует метод/размер (≈24 МБ, под лимитом вложения Discord 25 МБ)/токен (`env.APP_TOKEN`)/`type`/форму. Rate-limit через KV (`env.RL`): 5/10мин на install + 30/1ч на IP, **FAIL-OPEN** при недоступности KV (отчёт об ошибке важнее, чем риск спама — токен и size-cap остаются). Форвардит в `env.DISCORD_WEBHOOK` как Discord-embed + `.txt`-вложение `text/plain`, глушит все упоминания (`allowed_mentions parse:[]` — отчёт может содержать `@everyone`). Секреты не логирует и не отдаёт в ответе.
 - **Модель приватности (зачем так):** вебхук Discord — серверный секрет в Worker, в плагин НЕ попадает. Плагин шлёт уже обезличенный отчёт; токен в `Config` лишь авторизует на gateway. Дополнительно `cli.js` маскирует в spawn-логе значения `--append-system-prompt` и `-p` (`<system-prompt N chars>` / `<user-text N chars>`) — системный промпт и текст юзера не утекают в захваченные логи, что потом уходят в отчёт.
 - **Секреты — плейсхолдеры:** `REPORT_GATEWAY_URL` / `REPORT_TOKEN` / `CONTACT_EMAIL` живут в `config.js` как настраиваемые значения; конкретные значения здесь не документируем.
+
+## Телеметрия ошибок инструментов
+
+Анонимная, отдельная от кнопки «Сообщить о проблеме». Цель — найти паттерны падений tool-call'ов для оптимизации агента/промпта/бриджа.
+
+Пайплайн:
+- `beginTurn()` при старте хода → `recordToolUse(name)` на каждом tool_use → `recordToolResult(name, args, errText)` при ошибке → `endTurn(outcome, {model, lang})` при завершении.
+- Батч флашится ОДИН раз в конце хода. Если tool-call'ов не было — батч не уходит.
+- Только ОШИБКИ несут детали (tool, error_raw, args, ctx); успехи — только счётчик `calls`.
+- `outcome` ∈ `ok|failed|aborted` — приоритет: userAborted > turnFailed > ok.
+- Fail-safe: метод в `try/catch` на каждом публичном вызове — телеметрия **никогда** не бросает в чат.
+
+Активация: `Config.TELEMETRY_ENABLED && TELEMETRY_GATEWAY_URL && REPORT_TOKEN`.
+
+Worker (`telemetry-gateway/worker.js`):
+- Тип запроса: `{type:'telemetry', token, batch:{meta, turn, counts, events}}`.
+- Rate-limit (KV-ключи с префиксом `t:`, не пересекаются с `report-gateway`): 120 батчей/час на install, 600/час на IP. **Fail-open** при недоступности KV.
+- Пишет в D1 (`env.DB.batch`, prepared statements, insert-only): таблица `events` (одна строка на ошибку) + таблица `tool_counts` (upsert по `PRIMARY KEY(day, tool)` — агрегирует вызовы по UTC-дням). При недоступном `env.DB` — 500 (не глотает молча).
+- D1-схема: `events(id, ts, received_at, install_id, session_id, turn_id, tool, error_raw, args, layer_kind, comp_w, comp_h, comp_fps, comp_dur, comp_layers, outcome, plugin_ver, ae_ver, os, model, cli_ver, lang)`; `tool_counts(day, tool, calls, errors)` PK(day,tool).
+- Разделён с `report-gateway` намеренно — телеметрия итерирует часто, отчёты должны быть стабильны.
+- Общий секрет `APP_TOKEN` и KV-namespace `RL` с `report-gateway`.
+
+Приватность:
+- `install_id` = `i-<uuid>`, анонимный, персистируется через `AEAgentSettings`; сбрасывается при переустановке.
+- `error_raw` и `args` прогоняются через скраббер `report_data.scrubText` перед отправкой.
+- Структурный AE-контекст — только цифры (размеры, fps, длительность, количество слоёв, тип слоя). Никаких имён слоёв/композиций/путей.

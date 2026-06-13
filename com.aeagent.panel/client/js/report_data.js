@@ -160,6 +160,13 @@
     var line = '[tool] ' + label;
     if (ev.state) line += ' (' + ev.state + ')';
     if (ev.errorText) line += ' — ' + ev.errorText;   // surface tool errors
+    // For FAILED calls only, attach the call arguments so the report is
+    // self-contained (the actual JSX/inputs that failed, no telemetry lookup).
+    if ((ev.state === 'error' || ev.errorText) && ev.args != null) {
+      var argsStr;
+      try { argsStr = JSON.stringify(ev.args); } catch (eA) { argsStr = String(ev.args); }
+      if (argsStr) line += '\n         args: ' + argsStr;
+    }
     return line;
   }
 
@@ -402,6 +409,13 @@
     buildReport: buildReport,
     buildSendPayload: buildSendPayload,
     toText: toText,
-    getInstallId: function () { return installId; }
+    getInstallId: function () { return installId; },
+    // Reused by the telemetry module (privacy scrubber + ids + env getters).
+    scrubText: scrub,
+    getSessionId: function () { return sessionId; },
+    getPluginVersion: getPluginVersion,
+    getHostAe: getHostAe,
+    getHostOs: getHostOs,
+    getClaudeCli: getClaudeCli
   };
 })(window);
