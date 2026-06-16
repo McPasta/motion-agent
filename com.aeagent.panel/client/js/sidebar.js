@@ -195,16 +195,16 @@
     }).join('') + '</div>';
   }
 
-  // Segmented RU|EN switch, sits on its own right-aligned row atop the drawer
+  // Segmented EN|RU switch, sits on its own right-aligned row atop the drawer
   // body. The sliding highlight is a separate element animated via CSS;
   // data-lang on the container drives it.
   function langToggle() {
     var lang = AEAgentL10n.getLang();
     return '<div class="lang-toggle" data-lang="' + lang + '">' +
-      '<button type="button" class="lang-opt" data-action="lang" data-lang-set="ru"' +
-        (lang === 'ru' ? ' aria-pressed="true"' : '') + '>RU</button>' +
       '<button type="button" class="lang-opt" data-action="lang" data-lang-set="en"' +
         (lang === 'en' ? ' aria-pressed="true"' : '') + '>EN</button>' +
+      '<button type="button" class="lang-opt" data-action="lang" data-lang-set="ru"' +
+        (lang === 'ru' ? ' aria-pressed="true"' : '') + '>RU</button>' +
       '<span class="lang-toggle__slider" aria-hidden="true"></span>' +
     '</div>';
   }

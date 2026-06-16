@@ -49,7 +49,6 @@ button { font-family: inherit; }
   height: var(--topbar-h);
 }
 .logo-lock { display: inline-flex; align-items: center; gap: 8px; }
-.logo-mark { width: 20px; height: 20px; flex: none; }
 .logo-wm   { font-size: 13px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
 .ver {
   font-size: 10px; color: var(--text-muted); padding: 1px 6px;
@@ -1632,7 +1631,7 @@ button.asst-tool-chip {
 }
 .drawer-head .sb-label { padding: 0; }
 
-/* RU|EN switch on its own right-aligned row at the top of the drawer body. */
+/* EN|RU switch on its own right-aligned row at the top of the drawer body. */
 .drawer-lang { display: flex; justify-content: flex-end; }
 
 /* Segmented language switch. Equal halves via grid so the sliding knob lands
@@ -1656,7 +1655,7 @@ button.asst-tool-chip {
   pointer-events: none;
   z-index: 0;
 }
-.lang-toggle[data-lang="en"] .lang-toggle__slider { transform: translateX(100%); }
+.lang-toggle[data-lang="ru"] .lang-toggle__slider { transform: translateX(100%); }
 .lang-opt {
   position: relative; z-index: 1;
   padding: 3px 9px;

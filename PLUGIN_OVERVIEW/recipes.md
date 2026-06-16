@@ -8,11 +8,11 @@ _Как сделать частые вещи: куда идти и что не �
 
 Единого источника версии нет — менять во всех местах:
 
-- `CSXS/manifest.xml` — `ExtensionBundleVersion` и `Version` у `<Extension>`
-- `client/index.html` — `<span class="ver">` в топ-баре
+- `CSXS/manifest.xml` — `ExtensionBundleVersion` и `Version` у `<Extension>` (только числовой `X.Y.Z`; суффикс `Beta` манифест не примет)
+- `client/index.html` — `<span class="ver">` в топ-баре (человекочитаемый ярлык, напр. `v1.0.0 Beta` — суффикс живёт только тут)
 - `PLUGIN_OVERVIEW/README.md` — заголовок + grep по папке на `vX.Y.Z`
 
-НЕ трогать: `package.json` (это версия MCP-зависимостей, своя `0.1.0`).
+НЕ обязательно: `package.json` `version` — собственная версия npm-пакета (`private`, не публикуется, на плагин не влияет); для релиза выровнена с продуктом (`1.0.0`).
 
 ## Новый MCP-tool
 

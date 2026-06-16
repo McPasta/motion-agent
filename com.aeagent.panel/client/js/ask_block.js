@@ -639,6 +639,7 @@
     // ---- Tabs mode: switches between sub-renderers ----
     if (cfg.tabs && cfg.tabs.length) {
       var activeId = cfg.activeTab || cfg.tabs[0].id;
+      cfg.activeTab = activeId;  // pin up front: footer/Other sync keys off it
 
       function getTabCfg(tabId) {
         for (var i = 0; i < cfg.tabs.length; i++) {
@@ -668,6 +669,29 @@
       var shell = buildShell(firstMerged);
       if (shell.titleEl) shell.titleEl.textContent = firstMerged.title || '';
 
+      // Each question owns its own "Other" text. The footer holds a single
+      // shared input, so without per-tab storage text from one question leaked
+      // into the others (and got submitted for all). tabOther is the source of
+      // truth; the footer input mirrors the active tab and writes back into it.
+      var tabOther = {};
+      function otherProxy(tabId) {
+        var proxy = {};
+        Object.defineProperty(proxy, 'value', {
+          get: function () { return tabOther[tabId] || ''; },
+          set: function (v) {
+            tabOther[tabId] = v;
+            // Sync the live footer input when the active tab is cleared
+            // programmatically (e.g. picking a tile wipes "Other").
+            if (cfg.activeTab === tabId && shell.otherInput) shell.otherInput.value = v;
+          }
+        });
+        return proxy;
+      }
+      // Footer input edits the active tab's store on every keystroke.
+      shell.onOtherInput = function () {
+        tabOther[cfg.activeTab] = shell.otherInput ? shell.otherInput.value : '';
+      };
+
       // Tabs mode replaces the shell's default optionsSlot with per-tab bodies.
       while (shell.bodySlot.firstChild) shell.bodySlot.removeChild(shell.bodySlot.firstChild);
 
@@ -685,7 +709,7 @@
           var miniShell = {
             root: shell.root,
             optionsSlot: body,
-            otherInput: shell.otherInput,
+            otherInput: otherProxy(tabId),
             skipBtn: shell.skipBtn,
             getAnswer: function () { return null; },
             clearVisualSelection: function () {},
@@ -732,6 +756,12 @@
         cfg.activeTab = id;
         var m = mergedFor(id);
         if (shell.titleEl) shell.titleEl.textContent = m.title || '';
+
+        // Footer input follows the active tab: restore its saved "Other" text.
+        if (shell.otherInput) {
+          shell.otherInput.value = tabOther[id] || '';
+          shell.otherInput.placeholder = m.otherPlaceholder || AEAgentL10n.t('ask.custom_option');
+        }
 
         var oldH = shell.bodySlot.offsetHeight; // captured before swap for height transition
 
@@ -811,6 +841,8 @@
 
     if (shell.otherInput) {
       shell.otherInput.addEventListener('input', function () {
+        // Tabs mode: persist this keystroke into the active tab's store first.
+        if (shell.onOtherInput) shell.onOtherInput();
         // Typing in "other" overrides any tile selection — clear the visual pick.
         if (shell.otherInput.value.trim() && shell.clearVisualSelection) {
           shell.clearVisualSelection();

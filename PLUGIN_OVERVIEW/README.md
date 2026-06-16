@@ -1,4 +1,4 @@
-# AE-AI-Agent — навигатор по коду (v1.1.2)
+# Motion Agent — навигатор по коду (v1.0.0 Beta)
 
 Точка входа для агента: что это, где лежит код, как он работает, куда идти за деталями.
 
@@ -10,7 +10,7 @@
 
 ## Что это
 
-**AE-AI-Agent** — CEP-плагин для Adobe After Effects 2026 (Windows). В AE появляется панель с чатом: моушн-дизайнер пишет промпт на естественном языке («сделай этот слой как тот»), плагин гоняет его через локальный Claude CLI (`claude` в PATH), модель вызывает MCP-инструменты, а те исполняют действия в AE через ExtendScript-мост `bridge.jsx`. Авторизация — OAuth Pro/Max-подписки Anthropic, без API-ключа: берётся уже залогиненная сессия Claude CLI. Полный список того, что плагин умеет в AE — в [tools.md](./tools.md).
+**Motion Agent** — CEP-плагин для Adobe After Effects 2026 (Windows). В AE появляется панель с чатом: моушн-дизайнер пишет промпт на естественном языке («сделай этот слой как тот»), плагин гоняет его через локальный Claude CLI (`claude` в PATH), модель вызывает MCP-инструменты, а те исполняют действия в AE через ExtendScript-мост `bridge.jsx`. Авторизация — OAuth Pro/Max-подписки Anthropic, без API-ключа: берётся уже залогиненная сессия Claude CLI. Полный список того, что плагин умеет в AE — в [tools.md](./tools.md).
 
 ## Карта кода
 
@@ -24,7 +24,7 @@
 | `telemetry-gateway/` | Standalone Cloudflare Worker (приём телем. батчей → D1 SQLite) — **НЕ код плагина** → [runtime.md](./runtime.md) |
 | `client/js/telemetry.js` | Анонимная телеметрия ошибок tool-call'ов (`AEAgentTelemetry`) → [runtime.md](./runtime.md) |
 | `com.aeagent.panel/CSXS/manifest.xml` | CEP-манифест: ID, версии, параметры панели |
-| `com.aeagent.panel/package.json` | Зависимости (MCP SDK / zod), своя версия `0.1.0` |
+| `com.aeagent.panel/package.json` | npm-зависимости (MCP SDK / zod) + собственная версия пакета (`1.0.0`, `private` — не публикуется) |
 | `com.aeagent.panel/mcp_bridge.js` | stdio↔HTTP прокси: CLI как stdio-клиент к локальному MCP-серверу |
 | `com.aeagent.panel/host/bridge.jsx` | ExtendScript-мост — ВСЕ AE-операции |
 | `com.aeagent.panel/client/index.html` | UI shell, порядок подключения скриптов |

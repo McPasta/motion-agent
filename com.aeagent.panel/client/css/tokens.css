@@ -150,5 +150,8 @@ code, pre {
 /* Scrollbars (Chromium) */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: var(--r-pill); border: 2px solid transparent; background-clip: content-box; }
-::-webkit-scrollbar-thumb:hover { background: var(--surface-4); background-clip: content-box; border: 2px solid transparent; }
+/* --surface-3 matched the code-block background exactly, so the bar vanished
+   until hovered. Base now sits at --surface-4 (visible on every surface); hover
+   lifts it a touch for feedback. */
+::-webkit-scrollbar-thumb { background: var(--surface-4); border-radius: var(--r-pill); border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: #5a5a5a; background-clip: content-box; border: 2px solid transparent; }

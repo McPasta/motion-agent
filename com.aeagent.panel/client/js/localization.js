@@ -9,14 +9,14 @@
   // survives restarts and applies before first paint (no flash). Read directly,
   // not via AEAgentSettings, which loads after this file.
   var LANG_KEY = 'aeagent_lang';
-  var current = 'ru';
+  var current = 'en';
   try {
     var saved = (typeof localStorage !== 'undefined') ? localStorage.getItem(LANG_KEY) : null;
     if (saved === 'ru' || saved === 'en') current = saved;
   } catch (e) {}
 
   // Keep <html lang> in sync with the active UI language (screen readers,
-  // spellcheck). index.html ships with a static lang="ru".
+  // spellcheck). index.html ships with a static lang="en".
   function applyDocLang() {
     try {
       if (typeof document !== 'undefined' && document.documentElement) {

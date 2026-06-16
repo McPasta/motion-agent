@@ -331,7 +331,7 @@
     var user = r.user || {};
 
     var lines = [];
-    lines.push('AE-AI-Agent — отчёт об ошибке');
+    lines.push('Motion Agent — отчёт об ошибке');
     lines.push('────────────────────────────');
     lines.push('id:        ' + str(meta.report_id) +
       '   session:' + str(meta.session_id) +
