@@ -1056,6 +1056,7 @@
     if (ref.t === 'layer') {
       var s = 'слой «' + ref.layerName + '» в композиции «' + ref.compName +
               '» (compIndex: ' + ref.compIndex +
+              ', compId: ' + ref.compId +
               ', layerIndex: ' + ref.layerIndex +
               ', layerId: ' + ref.layerId + ')';
       if (ref.isPrecomp && ref.sourceCompName) {
@@ -1513,6 +1514,16 @@
     // references with full addressing.
     getDisplayText:    getDisplayText,
     getStructuredText: getStructuredText,
+    // Visible chip labels (e.g. "@Comp\Layer") — read at send time so the sent
+    // bubble can re-render them as chips (the input DOM is cleared right after).
+    getMentionLabels:  function () {
+      var out = [];
+      if (els.input && els.input.querySelectorAll) {
+        var nodes = els.input.querySelectorAll('.mention-chip');
+        for (var i = 0; i < nodes.length; i++) out.push(nodes[i].textContent);
+      }
+      return out;
+    },
     hasMentions:       function () {
       return !!(els.input && els.input.querySelector && els.input.querySelector('.mention-chip'));
     },

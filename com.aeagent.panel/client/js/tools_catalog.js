@@ -111,9 +111,11 @@
                    'flags per leaf when you need to know up front what is writable.',
       inputSchema: function (z) { return {
         layerIndex:    z.number().int().positive().optional(),
+        layerId:       z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
         layerName:     z.string().optional(),
         compName:      z.string().optional(),
         compIndex:     z.number().int().positive().optional(),
+        compId:        z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).'),
         propertyPath:  z.string().optional().describe('Start from this path; omit for layer root.'),
         maxDepth:      z.number().int().min(1).max(8).optional().describe('Default 4.'),
         includeValues: z.boolean().optional().describe('Include current values for leaf properties. Default false.'),
@@ -165,6 +167,7 @@
                    'itemIndex from `available_compositions` and call again.',
       inputSchema: function (z) { return {
         compIndex: z.number().int().positive().optional().describe('Project-item-index (position in Project panel, mixed across all item types). Default: active comp.'),
+        compId:    z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).'),
         compName:  z.string().optional().describe('Comp name. Alternative to compIndex.'),
         include:   z.object({
           layers:       z.boolean().optional().describe('Return the flat layer list.'),
@@ -199,8 +202,10 @@
                    'Flags compose freely — request all the sections you need in one call.',
       inputSchema: function (z) { return {
         layerIndex: z.number().int().positive().optional(),
+        layerId:    z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
         layerName:  z.string().optional(),
         compIndex:  z.number().int().positive().optional(),
+        compId:     z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).'),
         compName:   z.string().optional(),
         include:    z.object({
           transform:   z.boolean().optional(),
@@ -246,9 +251,11 @@
           propertyPath: z.string().describe('Dotted path. Example: "Transform.Position"'),
           value:        z.any().describe('New value. Number, array [x,y] or [x,y,z], or [r,g,b].'),
           layerIndex:   z.number().int().positive().optional().describe('Layer index in comp (1-based).'),
+          layerId:      z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
           layerName:    z.string().optional().describe('Layer name. Alternative to layerIndex.'),
           compName:     z.string().optional().describe('Target comp. Defaults to active comp.'),
           compIndex:    z.number().int().positive().optional().describe('Target comp index. Alternative to compName.'),
+          compId:       z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).'),
           mode:         z.enum(['auto', 'replace', 'atTime']).optional().describe('Default "auto".')
         })).min(1).describe('Array of property changes.')
       }; },
@@ -283,9 +290,11 @@
           propertyPath: z.string().describe('Dotted path. Example: "Transform.Position"'),
           expression:   z.string().describe('Expression code. Empty string "" removes existing expression.'),
           layerIndex:   z.number().int().positive().optional().describe('Layer index (1-based).'),
+          layerId:      z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
           layerName:    z.string().optional().describe('Layer name. Alternative to layerIndex.'),
           compName:     z.string().optional().describe('Target comp. Defaults to active comp.'),
-          compIndex:    z.number().int().positive().optional().describe('Target comp index. Alternative to compName.')
+          compIndex:    z.number().int().positive().optional().describe('Target comp index. Alternative to compName.'),
+          compId:       z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of expression assignments.')
       }; },
       labels: {
@@ -343,7 +352,8 @@
           startTime:  z.number().optional().describe('Layer start time in seconds.'),
           duration:   z.number().positive().optional().describe('Layer duration in seconds.'),
           compName:   z.string().optional().describe('Target comp name. If omitted, uses active comp.'),
-          compIndex:  z.number().int().positive().optional().describe('Target comp index (1-based).')
+          compIndex:  z.number().int().positive().optional().describe('Target comp index (1-based).'),
+          compId:     z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of text layers to create.')
       }; },
       labels: {
@@ -380,7 +390,8 @@
           startTime:   z.number().optional(),
           duration:    z.number().positive().optional(),
           compName:    z.string().optional(),
-          compIndex:   z.number().int().positive().optional()
+          compIndex:   z.number().int().positive().optional(),
+          compId:      z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of shapes to create.')
       }; },
       labels: {
@@ -413,7 +424,8 @@
           startTime:       z.number().optional(),
           duration:        z.number().positive().optional(),
           compName:        z.string().optional(),
-          compIndex:       z.number().int().positive().optional()
+          compIndex:       z.number().int().positive().optional(),
+          compId:          z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of cameras to create.')
       }; },
       labels: {
@@ -446,7 +458,8 @@
           startTime: z.number().optional(),
           duration:  z.number().positive().optional(),
           compName:  z.string().optional(),
-          compIndex: z.number().int().positive().optional()
+          compIndex: z.number().int().positive().optional(),
+          compId:    z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of lights to create.')
       }; },
       labels: {
@@ -497,9 +510,11 @@
             interpolation: interpolationSpec.optional().describe('Optional ease curve. Applied after setValueAtTime, or alone on existing keyframe.'),
             applyToAll:    z.boolean().optional().describe('With interpolation: applies ease to every keyframe on the property (F9-on-all).'),
             layerIndex:    z.number().int().positive().optional(),
+            layerId:       z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
             layerName:     z.string().optional(),
             compName:      z.string().optional(),
-            compIndex:     z.number().int().positive().optional()
+            compIndex:     z.number().int().positive().optional(),
+            compId:        z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
           })).min(1).describe('Array of keyframe operations.')
         };
       },
@@ -547,9 +562,11 @@
           identifier: z.string().optional().describe('Generic — tried as matchName then name.'),
           settings:   z.record(z.any()).optional().describe('{propertyName: value} dict. e.g. {"Blurriness": 30}.'),
           layerIndex: z.number().int().positive().optional(),
+          layerId:    z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
           layerName:  z.string().optional(),
           compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
+          compIndex:  z.number().int().positive().optional(),
+          compId:     z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of effects to apply.')
       }; },
       labels: {
@@ -587,9 +604,11 @@
           effectMatchName: z.string().optional(),
           mode:            z.enum(['auto', 'replace', 'atTime']).optional(),
           layerIndex:      z.number().int().positive().optional(),
+          layerId:         z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
           layerName:       z.string().optional(),
           compName:        z.string().optional(),
-          compIndex:       z.number().int().positive().optional()
+          compIndex:       z.number().int().positive().optional(),
+          compId:          z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of effect-property changes.')
       }; },
       labels: {
@@ -653,9 +672,11 @@
           opacity:     z.number().min(0).max(100).optional(),
           expansion:   z.number().optional(),
           layerIndex:  z.number().int().positive().optional(),
+          layerId:     z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
           layerName:   z.string().optional(),
           compName:    z.string().optional(),
-          compIndex:   z.number().int().positive().optional()
+          compIndex:   z.number().int().positive().optional(),
+          compId:      z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of masks to create.')
       }; },
       labels: {
@@ -689,9 +710,11 @@
           maskIndex:   z.number().int().positive().optional().describe('Default first mask.'),
           maskName:    z.string().optional(),
           layerIndex:  z.number().int().positive().optional(),
+          layerId:     z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
           layerName:   z.string().optional(),
           compName:    z.string().optional(),
-          compIndex:   z.number().int().positive().optional()
+          compIndex:   z.number().int().positive().optional(),
+          compId:      z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of mask-path edits.')
       }; },
       labels: {
@@ -729,9 +752,11 @@
           closed:       z.boolean().optional().describe('Closed path. Default true.'),
           time:         z.number().optional().describe('If passed, sets keyframe at this time.'),
           layerIndex:   z.number().int().positive().optional(),
+          layerId:      z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
           layerName:    z.string().optional(),
           compName:     z.string().optional(),
-          compIndex:    z.number().int().positive().optional()
+          compIndex:    z.number().int().positive().optional(),
+          compId:       z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of shape-path edits.')
       }; },
       labels: {
@@ -764,9 +789,11 @@
           maskIndex:  z.number().int().positive().optional(),
           maskName:   z.string().optional(),
           layerIndex: z.number().int().positive().optional(),
+          layerId:    z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
           layerName:  z.string().optional(),
           compName:   z.string().optional(),
-          compIndex:  z.number().int().positive().optional()
+          compIndex:  z.number().int().positive().optional(),
+          compId:     z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of mask property changes.')
       }; },
       labels: {
@@ -793,9 +820,11 @@
         maskIndex:  z.number().int().positive().optional(),
         maskName:   z.string().optional(),
         layerIndex: z.number().int().positive().optional(),
+        layerId:    z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
         layerName:  z.string().optional(),
         compName:   z.string().optional(),
-        compIndex:  z.number().int().positive().optional()
+        compIndex:  z.number().int().positive().optional(),
+        compId:     z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
       }; },
       labels: {
         active: function () { return AEAgentL10n.t('status.active_get_mask_info'); },
@@ -834,9 +863,11 @@
             value: z.number().min(-100).max(100)
           })).optional().describe('Animate the selector offset over time.'),
           layerIndex:      z.number().int().positive().optional(),
+          layerId:         z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
           layerName:       z.string().optional(),
           compName:        z.string().optional(),
-          compIndex:       z.number().int().positive().optional()
+          compIndex:       z.number().int().positive().optional(),
+          compId:          z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
         })).min(1).describe('Array of text-animator additions.')
       }; },
       labels: {
@@ -886,9 +917,11 @@
             })).min(1),
             replaceExisting: z.boolean().optional().describe('Clear prior Time Remap keys first.'),
             layerIndex:      z.number().int().positive().optional(),
+            layerId:         z.number().int().positive().optional().describe('Stable layer id (preferred — survives reorder/delete; falls back to layerIndex).'),
             layerName:       z.string().optional(),
             compName:        z.string().optional(),
-            compIndex:       z.number().int().positive().optional()
+            compIndex:       z.number().int().positive().optional(),
+            compId:          z.number().int().positive().optional().describe('Stable comp id (preferred; falls back to compIndex).')
           })).min(1).describe('Array of time-remap animations.')
         };
       },
@@ -924,6 +957,8 @@
                     .describe('Array of timestamps in seconds. Use 1 element for spot checks, multiple for motion evaluation.'),
         compIndex: z.number().int().positive().optional()
                     .describe('Project-item-index of the comp. Default: active comp.'),
+        compId:    z.number().int().positive().optional()
+                    .describe('Stable comp id (preferred; falls back to compIndex).'),
         compName:  z.string().optional()
                     .describe('Comp name. Alternative to compIndex.')
       }; },

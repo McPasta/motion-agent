@@ -77,6 +77,7 @@
         if (Object.prototype.toString.call(args.times) === '[object Array]') jsxArgs.times = args.times;
         if (typeof args.compIndex === 'number') jsxArgs.compIndex = args.compIndex;
         if (typeof args.compName  === 'string') jsxArgs.compName  = args.compName;
+        if (typeof args.compId    === 'number') jsxArgs.compId    = args.compId;
       }
       jsxArgs.scaleFactor = s.quality / 100;
 

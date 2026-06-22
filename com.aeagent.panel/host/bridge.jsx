@@ -150,13 +150,22 @@ function _isCompUsedAsPrecomp(comp) {
   return false;
 }
 
-// Resolve comp and/or layer by index|name, falling back to the active item.
-// Args: {compIndex?, compName?, layerIndex?, layerName?}. Throws on failure.
+// Resolve comp and/or layer by stable id | index | name, falling back to the
+// active item. Args: {compId?, compIndex?, compName?, layerId?, layerIndex?,
+// layerName?}. Stable id wins when present (itemByID for comps, .id scan for
+// layers); index/name behavior is unchanged when no id is passed. Throws on failure.
 function _resolveCompAndLayer(args) {
   args = args || {};
   var p = app.project;
   var comp = null;
 
+  // Stable comp id wins: itemByID resolves project items (comps/footage) only.
+  if (args.compId != null) {
+    var _c = app.project.itemByID(args.compId);
+    if (_c && _c instanceof CompItem) comp = _c;
+  }
+
+  if (!comp) {
   if (typeof args.compIndex === 'number' && args.compIndex >= 1) {
     var it = p.item(args.compIndex);
     if (it && it instanceof CompItem) comp = it;
@@ -216,14 +225,23 @@ function _resolveCompAndLayer(args) {
       }
     }
   }
+  }
 
   // comp is resolved (every failure path above throws). Record it for error ctx.
   _lastErrCtx = { comp: comp, layer: null };
 
   var layer = null;
-  var layerRequested = (typeof args.layerIndex === 'number') ||
+  var layerRequested = (args.layerId != null) ||
+                       (typeof args.layerIndex === 'number') ||
                        (typeof args.layerName === 'string' && args.layerName.length > 0);
   if (layerRequested) {
+    // Stable layer id wins: itemByID never resolves layers, so scan comp layers.
+    if (args.layerId != null) {
+      for (var li = 1; li <= comp.numLayers; li++) {
+        if (comp.layer(li).id === args.layerId) { layer = comp.layer(li); break; }
+      }
+    }
+    if (!layer) {
     if (typeof args.layerIndex === 'number' && args.layerIndex >= 1 && args.layerIndex <= comp.numLayers) {
       layer = comp.layer(args.layerIndex);
     } else if (typeof args.layerName === 'string') {
@@ -232,9 +250,11 @@ function _resolveCompAndLayer(args) {
         if (L && L.name === args.layerName) { layer = L; break; }
       }
     }
+    }
     if (!layer) {
       throw new Error('Layer not found in comp "' + comp.name + '" by ' +
-                      (typeof args.layerIndex === 'number' ? ('index ' + args.layerIndex)
+                      (args.layerId != null ? ('id ' + args.layerId)
+                       : typeof args.layerIndex === 'number' ? ('index ' + args.layerIndex)
                                                             : ('name ' + args.layerName)));
     }
   }
@@ -2500,4 +2520,4 @@ function aeagent_call(method, argsJson, isMutation) {
   return result;
 }
 
-function aeagent_loaded() { return 'aeagent_bridge_v44'; }
+function aeagent_loaded() { return 'aeagent_bridge_v45'; }

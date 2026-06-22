@@ -55,6 +55,10 @@
   var TEXT_SLICE_MS    = 800;
   var BURST_NAME_MAX   = 1;  // 1 tool → show its name; 2+ in a row → one generic line
   var statusMode       = 'thinking'; // 'thinking' | 'typing' — both use the thinking lottie
+  // "Думаю" becomes "Планирую" once a single uninterrupted think runs this long.
+  var PLAN_AFTER_MS    = 10000;
+  var planTimer        = null;
+  var thinkingIsLong   = false;
   var burstCount       = 0;
   var burstLabels      = [];     // tool names collected this burst (≤max path)
   var burstIdx         = 0;      // which collected name is shown (paced)
@@ -139,8 +143,14 @@
           return;
         }
         var dist = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight;
-        if (msgs.scrollTop < lastScrollTop) stickToBottom = false;      // scrolled up (e.g. scrollbar drag)
-        else if (dist <= STICK_THRESHOLD_PX) stickToBottom = true;       // back at the bottom → follow again
+        // Re-engage whenever we're at/near the bottom — even if scrollTop ticked
+        // DOWN. A content shrink (long bubble collapsing to 6 lines, status tail
+        // removed) clamps scrollTop and would otherwise read as a user scroll-up,
+        // killing follow right after send. Disengage only on an upward move that
+        // ALSO leaves the bottom zone (e.g. scrollbar drag up). Wheel/touch above
+        // still disengage instantly — scrolling up mid-stream keeps working.
+        if (dist <= STICK_THRESHOLD_PX) stickToBottom = true;
+        else if (msgs.scrollTop < lastScrollTop) stickToBottom = false;
         lastScrollTop = msgs.scrollTop;
       }, { passive: true });
     }
@@ -603,6 +613,9 @@
     // Read BEFORE Composer.clearText() — chips are gone from the DOM after.
     var hasMentions = (typeof Composer.hasMentions === 'function')
       ? Composer.hasMentions() : false;
+    // Chip labels for the sent bubble — read now (Composer.clearText() wipes them).
+    var mentionLabels = (typeof Composer.getMentionLabels === 'function')
+      ? Composer.getMentionLabels() : [];
 
     var pendingAttachments = (typeof Composer.getAttachments === 'function')
       ? Composer.getAttachments() : [];
@@ -630,16 +643,19 @@
     persistPromise.then(function (metaArr) {
       var userMsg = { id: msgId, role: 'user', text: displayText };
       if (metaArr && metaArr.length) userMsg.attachments = metaArr;
+      if (mentionLabels.length) userMsg.mentions = mentionLabels;
       Store.addMessage(chat.id, userMsg);
-      addUserBubble(displayText, metaArr);
+      addUserBubble(displayText, metaArr, mentionLabels);
       Composer.clearText();
       if (typeof Composer.clearAttachments === 'function') Composer.clearAttachments();
       proceedOrBlock(chat, structuredText, pendingAttachments, hasMentions);
     }).catch(function (e) {
       console.warn('[chat] attachments persist failed:', e && e.message);
       // Continue anyway — message goes through without persisted thumbnails.
-      Store.addMessage(chat.id, { id: msgId, role: 'user', text: displayText });
-      addUserBubble(displayText, []);
+      var failMsg = { id: msgId, role: 'user', text: displayText };
+      if (mentionLabels.length) failMsg.mentions = mentionLabels;
+      Store.addMessage(chat.id, failMsg);
+      addUserBubble(displayText, [], mentionLabels);
       Composer.clearText();
       if (typeof Composer.clearAttachments === 'function') Composer.clearAttachments();
       proceedOrBlock(chat, structuredText, pendingAttachments, hasMentions);
@@ -668,6 +684,7 @@
     // Immediate "Думаю…" indicator. Persist the empty turn now so switching
     // away and back can rebuild a live block; empty turns get pruned in onResult.
     statusMode = 'thinking';
+    cancelPlanLabel(); thinkingIsLong = false;   // new turn — restart the Думаю→Планирую watch
     resetBurst();
     // Persist the turn (with its start time) BEFORE building the block, so the
     // block reads startedAt from the open turn and the run-timer ticks from 0.
@@ -699,6 +716,7 @@
         onText: function (delta) {
           if (guardTripped) return;
           if (Guard && Guard.feed(delta)) { guardTrip(chat.id); return; }
+          cancelPlanLabel();                    // text → leaving "Думаю"
           Store.appendTextToLastTurn(chat.id, delta);
           if (!isViewingProcessingChat()) return;
           statusMode = 'typing';                // visible text → "Печатаю"
@@ -718,6 +736,7 @@
         onToolUse: function (tool) {
           if (guardTripped) return;
           if (Guard) Guard.onBlockBoundary();
+          cancelPlanLabel();                    // tool → leaving "Думаю"
           pendingTools[tool.id] = { name: tool.name, args: tool.input };
           if (global.AEAgentTelemetry) { try { global.AEAgentTelemetry.recordToolUse(tool.name); } catch (e) {} }
           var activeLabel = Labels.active(tool.name, tool.input);
@@ -949,7 +968,33 @@
   }
 
   // ── Bubbles ────────────────────────────────────────────
-  function addUserBubble(text, attachments) {
+  // Render bubble text, wrapping any stored @-mention labels in the same
+  // .mention-chip the composer uses (visual only — display label, no payload).
+  function appendTextWithMentions(container, text, mentions) {
+    if (!mentions || !mentions.length) { container.appendChild(document.createTextNode(text)); return; }
+    var labels = [];   // dedupe + longest-first so "@A\B" beats the "@A" prefix at a shared start
+    for (var i = 0; i < mentions.length; i++) {
+      if (mentions[i] && labels.indexOf(mentions[i]) === -1) labels.push(mentions[i]);
+    }
+    labels.sort(function (a, b) { return b.length - a.length; });
+    var pos = 0;
+    while (pos < text.length) {
+      var bestAt = -1, bestLabel = null;
+      for (var k = 0; k < labels.length; k++) {
+        var at = text.indexOf(labels[k], pos);
+        if (at !== -1 && (bestAt === -1 || at < bestAt)) { bestAt = at; bestLabel = labels[k]; }
+      }
+      if (bestAt === -1) { container.appendChild(document.createTextNode(text.slice(pos))); break; }
+      if (bestAt > pos) container.appendChild(document.createTextNode(text.slice(pos, bestAt)));
+      var chip = document.createElement('span');
+      chip.className = 'mention-chip';
+      chip.textContent = bestLabel;
+      container.appendChild(chip);
+      pos = bestAt + bestLabel.length;
+    }
+  }
+
+  function addUserBubble(text, attachments, mentions) {
     stickToBottom = true;   // a new user message (send or replay) re-anchors to the bottom
     var row = document.createElement('div');
     row.className = 'msg-row user';
@@ -963,13 +1008,15 @@
       // the attachments above.
       var txt = document.createElement('div');
       txt.className = 'bubble__text';
-      txt.textContent = text;
+      appendTextWithMentions(txt, text, mentions);
       b.appendChild(txt);
     }
     row.appendChild(b);
     els.messages.appendChild(row);
     // Defer height-check a frame — DOM must flush before scrollHeight is correct.
-    requestAnimationFrame(function () { maybeCollapseBubble(b); });
+    // Re-pin after the collapse: it shrinks the bubble a frame later, which would
+    // otherwise leave the just-sent message clamped above the true bottom.
+    requestAnimationFrame(function () { maybeCollapseBubble(b); scrollToBottom(); });
     scrollToBottom();
     return row;
   }
@@ -1251,15 +1298,18 @@
       activeTypewriter: null,
       activeTextStepEl: null,
       persisted: false,
+      resizeObs: null,
       finalized: false
     };
-    if (statusTyper) statusTyper.setText(normalizeTailText(AEAgentL10n.t(
-      statusMode === 'typing' ? 'status.typing_label' : 'status.thinking_label')));
+    if (statusTyper) statusTyper.setText(normalizeTailText(
+      statusMode === 'typing' ? AEAgentL10n.t('status.typing_label') : thinkingLabel()));
     // Bind the run-timer to this block: origin from the open turn (set in store
     // at startTurn) so it survives chat-switch and resumes on rebuild.
     if (live) {
       block.startedAt = getOpenTurnStartedAt(processingChatId);
       startDurationTimer(block);
+      attachBlockAutoScroll(block);   // follow height growth (timer, status, text) while stuck to bottom
+      if (statusMode === 'thinking') armPlanLabel(block);   // start the Думаю→Планирую watch
     }
     return block;
   }
@@ -1276,6 +1326,27 @@
   }
   function setStatusTailText(block, text) {
     if (block && block.statusTyper) block.statusTyper.setText(normalizeTailText(text));
+  }
+  // Idle/reasoning label: starts as "Думаю"; armPlanLabel flips thinkingIsLong
+  // after a continuous think passes PLAN_AFTER_MS, switching it to "Планирую".
+  function thinkingLabel() {
+    return AEAgentL10n.t(thinkingIsLong ? 'status.planning_label' : 'status.thinking_label');
+  }
+  function cancelPlanLabel() {
+    if (planTimer) { clearTimeout(planTimer); planTimer = null; }
+  }
+  // (Re)start the watch on entering "Думаю": if the think runs past PLAN_AFTER_MS
+  // with no tool/text, relabel to "Планирую". Reset on every re-entry so only a
+  // CONTINUOUS think counts; cancelled the moment an action starts.
+  function armPlanLabel(block) {
+    cancelPlanLabel();
+    thinkingIsLong = false;
+    planTimer = setTimeout(function () {
+      planTimer = null;
+      if (!blockAlive(block) || statusMode !== 'thinking') return;
+      thinkingIsLong = true;
+      setStatusTailText(block, AEAgentL10n.t('status.planning_label'));
+    }, PLAN_AFTER_MS);
   }
 
   function blockAlive(b) {
@@ -1353,7 +1424,7 @@
       if (!blockAlive(block)) return;
       statusMode = 'thinking';
       if (Waiting) Waiting.play('thinking');
-      else { setStatusTailText(block, AEAgentL10n.t('status.thinking_label')); resetBurst(); }
+      else { armPlanLabel(block); setStatusTailText(block, thinkingLabel()); resetBurst(); }
     }, SETTLE_IDLE_MS);
   }
 
@@ -1362,6 +1433,7 @@
   function onStatusTransition(state) {
     var block = currentBlock;
     if (!blockAlive(block)) return;
+    if (state !== 'thinking') cancelPlanLabel();        // any non-thinking phase → stop the watch
     if (state === 'working') {
       showBurst(block);                                // regular tools: burst (name / generic)
     } else if (state === 'vision' || state === 'asking') {
@@ -1370,8 +1442,9 @@
       setStatusTailText(block, AEAgentL10n.t('status.analyzing')); // error → always "Анализирую"
     } else if (state === 'thinking') {
       resetBurst();                                    // the tool phase (if any) has exited
-      setStatusTailText(block, AEAgentL10n.t(statusMode === 'typing'
-        ? 'status.typing_label' : 'status.thinking_label'));
+      if (statusMode === 'thinking') armPlanLabel(block);   // re-enter Думаю → restart the watch
+      setStatusTailText(block, statusMode === 'typing'
+        ? AEAgentL10n.t('status.typing_label') : thinkingLabel());
     }
     // 'recovering' and others: leave the current text as-is.
   }
@@ -1579,6 +1652,8 @@
   function finalizeBlock(block, opts) {
     if (!block || block.finalized) return;
     block.finalized = true;
+    detachBlockAutoScroll(block);   // turn done — stop the live auto-follow
+    cancelPlanLabel();
     opts = opts || {};
     // Chat this turn belongs to. Prefer the explicit id from the caller's turn
     // closure: processingChatId may already be nulled by onExit's deferred
@@ -1820,6 +1895,7 @@
 
   function destroyBlock(block) {
     if (!block) return;
+    detachBlockAutoScroll(block);
     stopDurationTimer();   // empty turn → no duration row; kill its orphan ticker
     resetBurst();
     if (block.activeTypewriter) { block.activeTypewriter.destroy(); block.activeTypewriter = null; }
@@ -2158,11 +2234,13 @@
     // Drive the status-tail (snapshot of the current state on switch-back).
     resetBurst();
     statusMode = 'thinking';
+    cancelPlanLabel();   // re-derive the watch from the rebuilt state below
     if (currentPendingAsk) {
       specialLabel = AEAgentL10n.t('status.asking_label');
       setStatusTail(block, specialLabel, 'asking');
     } else if (events.length === 0) {
-      setStatusTail(block, AEAgentL10n.t('status.thinking_label'), 'thinking');
+      armPlanLabel(block);
+      setStatusTail(block, thinkingLabel(), 'thinking');
     } else {
       var lastTool = null;
       for (var k = events.length - 1; k >= 0; k--) {
@@ -2175,7 +2253,8 @@
         else                  specialLabel = lbl; // standalone phase label
         setStatusTail(block, lbl, st);
       } else {
-        setStatusTail(block, AEAgentL10n.t('status.thinking_label'), 'thinking');
+        armPlanLabel(block);
+        setStatusTail(block, thinkingLabel(), 'thinking');
       }
     }
     return block;
@@ -2221,7 +2300,7 @@
 
     chat.messages.forEach(function (m, idx) {
       if (m.role === 'user') {
-        addUserBubble(m.text || '', m.attachments || []);
+        addUserBubble(m.text || '', m.attachments || [], m.mentions || []);
       } else if (m.role === 'interrupt') {
         addInterruptRow(m.labelKey ? AEAgentL10n.t(m.labelKey) : m.text);
       } else if (m.role === 'ask') {
@@ -2475,6 +2554,26 @@
     lastScrollTop = m.scrollTop;
   }
 
+  // The live answer block grows AFTER the initial scroll: the run-timer pops from
+  // display:none to a line, the status retypes, then text streams. With
+  // overflow-anchor:none the browser won't follow that growth and the discrete
+  // scrollToBottom calls miss the gap — so observe the block and re-pin on every
+  // size change. scrollToBottom early-returns unless stickToBottom, so this never
+  // fights a user who scrolled up. Fail-open if ResizeObserver is unavailable.
+  function attachBlockAutoScroll(block) {
+    if (!block || !block.el || typeof ResizeObserver === 'undefined') return;
+    try {
+      block.resizeObs = new ResizeObserver(function () { scrollToBottom(); });
+      block.resizeObs.observe(block.el);
+    } catch (e) { block.resizeObs = null; }
+  }
+  function detachBlockAutoScroll(block) {
+    if (block && block.resizeObs) {
+      try { block.resizeObs.disconnect(); } catch (e) {}
+      block.resizeObs = null;
+    }
+  }
+
   // Silent kill when the user destroys the chat that owns the running CLI
   // (delete/clear of THE processing chat). Suppresses the spurious "exit code
   // null" error and resets module state.
@@ -2484,6 +2583,8 @@
     userAborted = true;
     Cli.abort();
     setSending(false);
+    detachBlockAutoScroll(currentBlock);
+    cancelPlanLabel();
     currentBlock = null;
     processingChatId = null;
     stopDurationTimer();
@@ -2528,6 +2629,11 @@
     if (wasActive) {
       Store.createChat();
       rerenderFromStore();
+    } else if (els.messages && els.messages.querySelector('.empty')) {
+      // On the empty state: its "return to last session" button may have pointed
+      // at the just-deleted chat — rebuild so it re-checks existence and drops it.
+      clearEmptyState();
+      renderEmptyState();
     }
   }
 

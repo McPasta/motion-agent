@@ -41,7 +41,14 @@
   function fetchTree() {
     if (state.tree)        return Promise.resolve(state.tree);
     if (state.treePromise) return state.treePromise;
+    // Guard against a fetch that's invalidated mid-flight (picker closed before
+    // resolve): a stale snapshot must not be cached and served on next open.
+    var gen = state.fetchGen || 0;
     state.treePromise = Cs.call('getMentionTree').then(function (data) {
+      if (gen !== (state.fetchGen || 0)) {
+        state.treePromise = null;
+        return data || { comps: [] };
+      }
       state.tree = data || { comps: [] };
       state.treePromise = null;
       return state.tree;
@@ -670,6 +677,10 @@
   function invalidate() {
     state.tree = null;
     state.expanded = {};
+    // Bump the fetch generation so any in-flight getMentionTree won't cache
+    // its now-stale result, and drop the promise so the next open refetches.
+    state.fetchGen = (state.fetchGen || 0) + 1;
+    state.treePromise = null;
   }
 
   global.AEAgentMentionPicker = {

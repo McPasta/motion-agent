@@ -116,17 +116,21 @@
                       global.AEAgentSettings.get('vision', null).enabled === true);
     var n = visionOn ? 7 : 6;
     if (lang === 'en') {
-      return n + '. Use the structured references to AE objects from the user as ready addresses — ' +
-        'do not call read-tools to look up again what has already been named. ' +
-        'For `ae_*` tool calls use `compIndex` / `layerIndex`. ' +
-        'For scripts via `ae_eval_jsx` use `compId` / `layerId` through `app.project.itemByID(<id>)`. ' +
-        'For a precomp layer the source is given as `sourceCompIndex` (for tools) and `sourceCompId` (for scripts).\n';
+      return n + '. Each mention carries both a stable id and a positional index. ' +
+        'PREFER the stable ids — they survive reorder and delete. ' +
+        'For `ae_*` tools pass `compId` and `layerId` (the index is only a fallback). ' +
+        'In `ae_eval_jsx` scripts: get the comp via `app.project.itemByID(compId)`, ' +
+        'and find the layer by scanning that comp — loop `comp.layer(i)` and match `.id === layerId` ' +
+        '(a layer can NOT be fetched by `itemByID`). ' +
+        'For a precomp layer the source comp is `sourceCompId` (via `app.project.itemByID`).\n';
     }
-    return n + '. Используй structured-ссылки на объекты AE от пользователя как готовые адреса — ' +
-      'не вызывай read-tools чтобы повторно искать то, что уже названо. ' +
-      'Для `ae_*` tool calls применяй `compIndex` / `layerIndex`. ' +
-      'Для скриптов через `ae_eval_jsx` применяй `compId` / `layerId` через `app.project.itemByID(<id>)`. ' +
-      'Для precomp-слоя источник дан как `sourceCompIndex` (для tools) и `sourceCompId` (для скриптов).\n';
+    return n + '. В каждом упоминании есть и стабильный id, и позиционный индекс. ' +
+      'ПРЕДПОЧИТАЙ стабильные id — они переживают перестановку и удаление. ' +
+      'Для инструментов `ae_*` передавай `compId` и `layerId` (индекс — только запасной). ' +
+      'В скриптах `ae_eval_jsx`: композицию бери через `app.project.itemByID(compId)`, ' +
+      'а слой ищи перебором её слоёв — цикл `comp.layer(i)` со сверкой `.id === layerId` ' +
+      '(слой нельзя достать через `itemByID`). ' +
+      'Для precomp-слоя исходная композиция — `sourceCompId` (через `app.project.itemByID`).\n';
   }
 
   function renderSystemPrompt(ctx) {

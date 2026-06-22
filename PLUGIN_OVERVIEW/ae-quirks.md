@@ -33,7 +33,7 @@ _Эмпирически проверенные особенности After Effe
 ## 9. `app.project.activeItem` quirk
 При первом обращении из CEP-панели после старта AE / re-open плагина возвращает null или не-CompItem — Vulcan-мост CEP↔ExtendScript асинхронный, state ещё не синхронизирован. После любого user-action (или `Viewer.setActive()`) начинает работать.
 
-Цепочка фолбэков в `_resolveCompAndLayer` (когда нет явных compIndex/compName):
+`_resolveCompAndLayer` сперва пробует **стабильные id**: comp через `app.project.itemByID(compId)`, слой — перебором `comp.layer(i).id === layerId` (слой через `itemByID` НЕ достать — он не элемент проекта). Нет id / не нашёлся → по `compIndex`/`compName` (слой по `layerIndex`/`layerName`); индекс волатилен (сдвигается при добавлении/удалении/перестановке). Цепочка фолбэков для comp, когда нет ни id, ни явных compIndex/compName:
 1. `activeItem` — если уже синхронизирован.
 2. `app.activeViewer` (если Composition Viewer) → `viewer.setActive()` форсирует синхрон → перечитать `activeItem`. Закрывает основной race на старте. Side-effect: фокус уходит на Composition-панель — приемлемо.
 3. CompItem с флагом `selected` в Project-панели.

@@ -34,6 +34,7 @@
       process_interrupted: { ru: 'Процесс прерван', en: 'Process interrupted' },
       upgrade_button: { ru: 'Улучшить план', en: 'Upgrade plan' },
       thinking_label: { ru: 'Думаю…', en: 'Thinking...' },
+      planning_label: { ru: 'Планирую…', en: 'Planning...' },
       typing_label: { ru: 'Печатаю…', en: 'Typing...' },
       limits_title: { ru: 'Лимиты Claude', en: 'Claude Limits' },
       close_button: { ru: 'Закрыть', en: 'Close' },
@@ -335,7 +336,7 @@
 
     auth: {
       login_timeout_error: { ru: 'Таймаут логина ({timeout_seconds}с). Если консольное окно не появилось или браузер не открылся — попробуйте ещё раз.', en: 'Login timeout ({timeout_seconds}s). If the console window did not appear or the browser did not open, please try again.' },
-      login_button: { ru: 'Войти через Claude', en: 'Sign in via Claude' },
+      login_button: { ru: 'Войти через Anthropic', en: 'Sign in with Anthropic' },
       logged_in_as: { ru: 'Вошли как', en: 'Signed in as' },
       logout_button: { ru: 'Выйти', en: 'Sign out' },
       logout_tooltip: { ru: 'Выйти из аккаунта', en: 'Sign out of account' },

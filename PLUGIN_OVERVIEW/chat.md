@@ -24,7 +24,8 @@ _Хранение чатов, multi-turn-память, @-mention picker, вло�
 - Title авто из первого user-сообщения (обрезка до 40 символов), пока `titleFromUser` не выставлен (`addMessage`).
 - `lastTurn()` — hot-path; стоп на role `user` (граница хода), НЕ на тексте: проза между tool-ами принадлежит тому же turn-у. Роль `asst` мертва — legacy мигрирует в `turn` при `load()`.
 - `mentionsLatched` — sticky-флаг на чат: раз @-mention был — `buildMentionsRule` держит правило в промпте до конца чата, иначе system prompt скачет и сбрасывает кэш-префикс.
-- @-mention chip несёт `data-mref` refData: `t:'comp'|'layer'` + `compId`/`compIndex`/`layerId`/`layerIndex` (стабильные item-ID для скриптов, 1-based индексы для `ae_*`) — контракт chip↔Claude.
+- @-mention chip несёт `data-mref` refData: `t:'comp'|'layer'` + `compId`/`compIndex`/`layerId`/`layerIndex` — контракт chip↔Claude. Адресация по **стабильным id** (индекс — только запасной): и `ae_*`, и скрипты предпочитают `compId`/`layerId` (`buildMentionsRule`). `expandChipRef` для слоя отдаёт и `compId` — без него слой по id не найти (ищется перебором внутри своей композиции).
+- Сохранённое сообщение несёт опц. `mentions` (ярлыки чипов) — пузырь перерисовывает их `.mention-chip`'ом (`appendTextWithMentions` в `chat.js`); у сообщений до этой фичи поля нет → обычный текст.
 - При закрытии плагина незавершённые turn-ы при `load()` мигрируют в `cancelled` + synthetic `_user_cancel`, pending `ask` получают answer-заглушку (`cleanupChat` вызывается при boot для активного чата и лениво для остальных).
 - Семья синтетических cancel-маркеров: `_user_cancel`, `_subscription_cancel`, `_guard_cancel` (guard-trip). Все три — не ошибка, перекрашивают turn в «отменён».
 - `interrupt`-сообщение может нести опциональный `labelKey` — `rerenderFromStore` по нему локализует плашку при смене языка (раньше текст был статичным).
