@@ -136,6 +136,48 @@ button { font-family: inherit; }
   background: radial-gradient(circle at center, var(--surface-1) 0%, var(--bg) 70%);
 }
 
+/* Manual-install guide on the boot-fail screen (shown only after a retry didn't help). */
+.install-guide {
+  margin-top: var(--sp-4);
+  padding: var(--sp-4);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  text-align: left;
+  width: 100%; max-width: 400px;
+}
+.install-guide[hidden] { display: none; }
+.install-guide__title { margin: 0 0 var(--sp-2); font-size: var(--fs-12); color: var(--text-primary); }
+.install-guide ol { margin: 0; padding-left: var(--sp-5); }
+.install-guide li { margin: var(--sp-1) 0; font-size: var(--fs-12); color: var(--text-secondary); }
+.install-guide__cmd {
+  display: flex;
+  align-items: center;         /* code + copy button are both 16px tall → centers on a whole pixel */
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+  padding: var(--sp-2);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.install-guide__cmd code {
+  flex: 1 1 auto; min-width: 0;
+  font-family: var(--font-mono); font-size: var(--fs-11); line-height: 16px;
+  color: var(--text-primary);
+  position: relative; top: 1px;  /* nudge: mono glyphs sit visually high in the line box */
+  user-select: all;            /* click-drag selects the whole command at once */
+  word-break: break-all;
+}
+.install-guide__copy {
+  flex: none;
+  display: flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; padding: 0;
+  background: none; border: none; cursor: pointer;
+  color: var(--text-secondary);
+}
+.install-guide__copy:hover { color: var(--text-primary); }
+.install-guide__copy svg { width: 14px; height: 14px; display: block; }
+
 /* ───────── BUTTONS ───────── */
 .btn {
   padding: 6px 14px;

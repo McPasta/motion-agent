@@ -24,6 +24,7 @@ _Жизненный цикл панели: bootstrap бинаря → OAuth-ло
 ## Важно знать
 - cwd CLI пинуется на `PLUGIN_DATA_DIR` — иначе сессии разлетаются по `~/.claude/projects/<cwd>` и теряются при перезапуске AE.
 - `Sidebar.init` зовётся ДО bootstrap — UI готов к моменту прихода данных авторизации.
+- Сбой старта (нет модулей / нет `cep_node` / download упал) централизован в `bootFailed()` (`main.js`): экран = один заголовок + кнопка (retry = `location.reload()`). Счётчик подряд-сбоев в `localStorage` (`aeagent_boot_fails`) раскрывает ручную install-инструкцию (`#bootInstall`) только со 2-го сбоя (т.е. после неудачного retry); `bootSucceeded()` на bootstrap-ready обнуляет его. Тех-детали ошибки на экран НЕ выводятся — только в diag-лог (для отчёта).
 - Логин-спавн БЕЗ `detached` — child наследует input-boost панели и поднимает браузер поверх AE; `spawnLoginSilent`.
 - Детекция конца логина двойная: `fs.watch` на ДИРЕКТОРИЮ `~/.claude` (watch файла на Windows нестабилен) + поллер `recheck` каждые 2с как страховка. `recheck` использует `recheckInFlight`-флаг: если предыдущий `detectAuth()` ещё не завершился — тик пропускается (без накопления параллельных вызовов).
 - При early-exit silent-спавна (<3с, code≠0) или error — fallback на видимое консольное окно (`spawnLoginConsoleFallback`).

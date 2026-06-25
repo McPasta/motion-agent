@@ -25,7 +25,9 @@
 
   var els = {
     downloadLog:    document.getElementById('downloadLog'),
-    bootFailMsg:    document.getElementById('bootFailMsg'),
+    bootInstall:    document.getElementById('bootInstall'),
+    bootInstallCmd: document.getElementById('bootInstallCmd'),
+    bootCopyBtn:    document.getElementById('bootCopyBtn'),
     bootRetryBtn:   document.getElementById('bootRetryBtn'),
     loginBtn:       document.getElementById('loginBtn'),
     loginCancelBtn: document.getElementById('loginCancelBtn'),
@@ -65,6 +67,23 @@
     });
     if (els.newChatTip) els.newChatTip.hidden = (name !== 'chat');
     diag('state -> ' + name);
+  }
+
+  // Boot failed. Count consecutive fails (survives the retry reload) and reveal the
+  // manual-install guide only from the 2nd one on — i.e. after a retry didn't help.
+  var BOOT_FAILS_KEY = 'aeagent_boot_fails';
+  var bootFailCounted = false;   // one logical failure may trigger several callbacks per load
+  function bootFailed() {
+    if (!bootFailCounted) {
+      bootFailCounted = true;
+      var n = 0;
+      try { n = (parseInt(localStorage.getItem(BOOT_FAILS_KEY), 10) || 0) + 1; localStorage.setItem(BOOT_FAILS_KEY, String(n)); } catch (e) {}
+      if (n >= 2 && els.bootInstall) els.bootInstall.hidden = false;
+    }
+    showState('bootfailed');
+  }
+  function bootSucceeded() {
+    try { localStorage.removeItem(BOOT_FAILS_KEY); } catch (e) {}
   }
 
   function appendDownloadLog(text) {
@@ -172,22 +191,25 @@
       if (event.kind === 'state') {
         if (event.state === 'PROBING')     showState('probing');
         if (event.state === 'DOWNLOADING') showState('downloading');
-        if (event.state === 'FAILED')      showState('bootfailed');
+        if (event.state === 'FAILED')      bootFailed();
       } else if (event.kind === 'log') {
         appendDownloadLog(event.text);
       }
     }).then(function (info) {
       diag('bootstrap ready: ' + info.version + ' @ ' + info.path);
+      bootSucceeded();
       startAuthCheck();
     }).catch(function (err) {
       diag('bootstrap error: ' + (err && err.message ? err.message : err));
-      if (els.bootFailMsg) els.bootFailMsg.textContent = (err && err.message ? err.message : String(err));
-      showState('bootfailed');
+      bootFailed();
     });
   }
 
   // ── Boot ──
   diag('panel boot ' + new Date().toISOString());
+
+  // Retry on any boot failure = full panel reload (re-runs all scripts + bootstrap).
+  if (els.bootRetryBtn) els.bootRetryBtn.addEventListener('click', function () { location.reload(); });
 
   // A sibling module that failed to load would otherwise crash boot with a
   // cryptic TypeError on its first use; bail out with a readable error instead.
@@ -201,11 +223,7 @@
   if (!L10n)      missingModules.push('AEAgentL10n');
   if (missingModules.length) {
     diag('FATAL: missing module globals: ' + missingModules.join(', '));
-    // Plain text on purpose: L10n itself may be among the missing modules.
-    if (els.bootFailMsg) els.bootFailMsg.textContent = 'Failed to load panel modules: ' + missingModules.join(', ');
-    // Retry can't fix a failed script load; a full reload re-runs all scripts.
-    if (els.bootRetryBtn) els.bootRetryBtn.addEventListener('click', function () { location.reload(); });
-    showState('bootfailed');
+    bootFailed();
     return;
   }
 
@@ -219,8 +237,7 @@
 
   if (typeof cep_node === 'undefined') {
     diag('FATAL: cep_node not available — check --enable-nodejs in manifest');
-    if (els.bootFailMsg) els.bootFailMsg.textContent = L10n.t('errors.cep_node_unavailable');
-    showState('bootfailed');
+    bootFailed();
     return;
   }
 
@@ -253,11 +270,34 @@
     });
   }
 
-  if (els.bootRetryBtn)   els.bootRetryBtn.addEventListener('click', bootstrapStart);
   if (els.loginBtn)       els.loginBtn.addEventListener('click', startLogin);
   if (els.loginRetryBtn)  els.loginRetryBtn.addEventListener('click', startLogin);
   if (els.loginCancelBtn) els.loginCancelBtn.addEventListener('click', startAuthCheck);
   if (els.newChatBtn)     els.newChatBtn.addEventListener('click', newChat);
+
+  // Copy the manual-install command. navigator.clipboard is often blocked in CEF,
+  // so use the hidden-textarea + execCommand path; flash a check on success.
+  if (els.bootCopyBtn && els.bootInstallCmd) {
+    if (L10n) {
+      var copyLabel = L10n.t('errors.copy_button');
+      els.bootCopyBtn.setAttribute('title', copyLabel);
+      els.bootCopyBtn.setAttribute('aria-label', copyLabel);
+    }
+    var CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+    els.bootCopyBtn.addEventListener('click', function () {
+      var ta = document.createElement('textarea');
+      ta.value = els.bootInstallCmd.textContent;
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      if (!ok) return;
+      var prev = els.bootCopyBtn.innerHTML;
+      els.bootCopyBtn.innerHTML = CHECK_SVG;
+      setTimeout(function () { els.bootCopyBtn.innerHTML = prev; }, 1100);
+    });
+  }
 
   bootstrapStart();
 })();

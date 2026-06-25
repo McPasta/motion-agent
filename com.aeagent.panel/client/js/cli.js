@@ -99,13 +99,16 @@
         'visual accuracy, use the `ae_render_comp_frames` tool to see what you ' +
         'have done and how well it matches the user\'s request. ' +
         'IMPORTANT: use this only when you really need to see the result ' +
-        'or you are not sure you did it correctly.\n';
+        'or you are not sure you did it correctly. ' +
+        'If you see that the frame does not fully match the user\'s request, ' +
+        'fix it and bring it to a satisfactory result.\n';
     }
     return '6. По ходу выполнения запроса, в ключевых местах которые требуют ' +
       'визуальной точности, используй инструмент `ae_render_comp_frames`, что бы ' +
-      'увидить то что ты сделал и на сколько это соответствует запросу пользователя. ' +
+      'увидеть то что ты сделал и на сколько это соответствует запросу пользователя. ' +
       'ВАЖНО использовать это только тогда когда тебе реально надо увидеть результат ' +
-      'или ты не уверен что сделал правильно.\n';
+      'или ты не уверен что сделал правильно. ' +
+      'Если ты видишь что кадр не совсем соответствует запросу пользователя, то нужно это исправить и довести до удовлетворительного результата.\n';
   }
 
   // Inserted only when the user message has @-mention chips. Tells Claude to

@@ -55,12 +55,23 @@
 
       <div id="state-bootfailed" class="state state--bootstrap" hidden>
         <div class="badge badge--err">⚠ <span data-i18n="errors.error_badge">Ошибка</span></div>
-        <p class="state__msg" data-i18n="errors.boot_failed_message">Не удалось подготовить Claude Code.</p>
-        <pre id="bootFailMsg" class="download-log"></pre>
+        <p class="state__msg" data-i18n="errors.boot_failed_message">Не удалось запустить плагин.</p>
         <button id="bootRetryBtn" class="btn btn--primary" data-i18n="confirm.retry_button">Попробовать ещё раз</button>
-        <p class="state__sub state__sub--dim">
-          <span data-i18n="errors.manual_install_note">Можно установить вручную:</span> <code>irm https://claude.ai/install.ps1 | iex</code>
-        </p>
+        <div id="bootInstall" class="install-guide" hidden>
+          <p class="install-guide__title" data-i18n="errors.install_title">Попробуйте установить движок Claude вручную:</p>
+          <ol>
+            <li data-i18n="errors.install_step1">Откройте PowerShell (Win + R → введите powershell → Enter)</li>
+            <li>
+              <span data-i18n="errors.install_step2">Вставьте команду:</span>
+              <span class="install-guide__cmd">
+                <code id="bootInstallCmd">irm https://claude.ai/install.ps1 | iex</code>
+                <button type="button" id="bootCopyBtn" class="install-guide__copy" title="Копировать" aria-label="Копировать"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+              </span>
+            </li>
+            <li data-i18n="errors.install_step3">Нажмите Enter</li>
+            <li data-i18n="errors.install_step4">Подождите 1–2 минуты и снова откройте плагин</li>
+          </ol>
+        </div>
       </div>
 
       <!-- Auth states -->
