@@ -7,44 +7,24 @@
   var els = {};
   var popoverEl = null;
 
-  // Effort levels passed to CLI as `--effort <level>`. Only meaningful when
-  // thinkingEnabled = true. Adaptive (no flag) used when toggle is off.
-  var ALL_EFFORTS = [
-    { label: 'Low',    level: 'low' },
-    { label: 'Medium', level: 'medium' },
-    { label: 'High',   level: 'high' },
-    { label: 'X-High', level: 'xhigh' },
-    { label: 'Max',    level: 'max' }
-  ];
-
-  // Levels per model, per Claude API docs (researched 2026-04-30):
-  //   Opus 4.8 — full range incl. xhigh/max. Sonnet 4.6 — same minus xhigh.
-  //   Haiku 4.5 — thinking on/off but no level config; levelsActive:false makes
-  //   its level rows non-clickable (list shown for visual parity only).
-  var MODELS = [
-    { label: 'Opus 4.8',   id: 'claude-opus-4-8',
-      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-      levelsActive: true,
-      iconSize: 12, iconColor: '#E8A332', iconGlow: true },
-    { label: 'Sonnet 4.6', id: 'claude-sonnet-4-6',
-      efforts: ['low', 'medium', 'high', 'max'],
-      levelsActive: true,
-      iconSize: 12, iconColor: '#3DA8DC' },
-    { label: 'Haiku 4.5',  id: 'claude-haiku-4-5-20251001',
-      efforts: ['low', 'medium', 'high', 'max'],
-      levelsActive: false,
-      iconSize: 12, iconColor: '#B07F95' }
-  ];
+  // Model catalog + effort levels come from the active provider (read through
+  // each call so a future provider switch needs no composer change). Providers
+  // are registered before composer.js loads (see index.html order).
+  function currentModels() { return global.AEAgentProviders.active().models(); }
+  function allEfforts()    { return global.AEAgentProviders.active().effortLevels(); }
+  // Active provider id — keys the per-provider slot in 'providerState'.
+  function activeId()      { return global.AEAgentProviders.activeId(); }
 
   function modelById(id) {
-    for (var i = 0; i < MODELS.length; i++) if (MODELS[i].id === id) return MODELS[i];
+    var models = currentModels();
+    for (var i = 0; i < models.length; i++) if (models[i].id === id) return models[i];
     return null;
   }
 
   function effortsForModel(modelId) {
     var m = modelById(modelId);
     var allowed = m ? m.efforts : ['off'];
-    return ALL_EFFORTS.filter(function (e) { return allowed.indexOf(e.level) !== -1; });
+    return allEfforts().filter(function (e) { return allowed.indexOf(e.level) !== -1; });
   }
 
   function modelLevelsActive(modelId) {
@@ -53,8 +33,11 @@
   }
 
   var state = {
-    modelId:    MODELS[0].id,    // default Opus
-    modelLabel: MODELS[0].label,
+    // Defaults are seeded from the active provider in loadPersistedState() (at
+    // init time the providers are guaranteed registered). Placeholders here are
+    // never used as-is.
+    modelId:    null,            // default = provider.defaultModelId() (Opus)
+    modelLabel: '',
     thinkingEnabled: true,       // GLOBAL — shared across all models
     effortLevel: 'medium',
     effortLabel: 'Medium',
@@ -79,15 +62,52 @@
     dismissedMention: null
   };
 
-  // Model choice + thinking config are global, not per-chat. AEAgentSettings
-  // (settings.js) merges, preserving unrelated keys (vision/mode/etc).
+  // Model/thinking/effort are persisted per-provider under a single top-level
+  // 'providerState' key: { anthropic: { modelId, thinkingEnabled, modelStates },
+  // … }. So a future provider remembers its own selection. The composer always
+  // reads/writes the slot for the active provider. ('vision' stays global.)
   function persistState() {
     state.modelStates[state.modelId] = state.effortLevel;
-    global.AEAgentSettings.setMany({
+    var ps = global.AEAgentSettings.get('providerState', {}) || {};
+    ps[activeId()] = {
       modelId:         state.modelId,
       thinkingEnabled: state.thinkingEnabled,
       modelStates:     state.modelStates
-    });
+    };
+    global.AEAgentSettings.set('providerState', ps);
+  }
+
+  // One-time migration of the legacy flat keys (modelId/thinkingEnabled/
+  // modelStates, + even-older effortLevel) into providerState.anthropic, so the
+  // existing user's saved choices survive. Idempotent: once 'providerState' is
+  // an object we never run again. Legacy keys are left in place (harmless).
+  function migrateLegacyState() {
+    var existing = global.AEAgentSettings.get('providerState', null);
+    if (existing && typeof existing === 'object') return; // already migrated
+
+    var slot = {};
+
+    var oldModelId = global.AEAgentSettings.get('modelId', null);
+    if (oldModelId) slot.modelId = oldModelId;
+
+    var oldThinking = global.AEAgentSettings.get('thinkingEnabled', null);
+    if (typeof oldThinking === 'boolean') slot.thinkingEnabled = oldThinking;
+
+    var oldMap = global.AEAgentSettings.get('modelStates', null);
+    if (oldMap && typeof oldMap === 'object') {
+      slot.modelStates = oldMap;
+    } else {
+      // Mirror the old effortLevel→modelStates migration: seed the single
+      // legacy level under the legacy model's slot.
+      var oldLevel = global.AEAgentSettings.get('effortLevel', null);
+      if (typeof oldLevel === 'string' && oldLevel && oldModelId) {
+        var seeded = {};
+        seeded[oldModelId] = oldLevel;
+        slot.modelStates = seeded;
+      }
+    }
+
+    global.AEAgentSettings.set('providerState', { anthropic: slot });
   }
 
   // Sync effortLevel/effortLabel from the per-model map for the current model.
@@ -98,33 +118,39 @@
     var allowed = effortsForModel(state.modelId).map(function (e) { return e.level; });
     var lvl = (allowed.indexOf(savedLevel) >= 0) ? savedLevel : (allowed[0] || 'medium');
     state.effortLevel = lvl;
-    var match = ALL_EFFORTS.filter(function (e) { return e.level === lvl; })[0];
+    var match = allEfforts().filter(function (e) { return e.level === lvl; })[0];
     state.effortLabel = match ? match.label : (lvl.charAt(0).toUpperCase() + lvl.slice(1));
   }
 
   function loadPersistedState() {
-    var savedModelId = global.AEAgentSettings.get('modelId', null);
-    var m = savedModelId ? modelById(savedModelId) : null;
+    // Bring the legacy flat keys into providerState.anthropic before reading.
+    migrateLegacyState();
+
+    // Read the slot for the active provider — model/thinking/effort are stored
+    // per-provider. ('vision' stays global, read separately below.)
+    var ps   = global.AEAgentSettings.get('providerState', {}) || {};
+    var slot = ps[activeId()] || {};
+
+    // Seed defaults from the active provider before reading saved state, so a
+    // missing/unknown saved modelId falls back to the provider's default model.
+    var defModel = modelById(global.AEAgentProviders.active().defaultModelId());
+    if (defModel) {
+      state.modelId    = defModel.id;
+      state.modelLabel = defModel.label;
+    }
+
+    var m = slot.modelId ? modelById(slot.modelId) : null;
     if (m) {
       state.modelId    = m.id;
       state.modelLabel = m.label;
     }
 
-    var savedThinking = global.AEAgentSettings.get('thinkingEnabled', null);
-    if (typeof savedThinking === 'boolean') {
-      state.thinkingEnabled = savedThinking;
+    if (typeof slot.thinkingEnabled === 'boolean') {
+      state.thinkingEnabled = slot.thinkingEnabled;
     }
 
-    var savedMap = global.AEAgentSettings.get('modelStates', null);
-    if (savedMap && typeof savedMap === 'object') {
-      state.modelStates = savedMap;
-    } else {
-      // Migration from old single-state schema (one global effortLevel).
-      // Seed only the current model's slot; others default to 'medium'.
-      var oldLevel = global.AEAgentSettings.get('effortLevel', null);
-      if (typeof oldLevel === 'string' && oldLevel) {
-        state.modelStates[state.modelId] = oldLevel;
-      }
+    if (slot.modelStates && typeof slot.modelStates === 'object') {
+      state.modelStates = slot.modelStates;
     }
 
     var savedVision = global.AEAgentSettings.get('vision', null);
@@ -255,7 +281,7 @@
     var modelHasThinking = efforts.length > 0;
 
     var modelSec = makeSection(AEAgentL10n.t('composer.model_section_label'));
-    MODELS.forEach(function (m) {
+    currentModels().forEach(function (m) {
       var row = makeRow({
         active: m.id === state.modelId,
         label: m.label,

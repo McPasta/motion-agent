@@ -5,6 +5,10 @@
   var Bootstrap = window.AEAgentBootstrap;
   var Auth      = window.AEAgentAuth;
   var Chat      = window.AEAgentChat;
+  // Lifecycle (bootstrap + auth) now flows through the active provider rather than
+  // the Claude-specific globals. active() is called fresh at each use so the
+  // provider is never cached across an async boundary.
+  var active    = window.AEAgentProviders.active;
   var Mcp       = window.AEAgentMcp;
   var Sidebar   = window.AEAgentSidebar;
   var L10n      = window.AEAgentL10n;
@@ -140,7 +144,7 @@
   // ── Auth flow ──
   function startAuthCheck() {
     showState('authchecking');
-    Auth.detectAuth().then(function (info) {
+    active().detect().then(function (info) {
       diag('auth detect: ' + info.state +
            (info.email ? ' as ' + info.email : '') +
            (info.subscriptionType ? ' (' + info.subscriptionType + ')' : ''));
@@ -154,7 +158,7 @@
 
   function startLogin() {
     showState('loggingin');
-    Auth.triggerLogin(function (event) {
+    active().login(function (event) {
       diag('login progress: ' + JSON.stringify(event));
     }).then(function (info) {
       diag('login OK');
@@ -169,7 +173,7 @@
   function doLogout() {
     if (window.AEAgentCli && window.AEAgentCli.isBusy()) window.AEAgentCli.abort();
     if (Chat) Chat.startNewChat();
-    var r = Auth.logout();
+    var r = active().logout();
     diag('logout: ' + JSON.stringify(r));
     Sidebar.setEmail('');
     startAuthCheck();
@@ -187,7 +191,7 @@
   // ── Bootstrap flow ──
   function bootstrapStart() {
     showState('probing');
-    Bootstrap.ensureClaudeBinary(function (event) {
+    active().ensure(function (event) {
       if (event.kind === 'state') {
         if (event.state === 'PROBING')     showState('probing');
         if (event.state === 'DOWNLOADING') showState('downloading');
@@ -246,7 +250,7 @@
     diag('node: ' + process.versions.node + ', ' + os.platform() + ' ' + os.release());
     diag('plugin-data: ' + Config.PLUGIN_DATA_DIR);
     // Existence only: the full credentials path must not end up in logs.
-    diag('creds-file exists: ' + cep_node.require('fs').existsSync(Config.CREDS_FILE));
+    diag('creds-file exists: ' + cep_node.require('fs').existsSync(active().credsFile()));
   } catch (e) {
     diag('cep_node probe error: ' + (e && e.message ? e.message : e));
   }

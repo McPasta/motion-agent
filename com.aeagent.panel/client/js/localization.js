@@ -30,13 +30,24 @@
   var listeners = [];
 
   var PHRASES = {
+    // Per-provider brand words. t() auto-injects the active provider's tokens
+    // ({vendor}/{product}/{engine}/{plans}) so branded strings stay neutral.
+    provider: {
+      anthropic: {
+        vendor:  { ru: 'Anthropic',   en: 'Anthropic'   },
+        product: { ru: 'Claude',      en: 'Claude'      },
+        engine:  { ru: 'Claude Code', en: 'Claude Code' },
+        plans:   { ru: 'Pro/Max',     en: 'Pro/Max'     }
+      }
+    },
+
     status: {
       process_interrupted: { ru: 'Процесс прерван', en: 'Process interrupted' },
       upgrade_button: { ru: 'Улучшить план', en: 'Upgrade plan' },
       thinking_label: { ru: 'Думаю…', en: 'Thinking...' },
       planning_label: { ru: 'Планирую…', en: 'Planning...' },
       typing_label: { ru: 'Печатаю…', en: 'Typing...' },
-      limits_title: { ru: 'Лимиты Claude', en: 'Claude Limits' },
+      limits_title: { ru: 'Лимиты {product}', en: '{product} Limits' },
       close_button: { ru: 'Закрыть', en: 'Close' },
       loading_limits: { ru: 'Загружаю лимиты…', en: 'Loading limits...' },
       no_usage_data: { ru: 'Данных по лимитам нет.', en: 'No usage data available.' },
@@ -76,8 +87,8 @@
       edit_label: { ru: 'Редактировать', en: 'Edit' },
       ask_cancelled_by_plugin_close: { ru: '[прервано закрытием плагина]', en: '[cancelled by plugin close]' },
       loading_structure: { ru: 'Загрузка структуры…', en: 'Loading structure…' },
-      probing_message: { ru: 'Поиск Claude Code…', en: 'Searching for Claude Code…' },
-      downloading_message: { ru: 'Подготовка движка Claude…', en: 'Preparing Claude engine…' },
+      probing_message: { ru: 'Поиск {engine}…', en: 'Searching for {engine}…' },
+      downloading_message: { ru: 'Подготовка движка {product}…', en: 'Preparing {product} engine…' },
       downloading_note: { ru: 'Это занимает 1–2 минуты при первом запуске.', en: 'This takes 1–2 minutes on first launch.' },
       chat_lock_message: { ru: 'В другом чате идёт запрос. Дождитесь завершения или прервите его.', en: 'A request is processing in another chat. Wait for it to finish or interrupt it.' },
       go_to_active_chat_button: { ru: 'Перейти к активному чату', en: 'Go to active chat' },
@@ -256,9 +267,9 @@
       ctx_help_ratio: { ru: 'Доля чтения из кэша от всего «входа». Выше = кэш работает лучше (меньше дорогой записи). Падает, если префикс ломается.', en: 'Share of input served from cache. Higher = caching works better (less expensive writing). Drops when the prefix is busted.' },
       session: { ru: 'Сессия', en: 'Session' },
       week: { ru: 'Неделя', en: 'Week' },
-      error_no_token: { ru: 'Не нашёл токен авторизации — залогинься в Claude.', en: 'No auth token found — log in to Claude.' },
+      error_no_token: { ru: 'Не нашёл токен авторизации — залогинься в {product}.', en: 'No auth token found — log in to {product}.' },
       error_parse_response: { ru: 'Не разобрал ответ сервера.', en: 'Failed to parse server response.' },
-      error_token_expired: { ru: 'Токен истёк. Отправь любое сообщение Claude (CLI обновит токен) и попробуй снова.', en: 'Auth token expired. Send any message to Claude (CLI will refresh the token) and try again.' },
+      error_token_expired: { ru: 'Токен истёк. Отправь любое сообщение {product} (CLI обновит токен) и попробуй снова.', en: 'Auth token expired. Send any message to {product} (CLI will refresh the token) and try again.' },
       error_rate_limit: { ru: 'Слишком частые запросы (429). Подожди пару минут.', en: 'Too many requests (429). Wait a couple of minutes.' },
       error_server_code: { ru: 'Сервер вернул {code}.', en: 'Server returned {code}.' },
       error_network: { ru: 'Сеть: {error}', en: 'Network: {error}' },
@@ -285,7 +296,7 @@
     errors: {
       fallback_spawn_failed: { ru: 'Не удалось подключить аккаунт. Детали: ', en: 'Failed to connect account. Details: ' },
       failed_to_launch_claude: { ru: 'Не удалось подключить аккаунт. Детали: ', en: 'Failed to connect account. Details: ' },
-      subscription_required: { ru: 'Для использования этого агента с подпиской Anthropic нужен план не ниже чем Pro', en: 'To use this agent with Anthropic subscription, you need a Pro plan or higher' },
+      subscription_required: { ru: 'Для использования этого агента с подпиской {vendor} нужен план не ниже чем Pro', en: 'To use this agent with {vendor} subscription, you need a Pro plan or higher' },
       error_generic: { ru: 'Ошибка', en: 'Error' },
       error_prefix: { ru: 'Ошибка: ', en: 'Error: ' },
       request_failed: { ru: 'Не удалось выполнить запрос', en: 'Failed to complete request' },
@@ -298,7 +309,7 @@
       file_unavailable: { ru: '[файл недоступен]', en: '[File unavailable]' },
       error_badge: { ru: 'Ошибка', en: 'Error' },
       boot_failed_message: { ru: 'Не удалось запустить плагин.', en: 'Failed to start the plugin.' },
-      install_title: { ru: 'Попробуйте установить движок Claude вручную:', en: 'Try installing the Claude engine manually:' },
+      install_title: { ru: 'Попробуйте установить движок {product} вручную:', en: 'Try installing the {product} engine manually:' },
       install_step1: { ru: 'Откройте PowerShell (Win + R → введите powershell → Enter)', en: 'Open PowerShell (Win + R → type powershell → Enter)' },
       install_step2: { ru: 'Вставьте команду:', en: 'Paste the command:' },
       install_step3: { ru: 'Нажмите Enter', en: 'Press Enter' },
@@ -320,7 +331,7 @@
       delete_chat_confirm: { ru: 'Удалить ', en: 'Delete ' },
       this_chat: { ru: 'этот чат', en: 'this chat' },
       clear_chat_confirm: { ru: 'Очистить текущий чат? Все сообщения будут удалены.', en: 'Clear current chat? All messages will be deleted.' },
-      logout_confirm: { ru: 'Выйти из аккаунта Claude? Понадобится войти заново.', en: "Exit Claude account? You'll need to log back in." },
+      logout_confirm: { ru: 'Выйти из аккаунта {product}? Понадобится войти заново.', en: "Exit {product} account? You'll need to log back in." },
       retry_button: { ru: 'Попробовать ещё раз', en: 'Try again' },
       cancel_button: { ru: 'Отмена', en: 'Cancel' },
       retry_login_button: { ru: 'Попробовать ещё раз', en: 'Try again' }
@@ -340,14 +351,14 @@
 
     auth: {
       login_timeout_error: { ru: 'Таймаут логина ({timeout_seconds}с). Если консольное окно не появилось или браузер не открылся — попробуйте ещё раз.', en: 'Login timeout ({timeout_seconds}s). If the console window did not appear or the browser did not open, please try again.' },
-      login_button: { ru: 'Войти через Anthropic', en: 'Sign in with Anthropic' },
+      login_button: { ru: 'Войти через {vendor}', en: 'Sign in with {vendor}' },
       logged_in_as: { ru: 'Вошли как', en: 'Signed in as' },
       logout_button: { ru: 'Выйти', en: 'Sign out' },
       logout_tooltip: { ru: 'Выйти из аккаунта', en: 'Sign out of account' },
       checking_auth: { ru: 'Проверка авторизации…', en: 'Checking authorization…' },
-      login_prompt: { ru: 'Войдите в свой аккаунт Claude, чтобы начать.', en: 'Sign in to your Claude account to get started.' },
-      browser_login_instruction: { ru: 'Откроется браузер со страницей Anthropic — авторизуйтесь и вернитесь сюда.', en: 'A browser window will open to the Anthropic sign-in page — authorize and return here.' },
-      subscription_note: { ru: 'Используется ваша подписка Claude Pro/Max — отдельный API-ключ не нужен.', en: 'Uses your Claude Pro/Max subscription — no separate API key needed.' },
+      login_prompt: { ru: 'Войдите в свой аккаунт {product}, чтобы начать.', en: 'Sign in to your {product} account to get started.' },
+      browser_login_instruction: { ru: 'Откроется браузер со страницей {vendor} — авторизуйтесь и вернитесь сюда.', en: 'A browser window will open to the {vendor} sign-in page — authorize and return here.' },
+      subscription_note: { ru: 'Используется ваша подписка {product} {plans} — отдельный API-ключ не нужен.', en: 'Uses your {product} {plans} subscription — no separate API key needed.' },
       browser_open_message: { ru: 'Браузер открыт. Авторизуйтесь в нём.', en: 'Browser window is open. Sign in there.' },
       timeout_note: { ru: 'Окно вернётся сюда автоматически после входа. Таймаут — 3 минуты.', en: 'The window will return here automatically after sign-in. Timeout: 3 minutes.' }
     },
@@ -425,18 +436,66 @@
     return node;
   }
 
+  // Hardcoded brand fallback — used before providers register or on any error,
+  // so boot/auth screens never leak a literal {token}.
+  var BRAND_FALLBACK = { vendor: 'Anthropic', product: 'Claude', engine: 'Claude Code', plans: 'Pro/Max' };
+
+  // Memoized brand tokens for the active provider in the current language.
+  // Called on every t(), so it must stay cheap; recompute only when the
+  // language or active provider changes.
+  var brandMemo = null;       // cached { vendor, product, engine, plans }
+  var brandMemoLang = null;   // lang the cache was built for
+  var brandMemoId = null;     // active provider id the cache was built for
+
+  function leaf(path) {
+    // Read a brand leaf's current-lang value directly (no t() — avoid recursion;
+    // brand tokens carry no placeholders). en→ru fallback mirrors t().
+    var entry = get(path);
+    if (!entry || typeof entry.ru === 'undefined') return null;
+    var v = entry[current];
+    return (v == null) ? entry.ru : v;
+  }
+
+  function brandParams() {
+    var prov = null;
+    try { prov = global.AEAgentProviders && global.AEAgentProviders.active(); } catch (e) {}
+    var id = prov && prov.id;
+    if (brandMemo && brandMemoLang === current && brandMemoId === id) return brandMemo;
+
+    var params = BRAND_FALLBACK;
+    try {
+      var ns = (prov && prov.brandKey) || 'provider.anthropic';
+      var vendor = leaf(ns + '.vendor');
+      var product = leaf(ns + '.product');
+      var engine = leaf(ns + '.engine');
+      var plans = leaf(ns + '.plans');
+      if (vendor != null && product != null && engine != null && plans != null) {
+        params = { vendor: vendor, product: product, engine: engine, plans: plans };
+      }
+    } catch (e2) {}
+
+    brandMemo = params;
+    brandMemoLang = current;
+    brandMemoId = id;
+    return params;
+  }
+
+  function clearBrandMemo() { brandMemo = null; brandMemoLang = null; brandMemoId = null; }
+
   // t('group.key', { name: 'X', count: 3 }) — substitutes {placeholder} tokens.
+  // Active provider's brand tokens are always merged in; explicit params win.
   // Missing key returns the path itself (visible, easy to spot in QA).
   function t(path, params) {
     var entry = get(path);
     if (!entry || typeof entry.ru === 'undefined') return path;
     var s = entry[current];
     if (s == null) s = entry.ru;
-    if (params) {
-      s = String(s).replace(/\{(\w+)\}/g, function (m, k) {
-        return (params[k] != null) ? params[k] : m;
-      });
-    }
+    var brand = brandParams();
+    s = String(s).replace(/\{(\w+)\}/g, function (m, k) {
+      if (params && params[k] != null) return params[k];
+      if (brand[k] != null) return brand[k];
+      return m;
+    });
     return s;
   }
 
@@ -444,6 +503,7 @@
     if (lang !== 'ru' && lang !== 'en') return;
     if (lang === current) return;
     current = lang;
+    clearBrandMemo();
     applyDocLang();
     try { if (typeof localStorage !== 'undefined') localStorage.setItem(LANG_KEY, lang); } catch (e) {}
     for (var i = 0; i < listeners.length; i++) {
@@ -496,7 +556,10 @@
 
   global.AEAgentL10n = {
     t: t, setLang: setLang, getLang: getLang, onChange: onChange,
-    plural: plural, applyStatic: applyStatic
+    plural: plural, applyStatic: applyStatic,
+    // Drop the cached brand tokens — call after a provider switch so branded
+    // strings re-resolve against the new active provider. (No caller yet.)
+    refreshBrand: clearBrandMemo
   };
 
   // Fill static markup as early as possible (covers boot/auth screens that

@@ -145,13 +145,13 @@
   function buildCorpus() {
     if (corpusSet || disabled) return;
     try {
-      var cli = global.AEAgentCli;
+      var prompt = global.AEAgentPrompt;
       var toolsFn = global.AEAgentToolsCorpusTexts;
-      if (!cli || typeof cli.getPromptCorpusTexts !== 'function' ||
+      if (!prompt || typeof prompt.getPromptCorpusTexts !== 'function' ||
           typeof toolsFn !== 'function') {
         throw new Error('corpus source globals missing');
       }
-      var sources = cli.getPromptCorpusTexts().concat(toolsFn());
+      var sources = prompt.getPromptCorpusTexts().concat(toolsFn());
       var set = new Set();
       for (var s = 0; s < sources.length; s++) {
         var src = sources[s];

@@ -10,7 +10,7 @@
 
 ## Что это
 
-**Motion Agent** — CEP-плагин для Adobe After Effects 2026 (Windows). В AE появляется панель с чатом: моушн-дизайнер пишет промпт на естественном языке («сделай этот слой как тот»), плагин гоняет его через локальный Claude CLI (`claude` в PATH), модель вызывает MCP-инструменты, а те исполняют действия в AE через ExtendScript-мост `bridge.jsx`. Авторизация — OAuth Pro/Max-подписки Anthropic, без API-ключа: берётся уже залогиненная сессия Claude CLI. Полный список того, что плагин умеет в AE — в [tools.md](./tools.md).
+**Motion Agent** — CEP-плагин для Adobe After Effects 2026 (Windows). В AE появляется панель с чатом: моушн-дизайнер пишет промпт на естественном языке («сделай этот слой как тот»), плагин гоняет его через локальный Claude CLI (`claude` в PATH), модель вызывает MCP-инструменты, а те исполняют действия в AE через ExtendScript-мост `bridge.jsx`. Авторизация — OAuth Pro/Max-подписки Anthropic, без API-ключа: берётся уже залогиненная сессия Claude CLI. Архитектура провайдерная — сейчас один провайдер (Anthropic/Claude), слой спроектирован под расширение → [runtime.md](./runtime.md). Полный список того, что плагин умеет в AE — в [tools.md](./tools.md).
 
 ## Карта кода
 
@@ -33,9 +33,15 @@
 | `client/js/config.js` | Пути к Claude binary, MIN_CLAUDE_VERSION, install-URL; флаги `DEBUG` (DevTools-логи), `DEV_MODE` (служебные кнопки в slash-меню), `TELEMETRY_ENABLED` / `TELEMETRY_GATEWAY_URL` |
 | `client/js/settings.js` | Store настроек над `localStorage` |
 | `client/js/cs.js` | CSInterface-хелпер (`evalScript` + JSON-parse + ok-валидация) |
-| `client/js/bootstrap.js` | Проба Claude binary + авто-загрузка если нет |
-| `client/js/auth.js` | OAuth-логин из панели, watcher credentials, статус |
-| `client/js/cli.js` | Запуск `claude`, парсинг JSONL-стрима, system prompt |
+| `client/js/providers/bootstrap_factory.js` | Фабрика bootstrap-экземпляров: probe→download (`AEAgentBootstrapFactory`) |
+| `client/js/providers/auth_factory.js` | Фабрика auth-экземпляров: detect + login-watch (`AEAgentAuthFactory`) |
+| `client/js/providers/prompt_blocks.js` | Блоки system prompt + рендер (`AEAgentPrompt`) |
+| `client/js/providers/provider_registry.js` | Реестр провайдеров, активный провайдер (`AEAgentProviders`) |
+| `client/js/providers/provider_anthropic.js` | Anthropic-провайдер: argv, парсер, каталог моделей |
+| `client/js/providers/provider_runner.js` | Провайдер-агностичный runner turn'а (`AEAgentRunner`) |
+| `client/js/bootstrap.js` | Тонкая Anthropic-обёртка над `makeBootstrap`; публичный API `AEAgentBootstrap` без изменений |
+| `client/js/auth.js` | Тонкая Anthropic-обёртка над `makeAuth`; Claude-специфика detect/login-args; публичный API `AEAgentAuth` без изменений |
+| `client/js/cli.js` | Временный алиас совместимости `AEAgentCli = AEAgentRunner` |
 | `client/js/tools_catalog.js` | Single source of truth для всех MCP-tools |
 | `client/js/mcp_server.js` | Локальный HTTP MCP-сервер (stateless, loopback-only) |
 | `client/js/tool_labels.js` | RU-фразы для tool-chip / status-tail из каталога |
@@ -60,7 +66,7 @@
 
 ## Важные моменты при работе с проектом:
 - У After Effects есть своя специфика, которая описана в файле [ae-quirks.md](./ae-quirks.md), знание этих особенностей поможет избежать типичных ошибок и сэкономить время на их поиск
-- **Локализация:** любой видимый пользователю текст обязан иметь и русскую, и английскую версию. Переводы — в [`localization.js`](../com.aeagent.panel/client/js/localization.js): каждая фраза это `{ ru, en }` под ключом `group.key`, в UI берётся через `AEAgentL10n.t('group.key', { параметры })` (RU — источник правды). Текст, который видит МОДЕЛЬ (system prompt, tool-`description`), сюда НЕ относится — он в `cli.js` / `tools_catalog.js` и только на английском.
+- **Локализация:** любой видимый пользователю текст обязан иметь и русскую, и английскую версию. Переводы — в [`localization.js`](../com.aeagent.panel/client/js/localization.js): каждая фраза это `{ ru, en }` под ключом `group.key`, в UI берётся через `AEAgentL10n.t('group.key', { параметры })` (RU — источник правды). Текст, который видит МОДЕЛЬ (system prompt, tool-`description`), сюда НЕ относится — он в `prompt_blocks.js` / `tools_catalog.js` и только на английском.
 
 ## Как это работает
 
@@ -69,7 +75,7 @@
 1. **Bootstrap** — проба Claude binary, авто-загрузка если нет → [runtime.md](./runtime.md)
 2. **Auth** — OAuth-логин, watcher credentials, статус сессии → [runtime.md](./runtime.md)
 3. **Chat** — юзер пишет промпт (текст + вложения), уходит в CLI → [chat.md](./chat.md)
-4. **CLI** — спавн `claude`, стриминг JSONL, сборка system prompt → [runtime.md](./runtime.md)
+4. **Turn** — `AEAgentRunner.runTurn` (провайдер-агностичный) рендерит system prompt, берёт у активного провайдера дескриптор спавна и парсер, спавнит и диспатчит события → [runtime.md](./runtime.md)
 5. **MCP** — локальный сервер отдаёт каталог tools; модель выбирает и вызывает → [tools.md](./tools.md)
 6. **Bridge** — вызов доходит до `bridge.jsx`, тот исполняет операцию в AE → [bridge.md](./bridge.md)
 
@@ -81,7 +87,7 @@
 
 - **Multi-chat** — несколько чатов; UI и рендер привязаны к активному чату, не «протекают» между ними → [rendering.md](./rendering.md).
 - **Permission + undo** — mutation-действия проходят подтверждение и группируются в один Ctrl+Z → [tools.md](./tools.md), [runtime.md](./runtime.md).
-- **Порядок скриптов** (`index.html`): зависимость раньше потребителя — `marked`+`DOMPurify` до `markdown.js`, `config.js` до `cs.js`, `tools_catalog.js` до `mcp_server.js`, `main.js` последним. `prompt_guard.js` загружается после `cli.js` и `tools_catalog.js` (источники корпуса) и до `chat.js` (потребитель). `report_log.js` грузится ПЕРВЫМ из всех app-модулей (ловит логи с самого старта, не зависит от `Config`); `report_data/send/telemetry/ui` + `contact_ui` — после `chat_store.js`.
+- **Порядок скриптов** (`index.html`): зависимость раньше потребителя — `marked`+`DOMPurify` до `markdown.js`, `config.js` до `cs.js`, `tools_catalog.js` до `mcp_server.js`, `main.js` последним. Провайдерный слой: `bootstrap_factory` + `auth_factory` ДО `bootstrap.js`/`auth.js`; затем `prompt_blocks` + `provider_registry` + `provider_anthropic` + `provider_runner` ДО `cli.js` (алиас). `prompt_guard.js` загружается после `provider_runner.js`/`cli.js` и `tools_catalog.js` (источники корпуса) и до `chat.js` (потребитель). `report_log.js` грузится ПЕРВЫМ из всех app-модулей (ловит логи с самого старта, не зависит от `Config`); `report_data/send/telemetry/ui` + `contact_ui` — после `chat_store.js`.
 
 ## Версия
 

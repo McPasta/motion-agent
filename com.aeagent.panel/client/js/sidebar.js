@@ -146,16 +146,17 @@
   function applyUsage(u) {
     var card = accountCardEl();
     if (!card || !u) return;
-    var U = global.AEAgentUsage;
-    setBar(card, 'session', u.five_hour, U && U.fmtResetIn);
-    setBar(card, 'week',    u.seven_day, U && U.fmtResetWeekly);   // all models, NOT the sonnet-only bucket
+    var U = global.AEAgentProviders.active().usage();   // Этап-2: null for providers without a usage meter
+    if (!U) return;
+    setBar(card, 'session', u.five_hour, U.fmtResetIn);
+    setBar(card, 'week',    u.seven_day, U.fmtResetWeekly);   // all models, NOT the sonnet-only bucket
   }
 
   // Fill plan badge + usage bars. `force` bypasses the usage cache (sidebar open
   // + 1-min poll); plan is never forced, it doesn't change.
   function hydrateAccount(force) {
     if (!state.email) return;
-    var U = global.AEAgentUsage;
+    var U = global.AEAgentProviders.active().usage();   // Этап-2: null → skip plan + usage fetch
     if (!U) return;
     U.profile().then(applyPlan).catch(function () {});
     U.fetch(force).then(applyUsage).catch(function () {});
@@ -433,7 +434,7 @@
     stopUsagePoll();
     usageTimer = setInterval(function () {
       if (!isOpen) { stopUsagePoll(); return; }
-      var U = global.AEAgentUsage;
+      var U = global.AEAgentProviders.active().usage();   // Этап-2: null → no network poll
       if (U) U.fetch(true).then(applyUsage).catch(function () {});
     }, 60000);
   }
