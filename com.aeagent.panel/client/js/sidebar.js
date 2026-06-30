@@ -158,6 +158,7 @@
     if (!state.email) return;
     var U = global.AEAgentProviders.active().usage();   // Этап-2: null → skip plan + usage fetch
     if (!U) return;
+    if (U.peek) { var snap = U.peek(); if (snap) applyUsage(snap); }   // instant last-known (persisted)
     U.profile().then(applyPlan).catch(function () {});
     U.fetch(force).then(applyUsage).catch(function () {});
   }

@@ -28,6 +28,9 @@
 
   function activeId() {
     if (activeIdCache === null) activeIdCache = Settings.get('activeProvider', 'anthropic');
+    // A persisted provider id that isn't registered (e.g. a provider that was
+    // removed) must never leave active() null — fall back to the default.
+    if (!providers[activeIdCache]) activeIdCache = 'anthropic';
     return activeIdCache;
   }
 

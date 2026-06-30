@@ -77,21 +77,33 @@
 
   // Per-endpoint cache + in-flight coalescing. `force` bypasses the TTL but
   // still rides a pending request, so concurrent calls collapse to one fetch.
-  function makeSlot(path, ttl) {
-    var data = null, ts = 0, pending = null;
-    return function (force) {
+  function makeSlot(path, ttl, persistKey) {
+    var S = global.AEAgentSettings;
+    var data = (persistKey && S) ? (S.get(persistKey, null) || null) : null;
+    var ts = 0, pending = null, lastFetch = 0;
+    function run(force, bypassThrottle) {
       if (pending) return pending;
       if (!force && data && (Date.now() - ts) < ttl) return Promise.resolve(data);
+      // Hard rate-limit guard: at most one live fetch per minute regardless of
+      // `force` (the endpoint 429s when hit too often). Only an explicit user
+      // action (bypassThrottle) passes; otherwise return the last-known snapshot
+      // (which may be one persisted from a previous session).
+      if (!bypassThrottle && (Date.now() - lastFetch) < 60000) return Promise.resolve(data);
+      lastFetch = Date.now();
       pending = request(path).then(function (j) {
-        data = j; ts = Date.now(); pending = null; return j;
+        data = j; ts = Date.now(); pending = null;
+        if (persistKey && S) { try { S.set(persistKey, j); } catch (e) {} }
+        return j;
       }, function (e) { pending = null; throw e; });
       return pending;
-    };
+    }
+    run.peek = function () { return data; };   // last-known snapshot, synchronous
+    return run;
   }
 
   // Usage changes constantly → short TTL (the 1-min poll forces a refresh
   // anyway). Plan tier basically never changes → long TTL.
-  var fetchUsage   = makeSlot('/api/oauth/usage',   60000);
+  var fetchUsage   = makeSlot('/api/oauth/usage',   60000, 'ae.usage.anthropic');
   var fetchProfile = makeSlot('/api/oauth/profile', 600000);
 
   // ── Reset-time formatting (shared by the chat /usage modal and sidebar card).
@@ -176,6 +188,7 @@
 
   global.AEAgentUsage = {
     fetch:   fetchUsage,    // → { five_hour, seven_day, seven_day_sonnet, ... }
+    peek:    function () { return fetchUsage.peek(); },   // last-known usage, sync (persisted)
     profile: fetchProfile,  // → { account:{has_claude_max,...}, organization:{rate_limit_tier} }
     fmtResetIn:     fmtResetIn,
     fmtResetWeekly: fmtResetWeekly,

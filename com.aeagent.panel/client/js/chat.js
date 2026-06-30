@@ -1053,7 +1053,9 @@
 
     var body = modal.querySelector('#usageBody');
     if (!global.AEAgentUsage) { body.textContent = AEAgentL10n.t('errors.usage_module_not_loaded'); return; }
-    global.AEAgentUsage.fetch().then(function (u) {
+    if (global.AEAgentUsage.peek) { var snap = global.AEAgentUsage.peek(); if (snap) renderUsageInto(body, snap); }
+    // Explicit "Лимиты" action → bypass the 1-min auto-throttle for a fresh pull.
+    global.AEAgentUsage.fetch(true, true).then(function (u) {
       renderUsageInto(body, u);
     }).catch(function (e) {
       body.textContent = AEAgentL10n.t('errors.usage_fetch_error') + (e && e.message || e);

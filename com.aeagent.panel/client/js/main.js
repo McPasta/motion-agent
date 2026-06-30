@@ -303,5 +303,9 @@
     });
   }
 
+  // Startup: seed + persist the active provider's usage once so limits show
+  // immediately and survive reloads. Throttle-guarded inside; silent if logged out.
+  try { var U0 = active().usage(); if (U0 && U0.fetch) U0.fetch(true).catch(function () {}); } catch (e0) {}
+
   bootstrapStart();
 })();
