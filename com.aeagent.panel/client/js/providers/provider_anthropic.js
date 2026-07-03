@@ -17,7 +17,7 @@
   ];
 
   // Levels per model, per Claude API docs (researched 2026-04-30):
-  //   Opus 4.8 — full range incl. xhigh/max. Sonnet 4.6 — same minus xhigh.
+  //   Opus 4.8 — full range incl. xhigh/max. Sonnet 5 — same minus xhigh.
   //   Haiku 4.5 — thinking on/off but no level config; levelsActive:false makes
   //   its level rows non-clickable (list shown for visual parity only).
   var MODELS = [
@@ -25,7 +25,7 @@
       efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
       levelsActive: true,
       iconSize: 12, iconColor: '#E8A332', iconGlow: true },
-    { label: 'Sonnet 4.6', id: 'claude-sonnet-4-6',
+    { label: 'Sonnet 5',   id: 'claude-sonnet-5',
       efforts: ['low', 'medium', 'high', 'max'],
       levelsActive: true,
       iconSize: 12, iconColor: '#3DA8DC' },
