@@ -51,7 +51,7 @@
     attachments: [],
     // Persisted under key 'vision'. No per-turn budget — model is trusted to
     // call sparingly per its tool description.
-    vision: { enabled: true, quality: 60 },
+    vision: { enabled: true, quality: 80 },
     // Active @-mention being typed; null when no '@' in scope of the caret.
     // Tracks the leading '@'s { textNode, atOffset } so chip insertion can
     // replace exactly [@..caret].

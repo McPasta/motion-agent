@@ -25,7 +25,7 @@
     var s = (global.AEAgentSettings && global.AEAgentSettings.get('vision', null)) || {};
     return {
       enabled: s.enabled === true,
-      quality: (typeof s.quality === 'number' && s.quality > 0 && s.quality <= 100) ? s.quality : 50
+      quality: (typeof s.quality === 'number' && s.quality > 0 && s.quality <= 100) ? s.quality : 80
     };
   }
 
